@@ -53,11 +53,40 @@ undocumented JSON endpoint that only exists inside the bundle.
   For Microsoft 365 consumer service health that yields
   `https://status.cloud.microsoft/api/posts/m365Consumer` (also `/azure`, `/mac`,
   `/ppac`) — undocumented, but stable enough to script.
+- **Skip search engines entirely — enumerate the site's own docs.** When the
+  question is about one product, `curl https://<site>/sitemap.xml` gives every
+  docs/blog URL, and each page strips to text in one pass:
+
+  ```bash
+  # strip a fetched page to readable lines
+  python3 -c 'import re,html,sys; s=open(sys.argv[1],errors="replace").read(); \
+  s=re.sub(r"<(script|style|svg)[^>]*>.*?</\1>"," ",s,flags=re.S|re.I); \
+  print("\n".join(html.unescape(re.sub(r"<[^>]+>","\n",s)).split()))' page.html
+  ```
+
+  A docs site's own pages are the authority anyway; the search engine only ever
+  ranked them. Useful detail: `sitemap-index.xml` → per-section sitemaps.
+- **Community reaction: Hacker News' Algolia API.** JSON, no key, no challenge,
+  and it is the one social index that never returned a decoy here:
+
+  ```bash
+  # biggest threads on a topic (also: search_by_date for recency)
+  curl -s 'https://hn.algolia.com/api/v1/search?query=<q>&tags=story&numericFilters=points%3E20'
+  # a thread's comments
+  curl -s 'https://hn.algolia.com/api/v1/items/<objectID>'
+  ```
+
+  Sort by `points` for the thread that settled the question, `search_by_date`
+  for what people are saying this week — the two disagree, and both matter.
 - **When a fetch looks empty, check for the tell:** a challenge or welcome shell
   contains the word "enable JavaScript", a CAPTCHA, or a `<noscript>` block.
-  Treat those as failures even at `200`.
+  Treat those as failures even at `200` — and assert the parsed-result count is
+  above zero before concluding "nothing found".
 
 ## Evidence
 
-Sessions 2026-11-04 (Reddit/Brave/DDG/Bing) and 2026-11-13 (Microsoft 365 status
-API, found by the `rg -o '"/?api/…"'` technique on the SPA bundle).
+Sessions 2026-11-04 (Reddit/Brave/DDG/Bing), 2026-11-13 (Microsoft 365 status
+API, found by the `rg -o '"/?api/…"'` technique on the SPA bundle) and
+2026-11-28 (Antigravity research: sitemap enumeration plus HN's Algolia API,
+where DDG answered `202` and Bing answered `200` with decoy results for a
+spoofed desktop UA).

@@ -31,25 +31,26 @@ Accismus dotfiles: **git dir `~/.local/share/dotfiles/bare`**, the **apply check
 `nr` is fish-only — from bash it fails with `command not found` but can still exit 0 with empty output and creates **no** new generation (silent no-op — easy to mistake for success). From any non-fish shell (agents, scripts, CI) run it through fish:
 
 ```bash
-# Agent / script use (non-interactive fish → the tmux wrapper kicks in, so
-# the build runs detached in tmux session 'nr-build'). Don't trust the exit
-# code alone; poll the pane for completion:
-fish -c 'nr'
-tmux capture-pane -e -t nr-build -p | tail -30
-
-# RELIABLE agent recipe (Hermes terminal tool): a plain background
-# `fish -c 'nr'` can silently no-op (no tmux session, no log, exit 0, no new
-# generation). Create the tmux session explicitly and poll for a sentinel:
-tmux new-session -d -s nr-build 'fish -i -c "nr"; echo "NR_DONE rc=$status"'
-# then poll: tmux capture-pane -t nr-build -p | tail -30  until NR_DONE
-# (build ~6-10 min on accismus; activation adds a few more minutes)
+# Agent / script use. A plain `fish -c 'nr'` re-execs itself inside tmux session
+# 'nr-build' (the non-interactive wrapper), but that path can silently no-op —
+# no session, no log, exit 0, no new generation — so create the session yourself
+# and poll it. Set remain-on-exit FIRST: the session's command IS nr, so when nr
+# exits the session dies, and if it was the only one the tmux server exits too —
+# `capture-pane` then answers "no server running" and the sentinel is gone
+# before any poll can read it (observed 2026-11-29; recovery is ~/.cache/nr/last.log).
+tmux set-option -g remain-on-exit on
+tmux new-session -d -s nr-build 'fish -i -c "nr"; echo "NR_DONE rc=$?"'
+# poll: tmux capture-pane -t nr-build -p | tail -30  until NR_DONE
+# (build ~6-10 min on accismus; activation adds a few more; note `$?`, not
+# `$status` — tmux runs the string through sh, which has no `$status`).
+# Then `tmux kill-session -t nr-build`: nr refuses to start over a leftover one.
 
 # When the agent must wait for the result: force interactive status so nr
 # runs in the foreground and propagates the real exit code:
 fish -i -c 'nr'
 ```
 
-**Terminal-tool timeout ≠ switch failure.** If a foreground `fish -i -c 'nr'` call times out, the `darwin-rebuild switch` keeps running as root — don't relaunch it. Poll `ps -p <pid>` / `readlink -f /nix/var/nix/profiles/system` until the generation advances (or the process exits). A switch that ends with the generation UNCHANGED is a failure; check the tmux pane for the error.
+**Terminal-tool timeout ≠ switch failure.** If a foreground `fish -i -c 'nr'` call times out, the `darwin-rebuild switch` keeps running as root — don't relaunch it. Poll `ps -p <pid>` / `readlink -f /nix/var/nix/profiles/system` until the generation advances (or the process exits). A switch that ends with the generation UNCHANGED is a failure **unless the change cannot reach the system closure** — a docs, README or learnings-only commit leaves the derivation identical, so no new generation is expected and the apply step was the whole job. Tell the two apart: `nix eval --raw .#darwinConfigurations.<host>.system.drvPath`, then `nix-store -q --outputs` on it — if that prints the path `readlink -f /nix/var/nix/profiles/system` already shows, nothing needed building. Otherwise check the tmux pane for the error.
 
 Verify the switch actually landed, don't trust the exit code alone. Confirm the symlink advanced and the new binary/version is present:
 
