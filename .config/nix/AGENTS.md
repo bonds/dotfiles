@@ -34,15 +34,18 @@ Accismus dotfiles: **git dir `~/.local/share/dotfiles/bare`**, the **apply check
 # Agent / script use. A plain `fish -c 'nr'` re-execs itself inside tmux session
 # 'nr-build' (the non-interactive wrapper), but that path can silently no-op —
 # no session, no log, exit 0, no new generation — so create the session yourself
-# and poll it. Set remain-on-exit FIRST: the session's command IS nr, so when nr
-# exits the session dies, and if it was the only one the tmux server exits too —
-# `capture-pane` then answers "no server running" and the sentinel is gone
-# before any poll can read it (observed 2026-11-29; recovery is ~/.cache/nr/last.log).
-tmux set-option -g remain-on-exit on
-tmux new-session -d -s nr-build 'fish -i -c "nr"; echo "NR_DONE rc=$?"'
-# poll: tmux capture-pane -t nr-build -p | tail -30  until NR_DONE
+# and poll it. The session's command IS nr, so when nr exits the session dies,
+# and if it was the only one the tmux server exits too: `capture-pane` then
+# answers "no server running" and the sentinel is gone before any poll can read
+# it (observed 2026-11-29; the recovery was ~/.cache/nr/last.log). Keep the pane
+# with remain-on-exit, set from INSIDE the session's own command — `tmux
+# set-option -g remain-on-exit on` before the server exists fails with "no server
+# running", and an `&&` chain then never starts the session at all.
+tmux new-session -d -s nr-build 'tmux set-option remain-on-exit on; fish -i -c "nr"; echo "NR_DONE rc=$?"'
+# poll: tmux capture-pane -t nr-build -p | grep NR_DONE  (strip ANSI first:
+# sed $'s/\033\\[[0-9;?]*[a-zA-Z]//g' — nh redraws a timer and the pane looks blank)
 # (build ~6-10 min on accismus; activation adds a few more; note `$?`, not
-# `$status` — tmux runs the string through sh, which has no `$status`).
+# `$status` — tmux runs the string through sh, which has no `$status`.)
 # Then `tmux kill-session -t nr-build`: nr refuses to start over a leftover one.
 
 # When the agent must wait for the result: force interactive status so nr
