@@ -6,7 +6,13 @@ description: "How this machine's pi coding agent is configured: the extensions (
 Everything is declared in `.config/nix/pkgs/pi/` and symlinked read-only into
 `~/.pi/agent/` by `modules/home/pi.nix` (accismus only). So: **edit the repo,
 then `nr`**. `pi install` / `pi mcp add` cannot persist — they write into
-nix-store symlinks.
+nix-store symlinks, and `settings.json` is re-merged on every activation, so an
+installed package that is not in the `piSettings` jq list is dropped by the next
+`nr`. Declare it there instead: `pi-fast-tui`, `pi-tidy-tools`, and
+`i-have-adhd` (git, unpinned: `/i-have-adhd` toggles ADHD-friendly output for a
+session, `pi --adhd` or `~/.pi/agent/.i-have-adhd-always` for every session).
+The package's skill carries `disable-model-invocation: true`, so it is absent
+from `<available_skills>` by design — that is not a discovery failure.
 
 | Repo path | Lands at | Contents |
 |---|---|---|

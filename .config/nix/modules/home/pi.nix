@@ -138,14 +138,22 @@ in {
   #   defaultTools    `+codemode` adds the codemode tool next to the built-in
   #                   defaults: the model can call tools from a script instead
   #                   of one round-trip each.
-  #   packages        third-party UI, declared here so a fresh machine gets
-  #                   them: pi-fast-tui (header, footer, editor frame, turn
-  #                   telemetry) and pi-tidy-tools (two-line, reason-first tool
-  #                   rows). Both are cosmetic — nothing here depends on them.
+  #   packages        third-party packages, declared here so a fresh machine
+  #                   gets them and `pi install` cannot be silently undone by
+  #                   the next activation: pi-fast-tui (header, footer, editor
+  #                   frame, turn telemetry), pi-tidy-tools (two-line,
+  #                   reason-first tool rows) and i-have-adhd (upstream's pi
+  #                   package: the /i-have-adhd session toggle plus its skill).
+  #                   The UI pair is cosmetic — nothing here depends on it.
   #                   pi-tidy-tools defaults to ENABLED when
   #                   ~/.pi/agent/pi-tidy-tools.json is absent, so it needs no
   #                   seeded state; only fast-tui's toolView needs pinning (see
-  #                   piFastTuiSettings below).
+  #                   piFastTuiSettings below). i-have-adhd is OFF unless
+  #                   `/i-have-adhd`, `pi --adhd`, `alwaysOn` in
+  #                   ~/.pi/agent/i-have-adhd.json, or the .i-have-adhd-always
+  #                   flag asks for it. Unpinned git source: the checkout
+  #                   follows upstream main and `pi update --extensions`
+  #                   reconciles it, so a bump needs no edit here.
   home.activation.piSettings = lib.hm.dag.entryAfter ["writeBoundary"] ''
     piSettings="${config.home.homeDirectory}/.pi/agent/settings.json"
     mkdir -p "$(dirname "$piSettings")"
@@ -163,7 +171,7 @@ in {
        | .theme = "system"
        | .quietStartup = "header"
        | .enableInstallTelemetry = false
-       | .packages = ["npm:pi-fast-tui", "npm:@mobrienv/pi-tidy-tools"]' "$piSettings" > "$piTmp"; then
+       | .packages = ["npm:pi-fast-tui", "npm:@mobrienv/pi-tidy-tools", "git:github.com/ayghri/i-have-adhd"]' "$piSettings" > "$piTmp"; then
       mv "$piTmp" "$piSettings"
     else
       rm -f "$piTmp"
