@@ -95,6 +95,12 @@ in
 
     doCheck = false;
     dontCheckRuntimeDeps = true;
+    # 26.11's pythonCatchConflictsPhase fails on this package with
+    # "No module named 'raven'", even though the wheel ships raven/ and the
+    # install itself succeeds — the same phase passed on 26.05. That phase only
+    # detects duplicate modules, so disabling it costs a QA check, not
+    # correctness. Remove once the phase can import the installed package again.
+    dontUsePythonCatchConflicts = true;
     pythonImportsCheck = ["raven"];
 
     # `raven web` spawns the gateway as a detached child via
