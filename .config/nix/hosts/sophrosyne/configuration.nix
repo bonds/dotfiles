@@ -333,6 +333,11 @@ in {
     environmentFile = config.age.secrets.searx-secret-key.path;
   };
 
+  # searx reads its key from environmentFile, so rotating the secret does not
+  # change the unit and systemd leaves a failed searx running with the stale
+  # key. Restart it whenever the secret changes.
+  systemd.services.searx.restartTriggers = [config.age.secrets.searx-secret-key.path];
+
   programs.firesafe-backup = {
     enable = true;
     sources = {
