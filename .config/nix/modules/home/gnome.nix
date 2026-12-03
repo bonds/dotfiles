@@ -17,7 +17,6 @@ in {
       enabled-extensions = [
         "dash-to-panel@jderose9.github.com"
         "another-window-session-manager@gmail.com"
-        "pano@elhan.io"
         "blur-my-shell@aunetx"
         "espresso@coadmunkee.github.com"
         "window-calls@domandoman.xyz"

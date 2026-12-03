@@ -5,9 +5,9 @@
 > conventions (fish, doas, git workflow).
 
 Personal nix flake for:
-- macOS laptop **accismus** (`aarch64-darwin`, nix-darwin, primary `nixos-26.05` stable to avoid cctools ld64 crash)
-- NixOS server **sophrosyne** (`x86_64-linux`, `nixos-26.05`, also at `sophrosyne.local` / `home.ggr.com`)
-- NixOS workstation **metanoia** (`x86_64-linux`, `nixos-26.05` — currently offline, not plugged in)
+- macOS laptop **accismus** (`aarch64-darwin`, nix-darwin, primary `nixos-26.11` stable to avoid cctools ld64 crash)
+- NixOS server **sophrosyne** (`x86_64-linux`, `nixos-26.11`, also at `sophrosyne.local` / `home.ggr.com`)
+- NixOS workstation **metanoia** (`x86_64-linux`, `nixos-26.11` — currently offline, not plugged in)
 
 ## Git repo (accismus)
 
@@ -156,7 +156,6 @@ modules/           # Shared modules
     darwin.nix       #   Master list of darwin overlays (includes vudials)
     zen-browser/     #   Pinned zen-browser binary + update.sh (darwin .dmg + linux tarball, dual-platform)
     opencode/        #   Pinned opencode CLI + desktop binaries + update.sh
-    daisydisk-overlay/ # Pinned DaisyDisk darwin binary + update.sh
   home/            # Home-manager modules (all machines)
     base.nix        #   Shared base: stateVersion, tmux, what-changed (reduces per-host duplication)
     direnv.nix      #   direnv configuration
@@ -200,7 +199,7 @@ modules/           # Shared modules
 - **`flake.nix` deliberately has NO `nixConfig` block.** The binary caches are configured in `~/.config/nix/nix.conf` only (the `extra-*` variants, tracked in dotfiles). Do not add a `nixConfig` block to "keep both in sync" — there is nothing to sync. Reasons: (1) Lix defaults `accept-flake-config` to `ask`; run non-interactively (agent/CI/`nr`) it *ignores* the flake's settings with a warning rather than applying them, so the block would be noise, not effect; (2) once a setting is approved, `ConfigFile::apply` calls `globalConfig.set(name, value)`, which sets the value *globally* rather than appending `extra-*` after the daemon's list — a surprising override for a setting that already works at user level; (3) it is a privileged surface (Lix's own warning: "may allow the flake to gain root"). If you are ever tempted to add restricted settings to the flake, add them to the user `nix.conf` instead.
 - **Uses `pkgs.lix`** as the nix package on all machines, not the default `pkgs.nix`.
 - **`allowUnfree = true`** — required for `helvetica-neue-lt-std` font on laptop.
-- **All machines use two nixpkgs:** `nixos-26.05` (stable) for most packages, `nixpkgs-unstable` for select packages (passed via `pkgs-unstable` specialArg).
+- **All machines use two nixpkgs:** `nixos-26.11` (stable) for most packages, `nixpkgs-unstable` for select packages (passed via `pkgs-unstable` specialArg).
 - **`nix-index-database`** replaces the old `~/bin/nix-command-not-found` hand-rolled script with the upstream module.
 - **`nix fmt` is unreliable.** It sometimes fails on stdin ("unexpected end of file"). When it does, run alejandra directly on the changed files instead: `alejandra <file> <file>...`.
 - **Run alejandra after every nix file change.** Before building or deploying, always format any modified `.nix` files: `alejandra <file> <file>...` (from both `~/.config/nix` and `~/Documents/undated/repos/nix-vudials`).

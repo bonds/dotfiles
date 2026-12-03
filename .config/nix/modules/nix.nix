@@ -5,11 +5,10 @@
   ...
 }: {
   nix.settings = {
-    experimental-features = let
-      base = "nix-command flakes";
-      linuxExtras = " auto-allocate-uids cgroups";
-    in
-      lib.mkDefault (base + lib.optionalString pkgs.stdenv.hostPlatform.isLinux linuxExtras);
+    experimental-features = lib.mkDefault (
+      ["nix-command" "flakes"]
+      ++ lib.optionals pkgs.stdenv.hostPlatform.isLinux ["auto-allocate-uids" "cgroups"]
+    );
     # nix-path here is the nix.conf setting (NOT derived from nix.nixPath
     # below — the NixOS/nix-darwin modules never sync these; verified: with
     # nix.nixPath non-empty, config.nix.settings.nix-path still evaluates to

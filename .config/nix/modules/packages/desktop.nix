@@ -23,7 +23,6 @@
     coreutils
     kakoune
     resources
-    keeweb
     amberol
     apostrophe
     dig
@@ -69,7 +68,6 @@
     gsound
     libgda6
     gnomeExtensions.easyeffects-preset-selector
-    gnomeExtensions.pano
     pkgs-unstable.gnomeExtensions.another-window-session-manager
     gnomeExtensions.dash-to-panel
     libsecret

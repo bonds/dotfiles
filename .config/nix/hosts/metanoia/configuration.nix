@@ -40,7 +40,6 @@ in {
       v4l2loopback
     ];
     kernelParams = ["fbcon=rotate:3"];
-    initrd.systemd.enable = true;
     tmp.useTmpfs = true;
   };
 

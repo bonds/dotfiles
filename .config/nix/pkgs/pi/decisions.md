@@ -157,6 +157,28 @@ last-resort net, and `/compact` is unchanged.
 
 ## Nix
 
+**The DaisyDisk overlay is gone; the opencode overlay stays.**
+(2026-12-03) The 26.11 bump set off both binary overlays' self-expiry warnings.
+I removed only the DaisyDisk one: nixpkgs 26.11 ships DaisyDisk 4.34.2, the
+version that overlay pinned, so dropping it (directory, import, tree line)
+changes nothing. I kept the opencode overlay: its warning tests only `>= 2.0.0` (the
+V1/V2 line boundary), but nixpkgs 26.11 ships opencode 2.3.0 while the overlay pins
+2.4.4 - acting on the warning would downgrade the CLI. Remove that half only
+when nixpkgs reaches 2.4.4.
+
+**The stable channel is 26.11, and the flake keeps a single nixpkgs.**
+(2026-12-03) `nixpkgs` / `nix-darwin` / `home-manager` moved to 26.11 together
+rather than re-introducing the pre-`d335194` split (`nixpkgs-stable` +
+`home-manager-stable`, NixOS hosts only). Reasons: accismus evaluates cleanly on
+26.11 and needs only ~168 derivations built, and 26.05 goes EOL 2026-12-31 — a
+split would buy about four weeks of accismus staying put. Costs, all accepted:
+the bump drops packages nixpkgs removed upstream, so metanoia's desktop loses
+`keeweb` (EOL Electron) and the `gnomeExtensions.pano` extension (unmaintained),
+and `nitter` is gone from sophrosyne (`services.nitter` refuses to evaluate on a
+package nixpkgs marks broken) — dropped rather than warned past, since X's rate
+limiting already made it useless. Rejected: the split (re-litigating a
+deliberately collapsed decision for a month of runway).
+
 **opencode tracks the V2 CLI from npm; the desktop app stays on V1.**
 (2026-10-22) V2 is a rewrite published only as npm packages (`@opencode/cli` →
 payload `@opencode/cli-darwin-arm64`); upstream tags `v2.*` but attaches no

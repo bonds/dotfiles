@@ -1,6 +1,6 @@
 ---
 name: machines-and-services
-description: "Per-machine setup and services: accismus (Syncthing, photo-export and the nightly photos backup), sophrosyne (ZFS pool, firesafe USB backup and its tools, photos pipeline, Minecraft Bedrock, Don't Starve Together, Nitter, temperature logging, doas/sudo privilege), metanoia. Use for anything involving those machines, their disks, backups, doas or sudo prompts, or long-running services."
+description: "Per-machine setup and services: accismus (Syncthing, photo-export and the nightly photos backup), sophrosyne (ZFS pool, firesafe USB backup and its tools, photos pipeline, Minecraft Bedrock, Don't Starve Together, temperature logging, doas/sudo privilege), metanoia. Use for anything involving those machines, their disks, backups, doas or sudo prompts, or long-running services."
 ---
 
 Paths below are relative to `.config/nix/` unless absolute. The bare-repo
@@ -99,11 +99,6 @@ Three machines managed from this repo:
     - Dual-shard setup (Master + Caves) as two systemd services.
     - Config templates + non-destructive config generation in `modules/dst-server-config/`.
     - Token at `/var/lib/dst-server/cluster_token.txt` (warn_missing in checkSecrets).
-  - **Nitter service** (Twitter/X alt front-end, via `services.nitter` in configuration.nix):
-    - Listens on port **8282**, reachable over Tailscale only (8282 added to `networking.firewall.interfaces.tailscale0.allowedTCPPorts` in `networking.nix` — never LAN/public).
-    - The module auto-provisions a local Redis (`redis-nitter.service`) for the tweet cache.
-    - **LoadCredential gotcha:** the unit does `LoadCredential=sessionsFile:/var/lib/nitter/sessions.jsonl`, and systemd refuses to mount a credential whose source file doesn't already exist (`Failed at step CREDENTIALS` → crash-loop). The module never creates the file, so provision it via `systemd.tmpfiles.rules` (see the comment in configuration.nix) — `d /var/lib/private/nitter` + `f .../sessions.jsonl` (DynamicUser StateDirectory). Empty file is fine.
-    - **Reality caveat:** X rate-limits aggressively; persistent 429s are X's fault, not the deployment — may not be worth fighting.
 
 ## Deploying and rebuilding remote machines
 

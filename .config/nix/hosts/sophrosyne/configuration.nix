@@ -155,29 +155,6 @@ in {
     openFirewall = true;
   };
 
-  # Alternative Twitter/X frontend — reachable over the tailnet only.
-  # Port 8282 (8080 is llamacpp-server). No `openFirewall`: the tailnet
-  # interface rule in ./networking.nix opens the port instead.
-  services.nitter = {
-    enable = true;
-    server = {
-      port = 8282;
-      title = "sophrosyne nitter";
-      hostname = "sophrosyne";
-    };
-  };
-
-  # The nitter module's unit does `LoadCredential=sessionsFile:/var/lib/nitter/sessions.jsonl`,
-  # and systemd refuses to mount a credential whose source file doesn't already exist
-  # ("Failed at step CREDENTIALS"). The module never creates the file, so provision an
-  # (initially empty) one via tmpfiles. Empty = no saved guest sessions; nitter still runs
-  # and acquires fresh guest tokens per request. The private path is the DynamicUser
-  # StateDirectory (/var/lib/nitter is a symlink → private/nitter).
-  systemd.tmpfiles.rules = [
-    "d /var/lib/private/nitter 0755 root root -"
-    "f /var/lib/private/nitter/sessions.jsonl 0644 root root -"
-  ];
-
   programs.nix-ld.enable = true;
 
   services.syncthing = let

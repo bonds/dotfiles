@@ -15,8 +15,8 @@
     # remove the declaration itself — the rest of flake.nix follows these inputs
     # by name, so a missing declaration makes every `inputs.X.follows` dangle.
     #
-    # nixpkgs — not pinned, normally nixos-26.05
-    nixpkgs.url = "github:NixOS/nixpkgs/nixos-26.05";
+    # nixpkgs — not pinned, normally nixos-26.11
+    nixpkgs.url = "github:NixOS/nixpkgs/nixos-26.11";
     #
     # nixpkgs-unstable — pinned 2026-11-13, normally nixpkgs-unstable
     #   (dunamai)
@@ -35,10 +35,10 @@
     pi.url = "git+https://github.com/earendil-works/pi?rev=867444aa64f64a5dd69efe74a620530fa5fd37ea";
     # ---- END nr-managed input pins -----------------------------------------------
 
-    nix-darwin.url = "github:nix-darwin/nix-darwin/nix-darwin-26.05";
+    nix-darwin.url = "github:nix-darwin/nix-darwin/nix-darwin-26.11";
     nix-darwin.inputs.nixpkgs.follows = "nixpkgs";
 
-    home-manager.url = "github:nix-community/home-manager/release-26.05";
+    home-manager.url = "github:nix-community/home-manager/release-26.11";
     home-manager.inputs.nixpkgs.follows = "nixpkgs";
 
     nix-index-database.url = "github:nix-community/nix-index-database";

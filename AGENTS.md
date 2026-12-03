@@ -90,7 +90,7 @@ wiring rules are in the `pi-harness` skill.
 |---|---|
 | `code-review` | reviewing a diff before commit/push/PR — the rule in Conventions |
 | `dotfiles-layout` | locating a tracked config file, or deciding where a new one belongs |
-| `machines-and-services` | anything touching accismus/sophrosyne/metanoia, firesafe, photos, Minecraft, DST, Nitter, doas |
+| `machines-and-services` | anything touching accismus/sophrosyne/metanoia, firesafe, photos, Minecraft, DST, doas |
 | `gh-credentials` | filing issues/PRs on third-party repos, or `gh` scope/403 failures |
 | `osaurus-build` | building or testing `~/src/bonds/osaurus` |
 | `pi-harness` | editing pi config or an extension/skill/prompt; a tool, cost or session question |
