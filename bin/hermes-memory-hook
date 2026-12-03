@@ -26,6 +26,8 @@ import sys
 
 MEM = pathlib.Path.home() / "bin" / "mem"
 MAX_TEXT = 140
+FAIL_STATUSES = {"error", "failed", "failure"}
+OK_STATUSES = {"ok", "success", "succeeded", "completed"}
 
 
 def clip(text: str) -> str:
@@ -39,6 +41,16 @@ def looks_like_failure(extra: dict) -> str | None:
     post_tool_call carries the tool result under `extra`; different tools report
     failure differently (an `error` field, an `is_error` flag, or an output that
     says so). Only a positive signal counts — silence is not a failure.
+
+    A present `status` is authoritative and ends the question, because hermes
+    derives it by running its own detector over the result
+    (`model_tools._tool_result_observer_fields` -> `agent.display._detect_tool_failure`)
+    and sends `"ok"` for a call that succeeded. Scanning the *result text* of a
+    successful call is what flooded the inbox with 26 lines from one session: a
+    `read_file` of an AGENTS.md that discusses "exit code" and "command not
+    found", a `skill_view` of a skill that says "no such file", and every
+    `terminal` result whose JSON envelope carries `"exit_code": 0`. The free-text
+    scan is therefore only a last resort for a payload with no status at all.
     """
     for key in ("error", "error_message", "exception"):
         value = extra.get(key)
@@ -46,13 +58,24 @@ def looks_like_failure(extra: dict) -> str | None:
             return str(value)
     if extra.get("is_error") is True or extra.get("ok") is False:
         return str(extra.get("result") or extra.get("output") or "tool failed")
-    status = str(extra.get("status") or "").lower()
-    if status in {"error", "failed", "failure"}:
+    status = str(extra.get("status") or "").strip().lower()
+    if status in FAIL_STATUSES:
         return str(extra.get("result") or extra.get("output") or "tool failed")
+    if status in OK_STATUSES:
+        return None
     result = str(extra.get("result") or extra.get("output") or "")
     if re.search(r"\b(exit code|traceback|command not found|no such file|permission denied)\b", result, re.I):
         return result
     return None
+
+
+def inbox_kind(tool: str) -> str:
+    """Group candidates by the tool that failed, not by "bash".
+
+    `mem distill` prints the kind first, so one kind for every hermes candidate
+    buried the only useful grouping signal in the middle of the line.
+    """
+    return re.sub(r"[^a-z0-9_]+", "_", str(tool).lower()).strip("_") or "tool"
 
 
 def main() -> int:
@@ -72,7 +95,7 @@ def main() -> int:
         return 0
     tool = payload.get("tool_name") or "tool"
     text = f"`{tool}` — {clip(detail)} — {clip(payload.get('cwd') or os.getcwd())}"
-    args = [str(MEM), "inbox", "add", "bash", text]
+    args = [str(MEM), "inbox", "add", inbox_kind(tool), text]
     session = payload.get("session_id")
     if session:
         args += ["--session", str(session)[:8]]

@@ -238,9 +238,19 @@ refuses a description over **60 characters** (`SKILL_PROMPT_DESC_LIMIT`, in
 the routing signal our descriptions exist for — and it only sees
 profile-scoped skills, so a shared one is "not found in active profile".
 
+**A capture hook must key on the structured failure signal, never on the result
+text.** hermes sends `status` (it already ran its own detector) plus
+`error_message`; pi sends `isError`. Scanning the *output* for words like "exit
+code" or "no such file" files successes as failures — our own docs are full of
+those phrases, so a `read_file` of an AGENTS.md became a candidate. That is how
+one session filed 26 lines, 11 of them successes. The hook may fall back to the
+text scan only for a payload with no structured status at all
+(`docs/learnings/2026-12-03-hermes-post-tool-call-status-is-authoritative.md`).
+
 Concurrency: the inbox is one file with several writers, so `mem` takes an
 exclusive `flock` around every append. Write it through `mem`, not with `>>`.
 Tests: `bash ~/bin/tests/mem-test.sh` (fixtures under /tmp; never touches the
-real inbox), and `bash ~/bin/tests/capture-test.sh` for the three capture
-heuristics — which lines are worth recording, and which messages count as a
-correction.
+real inbox), and `bash ~/bin/tests/capture-test.sh` for the capture
+heuristics — which lines are worth recording, which messages count as a
+correction, and which hermes payloads are failures at all
+(`hermes-hook-test.py`).
