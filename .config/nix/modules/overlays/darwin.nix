@@ -30,7 +30,7 @@ in [
   # and always compiles locally, where that broken test blocks it.
   # Remove this once upstream regenerates the snapshot or the build is cached
   # again — the binary itself builds and links fine, only the check fails.
-  (final: prev: {
+  (_final: prev: {
     llama-cpp = prev.llama-cpp.overrideAttrs (_: {
       doCheck = false;
     });
