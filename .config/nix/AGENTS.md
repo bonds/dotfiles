@@ -396,7 +396,7 @@ can win and produce "damaged".
 ### D. Verification discipline
 
 - **Build-green is NOT done.** For GUI apps, prove `spctl -a -vvv -t exec <app>` accepts the bundle; for CLI apps, actually run the binary (`--version`, `--help`, or the failing subcommand) from the built system out-path.
-- **Prefer fast checks** (`nix-instantiate --parse`, targeted `nix eval`) over full builds / `nix flake check` — long ones can blow a 30-minute agent time budget. The pre-push hook runs `nix flake check --no-build` for the heavy validation on push anyway. (Non-activating build-only verification — Scott runs `nr` himself — is already documented under Commands above.)
+- **Prefer fast checks** (`nix-instantiate --parse`, targeted `nix eval`) over full builds / `nix flake check` — long ones can blow a 30-minute agent time budget. The pre-push hook runs `nix flake check --no-build` for the heavy validation on push anyway.
 
 ## Repo workflow
 

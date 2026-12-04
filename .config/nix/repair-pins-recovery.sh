@@ -31,7 +31,7 @@
 #     bash repair-pins-recovery.sh ~/src/bonds/dotfiles/.config/nix
 #
 # It is idempotent, backs up what it replaces, and NEVER activates anything —
-# no `nr`, no `darwin-rebuild switch`. Scott runs `nr` himself afterwards.
+# no `nr`, no `darwin-rebuild switch`. Whoever runs the recovery then runs `nr`.
 #
 # NOTE: this file IS tracked (.config/nix/repair-pins-recovery.sh). Older
 # revisions of this header claimed otherwise — the repo sets

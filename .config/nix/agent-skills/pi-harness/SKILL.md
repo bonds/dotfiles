@@ -33,7 +33,7 @@ from `<available_skills>` by design — that is not a discovery failure.
 | File | Does |
 |---|---|
 | `protected-paths.ts` | blocks `write`/`edit` to secrets, `.git`, `node_modules`, `~/.ssh`, agenix, `auth.json` |
-| `permission-gate.ts` | confirms `rm -rf`, `sudo`/`doas`, force-push, disk ops, and any `nr`/`*-rebuild switch` |
+| `permission-gate.ts` | confirms `rm -rf`, `sudo`/`doas`, force-push and disk ops — activating rebuilds are allowed |
 | `git-checkpoint.ts` | `git stash create` per turn; offers restore on fork |
 | `dirty-repo-guard.ts` | warns when edits land on a dirty tree |
 | `reported-cost.ts` | replaces pi's list-price cost with Deep Infra's `usage.estimated_cost` |

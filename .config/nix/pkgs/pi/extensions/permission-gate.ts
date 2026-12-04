@@ -5,9 +5,11 @@
  * commands this setup actually uses:
  *   - `doas` (sophrosyne's privilege escalation; `sudo` is rare here)
  *   - forced pushes (AGENTS.md forbids them on any remote)
- *   - system activation (`nr`, `nixos-rebuild switch`, …): builds are fine,
- *     but Scott runs the activating rebuild himself, so an agent must never
- *     reach it.
+ *   - destructive disk operations
+ *
+ * Activating rebuilds are deliberately NOT gated: agents run `nr` themselves,
+ * including the switch (AGENTS.md → Conventions). Osaurus is the exception and
+ * not because of a rule — its own sandbox blocks the switch, so it asks Scott.
  *
  * Non-interactive runs block by default rather than silently proceeding.
  */
@@ -25,19 +27,6 @@ const dangerous: { pattern: RegExp; unless?: RegExp; why: string }[] = [
 	{ pattern: /\b(chmod|chown)\b.*\b777\b/i, why: "world-writable permissions" },
 	{ pattern: /\bgit\s+push\b.*(\s-f\b|--force)/i, why: "forced push (forbidden on every remote here)" },
 	{ pattern: /\b(mkfs(\.\w+)?|dd\s+if=|diskutil\s+(erase|reformat))\b/i, why: "destructive disk operation" },
-	{
-		// `nr` only at command position (start, after a separator, or inside
-		// quotes, as in `fish -c 'nr'`), so `echo nr` and `grep nr` still run.
-		pattern: /(^|[;&|('"`])nr(?=$|[\s;&|)'"`])/i,
-		why: "system activation (Scott runs `nr` himself; build-only verification is allowed)",
-	},
-	{
-		// The switch forms, with an optional absolute path (doas rules match on
-		// the full path, e.g. /run/current-system/sw/bin/nixos-rebuild).
-		pattern:
-			/(^|[\s;&|('"`])(\S*\/)?((nixos|darwin)-rebuild\s+switch|nh\s+(os|darwin)\s+switch|home-manager\s+switch)(?=$|[\s;&|)'"`])/i,
-		why: "system activation (Scott runs the activating rebuild; `nh darwin build` is fine)",
-	},
 ];
 
 export default function (pi: ExtensionAPI) {

@@ -20,6 +20,7 @@ import brief from "../memory-brief.ts";
 import compact from "../auto-compact.ts";
 import recall from "../memory-recall.ts";
 import nudge from "../learning-nudge.ts";
+import gate from "../permission-gate.ts";
 
 type Handler = (event: any, ctx: any) => Promise<any> | any;
 const REPO = "/Users/scott/.local/share/dotfiles/worktree";
@@ -269,6 +270,42 @@ ok("an empty badge costs no extra call", quiet.calls === 1, String(quiet.calls))
 const throttled = await drain({ start: 34, then: 34, turns: 3 });
 ok("a badge that cannot be corrected is not re-polled", throttled.calls === 2, String(throttled.calls));
 ok("...and it still reads the backlog", throttled.status === "inbox 34", String(throttled.status));
+
+console.log("\n== permission-gate: activating rebuilds are allowed ==");
+
+/** A ctx whose confirm dialog answers `answer` and records how often it was asked. */
+function gateCtx(answer: "Yes" | "No" = "No") {
+	const asked: string[] = [];
+	return {
+		cwd: REPO,
+		hasUI: true,
+		ui: {
+			setStatus: () => {},
+			select: async (title: string) => {
+				asked.push(title);
+				return answer;
+			},
+		},
+		asked,
+	};
+}
+
+async function gateRun(command: string, answer: "Yes" | "No" = "No") {
+	const h = harness(gate);
+	const ctx = gateCtx(answer);
+	const result = await h.fire("tool_call", { toolName: "bash", input: { command } }, ctx);
+	return { blocked: Boolean(result?.block), asked: ctx.asked.length };
+}
+
+ok("`nr` runs without a prompt", (await gateRun("nr")).asked === 0);
+ok(
+	"a remote nr runs too",
+	(await gateRun("ssh sophrosyne \"fish -c 'nr'\"")).asked === 0,
+);
+ok("nixos-rebuild switch runs", (await gateRun("nixos-rebuild switch --flake .#sophrosyne")).asked === 0);
+ok("rm -rf is still confirmed", (await gateRun("rm -rf /tmp/x")).asked === 1);
+ok("...and answering No blocks it", (await gateRun("rm -rf /tmp/x", "No")).blocked === true);
+ok("force-push is still confirmed", (await gateRun("git push -f origin main")).asked === 1);
 
 console.log("\n== auto-compact: 100k, and never mid-task ==");
 
