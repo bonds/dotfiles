@@ -197,6 +197,10 @@ Three readers now parse it:
 - **The footer badge** carries the short form from `mem brief --json`
   (`nightly.alarm` = `fail` or `5d`), decided in `bin/mem` so the threshold and
   its wording have one home. Healthy and empty inbox = no badge line at all.
+  It is re-checked on `turn_end` while it is showing something (throttled to
+  30 s), so an inbox drained by `mem distill` clears mid-session — the injected
+  `<memory>` text still stays the session-start snapshot, because that is what
+  the snapshot rule protects.
 - **`mem doctor` fails** when the newest report is older than `NIGHTLY_STALE_DAYS`
   (2), which turns a dead agent red in `nr` and the pre-push hook within three
   days. A failing stage inside a fresh report only warns: today's run has not

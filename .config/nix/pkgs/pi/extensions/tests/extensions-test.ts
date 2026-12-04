@@ -243,6 +243,33 @@ ok(
 	(await badge({ inbox: 2, contradicting: 1, alarm: "3d" })) === "nightly 3d · inbox 2 · 1 clash",
 );
 
+/** Drive a session whose inbox count changes between the start and the turns. */
+async function drain(options: { start: number; then: number; turns?: number }) {
+	let call = 0;
+	const h = harness(brief, () => briefPayload({ inbox: call++ === 0 ? options.start : options.then }));
+	await h.fire("session_start", { reason: "startup" });
+	for (let i = 0; i < (options.turns ?? 1); i += 1) await h.fire("turn_end", {});
+	const event = { prompt: "hi", systemPromptOptions: { sections: {} as Record<string, string> } };
+	await h.fire("before_agent_start", event);
+	return { status: h.statuses.at(-1)?.[1], calls: h.calls.length, text: event.systemPromptOptions.sections.memory };
+}
+
+const drained = await drain({ start: 34, then: 0 });
+ok("a drained inbox clears the badge mid-session", drained.status === undefined, String(drained.status));
+ok("...after exactly one corrective `mem brief`", drained.calls === 2, String(drained.calls));
+ok(
+	"...and the injected text stays the session-start snapshot",
+	drained.text === "memory brief",
+	String(drained.text),
+);
+
+const quiet = await drain({ start: 0, then: 0 });
+ok("an empty badge costs no extra call", quiet.calls === 1, String(quiet.calls));
+
+const throttled = await drain({ start: 34, then: 34, turns: 3 });
+ok("a badge that cannot be corrected is not re-polled", throttled.calls === 2, String(throttled.calls));
+ok("...and it still reads the backlog", throttled.status === "inbox 34", String(throttled.status));
+
 console.log("\n== auto-compact: 100k, and never mid-task ==");
 
 /** Drive one `agent_settled` with a chosen context size and mode. */

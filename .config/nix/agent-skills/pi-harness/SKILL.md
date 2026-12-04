@@ -10,7 +10,8 @@ nix-store symlinks, and `settings.json` is re-merged on every activation, so an
 installed package that is not in the `piSettings` jq list is dropped by the next
 `nr`. Declare it there instead: `pi-fast-tui`, `pi-tidy-tools`, and
 `i-have-adhd` (git, unpinned: `/i-have-adhd` toggles ADHD-friendly output for a
-session, `pi --adhd` or `~/.pi/agent/.i-have-adhd-always` for every session).
+session; the every-session flag `~/.pi/agent/.i-have-adhd-always` is absent until
+you `touch` it, and `pi --adhd` needs no flag).
 The package's skill carries `disable-model-invocation: true`, so it is absent
 from `<available_skills>` by design — that is not a discovery failure.
 

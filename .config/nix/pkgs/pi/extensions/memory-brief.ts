@@ -28,6 +28,8 @@ import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-a
 const MEM_BIN = process.env.MEM_BIN ?? "mem";
 /** Generous for a command that reads four small files; a hang must not block the run. */
 const TIMEOUT_MS = 2500;
+/** How often a visible badge may be re-checked; `mem brief` is ~120 ms and local. */
+const REFRESH_MS = 30_000;
 const STATUS_KEY = "memory";
 
 interface Brief {
@@ -89,6 +91,7 @@ export default function (pi: ExtensionAPI) {
 	let brief: Brief | undefined;
 	let pending: Promise<Brief | undefined> | undefined;
 	let pendingFor: string | undefined;
+	let lastRefresh = 0;
 
 	/**
 	 * The brief for this working directory, loading it at most once. Never
@@ -120,13 +123,49 @@ export default function (pi: ExtensionAPI) {
 		return pending;
 	};
 
+	/**
+	 * Correct the badge without touching the injected text. The snapshot rule
+	 * applies to the prompt, not to the status row: an inbox drained by `mem
+	 * distill` mid-session leaves a count that is no longer true, and a badge
+	 * nobody can trust is worse than no badge. Only the three counts are
+	 * updated, so `<memory>` keeps the session-start text.
+	 *
+	 * Free when there is nothing to correct (no badge = no call), and throttled
+	 * otherwise, so a drained inbox costs one `mem brief` and then stops.
+	 */
+	const refresh = async (ctx: ExtensionContext): Promise<void> => {
+		if (!brief || statusOf(brief) === undefined) return;
+		if (Date.now() - lastRefresh < REFRESH_MS) return;
+		lastRefresh = Date.now();
+		try {
+			const result = await pi.exec(MEM_BIN, ["brief", "--cwd", ctx.cwd, "--json"], {
+				timeout: TIMEOUT_MS,
+				signal: ctx.signal,
+			});
+			if (result.code !== 0) return;
+			const fresh = parse(result.stdout, ctx.cwd);
+			if (!fresh) return;
+			brief.inbox = fresh.inbox;
+			brief.contradicting = fresh.contradicting;
+			brief.alarm = fresh.alarm;
+			if (ctx.hasUI) ctx.ui.setStatus(STATUS_KEY, statusOf(brief));
+		} catch {
+			// A badge that cannot be corrected is not worth a failed turn.
+		}
+	};
+
 	pi.on("session_start", async (_event, ctx) => {
 		// A new session gets a fresh snapshot: captures from the last one may
 		// have changed the inbox count.
 		brief = undefined;
 		pending = undefined;
 		pendingFor = undefined;
+		lastRefresh = 0;
 		void ensure(ctx);
+	});
+
+	pi.on("turn_end", async (_event, ctx) => {
+		await refresh(ctx);
 	});
 
 	pi.on("before_agent_start", async (event, ctx) => {
