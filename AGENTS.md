@@ -96,10 +96,9 @@ wiring rules are in the `pi-harness` skill.
 | `pi-harness` | editing pi config or an extension/skill/prompt; a tool, cost or session question |
 | `nix-updates` | `nr --update` behaviour: a dependency bump that failed to build, a pin added or expired, an overlay release that builds but is broken, or touching `nr-pins`/`flake-pins.json`/`verify-*.sh` |
 
-Agents without skill support can read `SKILL.md` directly. The `description` is
-what routes the model to the skill: say what it does **and** when to use it, and
-quote it (`description: "…"`) — an unquoted `key: value` inside it is invalid
-YAML and the harness skips the skill silently.
+**Load the skill named for the task before you debug it** — the description is
+what routes you, and skipping a skill that already documents the trap costs the
+whole arc. Agents without skill support can read `SKILL.md` directly.
 
 ## Compounding
 
@@ -113,7 +112,7 @@ skill in the same edit.** `mem doctor` reports the always-loaded budget.
 
 ## Conventions
 
-- **Shell commands must be fish-compatible.** The main interactive shell is fish; zsh only exists as a minimal entry point that immediately execs fish. Use `and` instead of `&&`, `(cmd)` instead of `$(cmd)`, `set -x FOO bar` instead of `export FOO=bar`, and avoid bashisms.
+- **Shell commands must be fish-compatible.** The main interactive shell is fish; zsh only exists as a minimal entry point that immediately execs fish. Use `and` instead of `&&`, `(cmd)` instead of `$(cmd)`, `set -x FOO bar` instead of `export FOO=bar`, and avoid bashisms. **The reverse holds for an agent's own tool shell:** `bash` runs the command, so fish idioms there exit 127 (`and: command not found`) — write tool commands in bash and shell scripts in fish.
 - **Fish gotcha — `if count $argv ...` mis-evaluates.** Do not write `if count $argv -lt 1`; `count` consumes the operator and bound as extra argv, so the condition misbehaves (observed: `count a b c` returned 3 but the `-lt 1` branch still fired). Always assign first: `set -l argc (count $argv)` then `if test $argc -lt 1`.
 - **Fish gotcha — `$VAR` used as a command must be a single token:** invoking a non-atomic value as a command (e.g. `$EDITOR file` where `$EDITOR = "echo hi"`) fails — fish looks up the whole string as one command name. This is fine in practice since `$EDITOR` is `hx`, but keep any command-valued var a single token.
 - **Fish gotcha — use `date`, not `strftime`:** `strftime` is not a fish builtin. Inline today's date with `(date "+%Y-%m-%d")`. (fish's `date` is the system command.)
