@@ -1,15 +1,19 @@
 """SearXNG MCP server — provides web_search tool for llama.cpp web UI"""
 
 import httpx
-from mcp.server import Server
-from mcp.types import Tool, TextContent
+from mcp.server import Server, ServerRequestContext
+from mcp.types import (
+    CallToolRequestParams,
+    CallToolResult,
+    ListToolsResult,
+    PaginatedRequestParams,
+    TextContent,
+    Tool,
+)
 from mcp.server.streamable_http_manager import StreamableHTTPSessionManager
 
-server = Server("searxng-search")
 
-
-@server.list_tools()
-async def list_tools():
+def _tools():
     return [
         Tool(
             name="web_search",
@@ -39,8 +43,7 @@ async def list_tools():
     ]
 
 
-@server.call_tool()
-async def call_tool(name: str, arguments: dict) -> list:
+async def _dispatch(name: str, arguments: dict) -> list:
     if name != "web_search":
         raise ValueError(f"Unknown tool: {name}")
 
@@ -83,6 +86,29 @@ async def call_tool(name: str, arguments: dict) -> list:
         )
     ]
 
+
+# mcp 2.x registration: handlers go to the Server constructor (the
+# @server.list_tools()/@server.call_tool() decorators were removed in mcp 2.0)
+# and return result objects instead of bare lists.
+
+
+async def _list_tools(
+    ctx: ServerRequestContext, params: PaginatedRequestParams | None
+) -> ListToolsResult:
+    return ListToolsResult(tools=_tools())
+
+
+async def _call_tool(
+    ctx: ServerRequestContext, params: CallToolRequestParams
+) -> CallToolResult:
+    return CallToolResult(content=await _dispatch(params.name, params.arguments or {}))
+
+
+server = Server(
+    "searxng-search",
+    on_list_tools=_list_tools,
+    on_call_tool=_call_tool,
+)
 
 session_manager = StreamableHTTPSessionManager(
     server,

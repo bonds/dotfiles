@@ -24,15 +24,20 @@ import threading
 import time
 import uuid
 
-from mcp.server import Server
-from mcp.types import Tool, TextContent
+from mcp.server import Server, ServerRequestContext
+from mcp.types import (
+    CallToolRequestParams,
+    CallToolResult,
+    ListToolsResult,
+    PaginatedRequestParams,
+    TextContent,
+    Tool,
+)
 from mcp.server.streamable_http_manager import StreamableHTTPSessionManager
 
 from reel_summarize.config import load as load_config
 from reel_summarize.pipeline import run_structured
 from reel_summarize.stages.download import fetch_metadata
-
-server = Server("reel-summarize")
 
 # ---------------------------------------------------------------------------
 # In-memory job store
@@ -115,8 +120,7 @@ def _authorized(headers: list[tuple[bytes, bytes]]) -> bool:
 # Tool definitions
 # ---------------------------------------------------------------------------
 
-@server.list_tools()
-async def list_tools():
+def _tools():
     return [
         Tool(
             name="start_summarize_reel",
@@ -171,8 +175,7 @@ async def list_tools():
     ]
 
 
-@server.call_tool()
-async def call_tool(name: str, arguments: dict) -> list:
+def _dispatch(name: str, arguments: dict) -> list:
     if name == "start_summarize_reel":
         url = arguments["url"]
         job_id = uuid.uuid4().hex[:12]
@@ -252,6 +255,34 @@ async def call_tool(name: str, arguments: dict) -> list:
     else:
         raise ValueError(f"Unknown tool: {name}")
 
+
+# ---------------------------------------------------------------------------
+# mcp 2.x registration
+# ---------------------------------------------------------------------------
+# mcp 2.0 removed the ``@server.list_tools()`` / ``@server.call_tool()``
+# decorators: handlers are now passed to the ``Server`` constructor and must
+# return the result objects (``ListToolsResult`` / ``CallToolResult``) rather
+# than bare lists. The bodies above stay plain functions so the diff stays
+# small and the pipeline logic is untouched.
+
+
+async def _list_tools(
+    ctx: ServerRequestContext, params: PaginatedRequestParams | None
+) -> ListToolsResult:
+    return ListToolsResult(tools=_tools())
+
+
+async def _call_tool(
+    ctx: ServerRequestContext, params: CallToolRequestParams
+) -> CallToolResult:
+    return CallToolResult(content=_dispatch(params.name, params.arguments or {}))
+
+
+server = Server(
+    "reel-summarize",
+    on_list_tools=_list_tools,
+    on_call_tool=_call_tool,
+)
 
 # ---------------------------------------------------------------------------
 # streamable HTTP transport (mirrors mcp-searxng-search)
