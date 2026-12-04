@@ -333,10 +333,15 @@ in {
     environmentFile = config.age.secrets.searx-secret-key.path;
   };
 
-  # searx reads its key from environmentFile, so rotating the secret does not
-  # change the unit and systemd leaves a failed searx running with the stale
-  # key. Restart it whenever the secret changes.
-  systemd.services.searx.restartTriggers = [config.age.secrets.searx-secret-key.path];
+  # searx-init runs `envsubst` to write /run/searx/settings.yml from the
+  # environmentFile, but it is a RemainAfterExit oneshot: rotating the secret
+  # never re-runs it, so searx keeps reading a settings file whose secret_key
+  # is empty (26.11 rejects that; 26.05 silently generated one). Trigger on the
+  # encrypted file so a rotation re-runs searx-init, and on searx so it re-reads
+  # the regenerated settings. `.path` is a constant string and never fires;
+  # `.file` is a path, which nixpkgs turns into its content-addressed store path.
+  systemd.services.searx-init.restartTriggers = [config.age.secrets.searx-secret-key.file];
+  systemd.services.searx.restartTriggers = [config.age.secrets.searx-secret-key.file];
 
   programs.firesafe-backup = {
     enable = true;
