@@ -116,24 +116,29 @@ in {
   # postActivation (139), so the retry must sit in postActivation to run after
   # launchd. Nix-darwin's own agents dodge the race with the legacy
   # `launchctl unload`/`load -w` pair driven through `launchctl asuser`; this
-  # retry drives the modern `bootstrap` through the same wrapper. Guarded and
-  # idempotent, so a re-run can never abort activation under `set -e`.
+  # retry drives the modern `bootstrap` through the same wrapper. The guard is
+  # the agent's loaded state, not its process: `pgrep` still lists the dying
+  # process right after bootout, so a process check would skip the retry in
+  # exactly the case it exists for. Idempotent, so a re-run can never abort
+  # activation under `set -e`.
   system.activationScripts.postActivation.text = lib.mkAfter ''
     syncthing_agent=org.nix-community.home.syncthing
     syncthing_uid=$(id -u -- scott)
-    if ! /usr/bin/pgrep -f 'syncthing serve' ; then
-      syncthing_try=0
-      while [ "$syncthing_try" -lt 3 ]; do
-        syncthing_try=$((syncthing_try + 1))
-        sleep 2
-        launchctl asuser "$syncthing_uid" sudo --user=scott -- \
-          launchctl bootstrap "gui/$syncthing_uid" \
-          "${userHome}/Library/LaunchAgents/$syncthing_agent.plist"  || true
-        if /usr/bin/pgrep -f 'syncthing serve' ; then
-          echo "syncthing: re-bootstrapped the launchd agent (bootout/bootstrap race)" >&2
-          break
-        fi
-      done
+    syncthing_try=0
+    while [ "$syncthing_try" -lt 3 ]; do
+      if launchctl print "gui/$syncthing_uid/$syncthing_agent" 2>&1 \
+        | awk '/state = running/ { found = 1 } END { exit !found }'; then
+        break
+      fi
+      syncthing_try=$((syncthing_try + 1))
+      sleep 2
+      launchctl asuser "$syncthing_uid" sudo --user=scott -- \
+        launchctl bootstrap "gui/$syncthing_uid" \
+        "${userHome}/Library/LaunchAgents/$syncthing_agent.plist" || true
+    done
+    if ! launchctl print "gui/$syncthing_uid/$syncthing_agent" 2>&1 \
+      | awk '/state = running/ { found = 1 } END { exit !found }'; then
+      echo "syncthing: launchd agent still not running after 3 bootstrap attempts" >&2
     fi
   '';
 }
