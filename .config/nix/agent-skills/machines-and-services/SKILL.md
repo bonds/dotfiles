@@ -101,6 +101,10 @@ Three machines managed from this repo:
     - ZFS dataset: `dragon/photos` mounted at `/dragon/media/photos`, `atime=off`. Files are upserted by UUID manifest (no `--delete` mirroring; deleted originals in Photos are not "deleted" from the backup — firesafe `.deleted/` note no longer applies to photos).
     - **Archived plan:** A larger restructure (promoting `/dragon/media` itself to a dataset) was researched but deferred — see `.config/nix/media-dataset-restructure-plan.md` for context.
   - **Minecraft Bedrock server: Native (no container) via `modules/minecraft-bedrock.nix`.
+    - **Starts on boot** (`wantedBy = ["multi-user.target"]`, added 2026-12-04). Until
+      then the unit had no install target, so it only ever started by hand and the
+      Aug 20 reboot dropped it — three months down with nothing in the journal to
+      say why. If it is inactive again, check `systemctl is-enabled` first.
     - Binary packaged at `pkgs/bedrock-server/` — `fetchurl` from Mojang, `autoPatchelfHook` for glibc compat.
     - Data dir: `/dragon/servers/minecraft` (migrated from old `/dragon/containers/minecraft`, kept as backup until `/dragon/containers` dataset was removed).
     - Runs as `minecraft` user, systemd service with FIFO console socket for graceful stop.
@@ -126,5 +130,11 @@ machine, and it is long enough that carrying it in every request is waste.
   --work-tree=$HOME checkout -f main"`.
 
 - **Nix deployments to remote machines:** Never attempt a cross-build from the local machine (aarch64-darwin cannot build x86_64-linux derivations that have `allowSubstitutes = false`, such as `arion-compose`). Instead, push the commit and then SSH directly to the target machine and a rebuild via **`fish -c 'nr'`** (runs detached in tmux session `nr-build`, mirroring local agent use) — or `fish -i -c 'nr'` to wait for the result: `ssh sophrosyne "fish -c 'nr'"`. `nr` handles the split build + exact-path `doas` switch, matching the noPass rules. Only fall back to `/run/current-system/sw/bin/nixos-rebuild` directly if `nr` itself is broken. Use the full `/run/current-system/sw/bin/nixos-rebuild` path if you do call it directly, so the `noPass` doas rule matches.
+- **`fish -i -c 'nr'` is for a local terminal, not over ssh.** Tried 2026-12-04
+  against sophrosyne: it did not run `nr` (no `~/.cache/nr/last.log` write, no new
+  generation) and dropped the connection into what looked like an existing tmux
+  session. What works: `ssh sophrosyne "fish -c 'nr'"` starts the detached
+  `nr-build` session — poll `readlink -f /nix/var/nix/profiles/system` until it
+  advances, then `tmux kill-session -t nr-build`.
 - **Remote rebuilds must run to completion — a background/no-TTY SSH job silently no-ops.** Any remote deploy that can't get a TTY or forward the agent (e.g. Hermes running it in `terminal(background=true)`, or a bare `nixos-rebuild` with `doas` when the agent isn't forwarded) fails to authenticate with doas, prints **nothing, and exits 0 while creating NO new generation** — it looks like success but changes nothing. Run the deploy in the foreground and verify a new generation actually landed: `readlink -f /nix/var/nix/profiles/system` (must differ from before) and look for the `Done. The new configuration is ...` line. Don't trust the exit code alone.
 - **sophrosyne's shell is fish.** Inline one-liners passed to `ssh sophrosyne '...'` must be fish-compatible: bash-isms abort the whole line before anything runs — e.g. appending `echo "RC=$?"` makes fish error on `$?` (treated as a command), killing the entire remote command. Use `$status` for exit codes on the remote side.
