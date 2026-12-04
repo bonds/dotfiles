@@ -49,6 +49,17 @@ plaintext appears at `/run/agenix/<name>`; verify it with
   key in its own file. One file per consumer so keys rotate independently.
 - **A new `.age` is invisible to `git status`** (`showUntrackedFiles = no`) —
   add it by explicit path.
+- **Trigger the unit that *generates* the settings, not the one that reads them.**
+  `searx-init` (a `RemainAfterExit` oneshot) runs `envsubst` to write
+  `/run/searx/settings.yml` from the `environmentFile`; `searx` only reads that
+  file. Rotating the secret re-runs neither, so the file kept an empty
+  `secret_key` — 26.11's searxng refuses to start on that while 26.05 silently
+  generated a key, so the channel upgrade is what exposed it. Trigger the
+  oneshot: `systemd.services.searx-init.restartTriggers = [age.secrets.<n>.file]`.
+  Use `.file` (a path, which nixpkgs turns into its content-addressed store
+  path), never `.path` — that is the constant string `/run/agenix/<n>` and its
+  hash never changes. To fix a machine without a rebuild: `doas systemctl
+  restart searx-init searx` re-runs `envsubst`.
 
 ### Machines
 Three machines managed from this repo:
