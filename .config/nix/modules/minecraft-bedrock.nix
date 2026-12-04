@@ -77,6 +77,10 @@ in {
       description = "Minecraft Bedrock Dedicated Server";
       after = ["network-online.target"];
       wants = ["network-online.target"];
+      # Without an install target the unit is only ever started by hand, so a
+      # reboot silently drops the server (found 2026-12-04: it had been down
+      # since the Aug 20 boot, with nothing in the journal to say why).
+      wantedBy = ["multi-user.target"];
 
       serviceConfig = {
         User = "minecraft";
