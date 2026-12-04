@@ -83,3 +83,4 @@ lesson that was true once is still a lesson about why it changed.
 - [2026-12-01 — A backtick in a double-quoted git commit -m runs the command, so the message lands corrupted](2026-12-01-backtick-in-commit-message-runs-commands.md)
 - [2026-12-03 — hermes sends post_tool_call status=ok for a success, so scanning the result text captures successes](2026-12-03-hermes-post-tool-call-status-is-authoritative.md)
 - [2026-12-03 — nr exits 0 when the build fails, because its last statement is an if block with no else](2026-12-03-nr-exits-zero-on-a-failed-build.md)
+- [2026-12-03 — rg from the worktree root skips .config/, so 'no reference anywhere in the flake' can be false](2026-12-03-rg-skips-the-hidden-config-dir.md)
