@@ -1,4 +1,8 @@
-{pkgs, ...}: let
+{
+  pkgs,
+  lib,
+  ...
+}: let
   userHome = import ../lib/user-home.nix pkgs;
   pruneGenerations = import ./prune-generations.nix {inherit pkgs;};
 in {
@@ -97,4 +101,39 @@ in {
       };
     };
   };
+
+  # launchd's bootout→bootstrap race, seen on the syncthing agent. That agent
+  # is declared by home-manager's `services.syncthing`, so its plist is
+  # reloaded by home-manager's launchd step, which uses the modern
+  # bootout/bootstrap API. When the bootstrap follows the bootout too closely,
+  # launchctl fails with "5: Input/output error" and the agent is left
+  # UNLOADED — syncthing then never starts, and the only symptom is one
+  # warning line in the activation log. Reproduced deterministically here; a
+  # ~5s gap between the two makes it succeed.
+  #
+  # nix-darwin renders activation scripts in this order
+  # (activation-scripts.nix): extraActivation (118) -> launchd (128) ->
+  # postActivation (139), so the retry must sit in postActivation to run after
+  # launchd. Nix-darwin's own agents dodge the race with the legacy
+  # `launchctl unload`/`load -w` pair driven through `launchctl asuser`; this
+  # retry drives the modern `bootstrap` through the same wrapper. Guarded and
+  # idempotent, so a re-run can never abort activation under `set -e`.
+  system.activationScripts.postActivation.text = lib.mkAfter ''
+    syncthing_agent=org.nix-community.home.syncthing
+    syncthing_uid=$(id -u -- scott)
+    if ! /usr/bin/pgrep -f 'syncthing serve' ; then
+      syncthing_try=0
+      while [ "$syncthing_try" -lt 3 ]; do
+        syncthing_try=$((syncthing_try + 1))
+        sleep 2
+        launchctl asuser "$syncthing_uid" sudo --user=scott -- \
+          launchctl bootstrap "gui/$syncthing_uid" \
+          "${userHome}/Library/LaunchAgents/$syncthing_agent.plist"  || true
+        if /usr/bin/pgrep -f 'syncthing serve' ; then
+          echo "syncthing: re-bootstrapped the launchd agent (bootout/bootstrap race)" >&2
+          break
+        fi
+      done
+    fi
+  '';
 }
