@@ -440,6 +440,16 @@ function nr
     if test "$_nr_old_system" != "$_nr_new_system"; and command --query what-changed
         what-changed "$_nr_old_system" "$_nr_new_system"
     end
+    # Report the switch, not the last thing printed. Without this the function's
+    # exit status is that of the `if` block above, and an unmatched `if` returns
+    # 0 — so a failed build exited 0 while nh had just printed "Exited after 1
+    # build failures". Observed 2026-12-03: a llama-cpp checkPhase failure left a
+    # tmux sentinel reading `NR_DONE rc=0`, which is the worst possible answer
+    # after a 48-minute build (see docs/learnings/2026-12-03-nr-exits-zero-on-a-
+    # failed-build.md). The build/switch status is already collected above
+    # (_nr_switch_ok = 0 on success, non-zero on a failed build or switch), so
+    # this only makes the existing answer visible to callers.
+    return $_nr_switch_ok
 end
 
 function hr
