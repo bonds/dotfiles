@@ -361,6 +361,14 @@ in {
         description = "llama-server (llama.cpp)";
         wantedBy = ["multi-user.target"];
         after = ["network.target"];
+        # llama.cpp 0.9.0's tools/MCP security gate intermittently exits 1 at
+        # startup (same argv warns on the next attempt) and systemd then gives
+        # up after 5 fast restarts, leaving the backend dead until the next
+        # activation — which silently empties what-changed's summaries. Rate
+        # limiting off so a transient failure always self-heals; Restart=always
+        # still bounds a genuinely broken config to a retry every RestartSec.
+        # See docs/learnings/2026-12-04-llamacpp-tools-security-gate-is-flaky.md
+        unitConfig.StartLimitIntervalSec = 0;
         serviceConfig = {
           ExecStart = lib.concatStringsSep " " (
             [
