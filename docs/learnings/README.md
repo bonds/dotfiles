@@ -97,3 +97,4 @@ lesson that was true once is still a lesson about why it changed.
 - [2026-12-05 — mitmproxy 12 has no `done` hook, so a streamed tee must flush at the protocol terminator](2026-12-05-mitmproxy-stream-tee-needs-terminator.md)
 - [2026-12-05 — A redaction regex must capture the prefix, not the token — otherwise it logs the secret and labels it redacted](2026-12-05-redaction-regex-capture-prefix-not-token.md)
 - [2026-12-05 — OMP is a pi fork with two different extension event shapes](2026-12-05-omp-pi-fork-extension-event-shapes.md)
+- [2026-12-05 — OMP's Deep Infra catalog already applies the discount; a cost override defeats it](2026-12-05-omp-catalog-applies-deepinfra-discount.md)

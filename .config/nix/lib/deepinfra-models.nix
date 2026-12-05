@@ -14,7 +14,10 @@
 # Cost fields are Deep Infra's LIST prices (USD per MILLION tokens), which the
 # harnesses need to report a cost at all; the per-request billed figure comes
 # from Deep Infra's own `usage.estimated_cost` (pi's reported-cost.ts extension
-# rewrites usage.cost from it). See modules/home/pi.nix for the full story.
+# rewrites usage.cost from it). OMP is the exception: `omp.nix` strips `cost`
+# from its generated models.yml because OMP's own catalog discovery already
+# applies `metadata.discount` (pricing * (1 - discount)); an explicit cost
+# would override the billed rate. See modules/home/pi.nix and omp.nix.
 {
   name = "Deep Infra";
   baseUrl = "https://api.deepinfra.com/v1/openai";

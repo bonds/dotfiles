@@ -169,6 +169,21 @@ the shape, not on a config flag:
   that clears footer status at settle must register `agent_end` on OMP, or the
   badge (`recall N`) stays in the footer after the turn.
 
+Costs: the shared block carries Deep Infra LIST prices for pi, whose
+`reported-cost.ts` rescales them from the provider's `usage.estimated_cost`.
+`omp.nix` deliberately drops `cost` from OMP's `models.yml`: OMP's own Deep
+Infra discovery prices a model at `pricing * (1 - discount)` (the billed rate),
+and an explicit `cost` overrides it — the 1017 then overstates ~2x (discount
+0.51), while stale static prices understate GLM/MiMo. Do not re-add `cost`
+there; if discovery fails the cost falls back to 0, not a wrong number.
+
+Auto-compact is wired too: `auto-compact.ts` is symlinked into
+`~/.omp/agent/extensions`. OMP has no `agent_settled`, so it runs on `agent_end`
+and skips non-terminal settles (`willContinue` / `awaitingAsyncWork`); it is
+TUI-only and idle-gated, so it never compacts mid-task. OMP compacts at 25% of
+the window (pi stays at 10%); `COMPACT_WINDOW_FRACTION` and
+`COMPACT_MIN_THRESHOLD` override the threshold for a run or a test.
+
 OMP's own `retain`/`recall`/`learn`/`reflect` tools (off by default) are a
 separate long-term store inside `~/.omp`; they do not replace `mem`, and the
 memory extensions deliberately use the shared store. `mem ingest omp` reads

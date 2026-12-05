@@ -46,8 +46,22 @@
   # happens while this symlink is in place. If a future release starts writing
   # it, the write fails loudly with EROFS and this should become an activation
   # copy like config.yml below.
+  #
+  # `cost` is deliberately dropped. OMP's own Deep Infra discovery prices a
+  # model at `pricing * (1 - discount)` (provider-models/openai-compat.ts),
+  # i.e. the billed rate, while the shared block carries LIST prices because
+  # pi's reported-cost.ts rescales them from `usage.estimated_cost`. Emitting
+  # `cost` here would override the catalog: the 1017 would overstate ~2x
+  # (discount 0.51), and GLM/MiMo would understate because their static list
+  # prices have drifted. With the field absent OMP keeps its billed catalog
+  # price; if discovery fails the cost falls back to 0 rather than a wrong
+  # number.
   modelsFile = (pkgs.formats.yaml {}).generate "omp-models.yml" {
-    providers.deepinfra = deepinfra;
+    providers.deepinfra =
+      deepinfra
+      // {
+        models = map (m: lib.removeAttrs m ["cost"]) deepinfra.models;
+      };
   };
 
   # `~/.omp/agent/config.yml`. Model selection in OMP lives in `modelRoles`,
@@ -108,6 +122,7 @@ in {
     ".omp/agent/extensions/learning-nudge.ts".source = ../../pkgs/pi/extensions/learning-nudge.ts;
     ".omp/agent/extensions/learnings-by-path.ts".source = ../../pkgs/pi/extensions/learnings-by-path.ts;
     ".omp/agent/extensions/record-learning.ts".source = ../../pkgs/pi/extensions/record-learning.ts;
+    ".omp/agent/extensions/auto-compact.ts".source = ../../pkgs/pi/extensions/auto-compact.ts;
   };
 
   # Same shape as the pi settings merge: run at activation, idempotent, and
