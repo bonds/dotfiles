@@ -4125,7 +4125,10 @@ def commit_store(message: str, push: bool = False) -> tuple:
     if rc != 0:
         return 1, out.strip()[:400]
     if not out.strip():
-        return 0, "store clean"
+        # A clean tree is not a no-op when pushing was asked for: the case that
+        # matters is a commit made earlier on this machine and never published,
+        # which is exactly how the store sat 40 days behind.
+        return (0, _push_store("store clean")) if push else (0, "store clean")
     # `add -A` is safe here and nowhere else in this repo family: every path
     # under the store is written by mem, so nothing unrelated can be swept in.
     rc, out = _git_store("add", "-A")
@@ -4136,14 +4139,16 @@ def commit_store(message: str, push: bool = False) -> tuple:
         return 1, f"git commit failed: {out.strip()[:300]}"
     first = (out.strip().splitlines() or ["committed"])[0][:120]
     detail = f"committed: {first}"
-    if not push:
-        return 0, detail
+    return (0, _push_store(detail)) if push else (0, detail)
+
+
+def _push_store(detail: str) -> str:
     rc, out = _git_store("push", STORE_REMOTE, "HEAD", timeout=90)
     if rc != 0:
         # A push needs TouchID over ssh: an unanswered prompt is a hand-off,
         # exactly as it is in a session, not a failed night.
-        return 0, f"{detail}; push to {STORE_REMOTE} failed: {out.strip()[:160]}"
-    return 0, f"{detail}; pushed to {STORE_REMOTE}"
+        return f"{detail}; push to {STORE_REMOTE} failed: {out.strip()[:160]}"
+    return f"{detail}; pushed to {STORE_REMOTE}"
 
 
 def cmd_store_commit(args) -> int:

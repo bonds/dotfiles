@@ -814,6 +814,28 @@ run nightly --no-ingest --no-summarize --no-index --no-distill --no-commit > /de
 printf 'x\n' >> "$T/mem/inbox.md"
 run nightly --no-ingest --no-summarize --no-index --no-distill --no-commit > /dev/null 2>&1
 [ -n "$(cd "$T/mem" && git status --porcelain)" ] && ok "--no-commit leaves it alone" || bad "committed anyway"
+# A clean tree is not the interesting case for --push: the one that matters is a
+# commit made earlier and never published, which is how the store sat 40 days
+# behind while every command reported success.
+git init -q --bare "$T/remote.git"
+( cd "$T/mem" && git remote add sophrosyne "$T/remote.git" )
+GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@example.invalid \
+GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@example.invalid \
+    run store-commit > /dev/null 2>&1
+[ -z "$(cd "$T/mem" && git status --porcelain)" ] && ok "tree clean before the push test" || bad "still dirty"
+GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@example.invalid \
+GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@example.invalid \
+    run store-commit --push > "$T/out" 2>&1
+check_rc 0 $? "store-commit --push runs on a clean tree"
+grep -q 'pushed to sophrosyne' "$T/out" && ok "pushes a commit it did not just make" || bad "no push: $(cat "$T/out")"
+branch=$(cd "$T/mem" && git rev-parse --abbrev-ref HEAD)
+[ "$(git -C "$T/remote.git" rev-parse "$branch" 2>/dev/null)" = "$(git -C "$T/mem" rev-parse HEAD)" ] \
+    && ok "the remote has it" || bad "remote is behind"
+GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@example.invalid \
+GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@example.invalid \
+    run store-commit --push > "$T/out" 2>&1
+check_rc 0 $? "nothing to push is not an error"
+grep -q 'store clean' "$T/out" && ok "says it is clean" || bad "no message: $(cat "$T/out")"
 
 printf '\n== principles: a proposal can be closed out ==\n'
 setup
