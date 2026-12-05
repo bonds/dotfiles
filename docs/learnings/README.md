@@ -88,3 +88,4 @@ lesson that was true once is still a lesson about why it changed.
 - [2026-12-04 — mcp 2.x deleted `@server.list_tools()`, so handlers go to the `Server` constructor](2026-12-04-mcp-2-removed-server-decorators.md)
 - [2026-12-04 — `doas` applies the LAST matching rule, and `doas -C` names the winner](2026-12-04-doas-uses-the-last-matching-rule.md)
 - [2026-12-04 — `garnix.io` still answers but `cache.garnix.io` is NXDOMAIN, so the cache is gone](2026-12-04-garnix-cache-subdomain-is-gone.md)
+- [2026-12-04 — `nr --update` on sophrosyne can lose its flake.lock to the next `post-receive` checkout](2026-12-04-nr-update-on-sophrosyne-can-lose-its-lock.md)
