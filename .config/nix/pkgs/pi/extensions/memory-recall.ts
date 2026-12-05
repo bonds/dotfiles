@@ -181,7 +181,16 @@ export default function (pi: ExtensionAPI) {
 		return { message: { customType: "memory-recall", content, display: false } };
 	});
 
-	pi.on("agent_settled", async (_event, ctx) => {
+	const clearStatus = async (_event: unknown, ctx: ExtensionContext) => {
 		if (ctx.hasUI) ctx.ui.setStatus(STATUS_KEY, undefined);
-	});
+	};
+
+	pi.on("agent_settled", clearStatus);
+
+	// OMP has no `agent_settled`; its run-end event is `agent_end`. Without
+	// this the `recall N` badge stays in the footer after the turn.
+	const api: unknown = pi;
+	if (api !== null && typeof api === "object" && "zod" in api) {
+		pi.on("agent_end", clearStatus);
+	}
 }

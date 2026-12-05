@@ -165,6 +165,9 @@ the shape, not on a config flag:
   `learnings-by-path` deliver through `tool_result.additionalContext` instead
   of returning `entries` (verified: the model sees the context on the next
   request).
+- `agent_settled` does not exist; the run-end event is `agent_end`. Anything
+  that clears footer status at settle must register `agent_end` on OMP, or the
+  badge (`recall N`) stays in the footer after the turn.
 
 OMP's own `retain`/`recall`/`learn`/`reflect` tools (off by default) are a
 separate long-term store inside `~/.omp`; they do not replace `mem`, and the
