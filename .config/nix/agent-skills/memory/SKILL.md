@@ -21,6 +21,8 @@ mem learn nix-flock --title … --symptom … --cause … --fix …
 mem recall "flock" --days 30 --source pi                # past sessions, all harnesses
 mem recall "holds a file across processes" --mode hybrid  # vectors + keywords
 mem index                                               # embed the archive (nightly too)
+mem store-commit [--push]                               # commit the curated store
+mem principles --mark <slug> promoted:<path>            # close out a proposal
 mem decisions                                           # ~/DECISIONS.md
 ```
 
@@ -34,6 +36,14 @@ out. `--source pi|opencode|hermes|all`, `--days`, `--limit`, `--tokens`.
 the archive redactor uses and exit 1 instead of storing a key. The store is plain
 markdown in a public repo, so a lesson about a token describes the shape ("a
 `ghp_` token"), not the token. `--allow-secret` is for patterns, never for keys.
+- **Capture refuses duplicates, in both directions.** A candidate is compared on
+its *signature* — the stamp and session id stripped, because whole-line identity
+can only ever match a byte-identical repeat, and the same failure captured a
+week later or by another harness carries a different minute and session. It is
+also scanned against `docs/learnings/`: a candidate the repo has already written
+down is not an unresolved lesson, and shared *rare* vocabulary is the test (a
+summed inverse-document-frequency score, so "file", "error" and "command" prove
+nothing). `--allow-dup` overrides both.
 - **`distill` flags what has been sitting there.** A candidate older than
 `--stale-days` (default 30) prints `STALE`, and each one is scanned against
 `AGENTS.md`, `DECISIONS.md` and the skills: `CONTRADICTS?` when the pair's
@@ -57,6 +67,21 @@ below the best hit survives it either, capped at 0.64 — bge-m3 compresses
 similarity into 0.5-0.7, so a good query tops out near 0.65 and its junk tail
 sits at 0.55-0.58, while a near-verbatim match can score 0.8 and must not drag
 the floor past the 0.65 band. `--min-score 0` keeps everything.
+
+**Docs and transcripts are budgeted separately.** They share a score scale but
+not a distribution: a 3 KB learnings entry is a long, diffuse vector, so its best
+match sits several points below a short turn's. Taking one global top-N meant
+zero curated documents came back for 22 of 22 realistic questions — the
+distilled answer was in the index and never in the result — so `semantic_hits`
+now keeps `docs[:limit]` and `turns[:limit*4]` apart and emits docs first.
+
+That number exists now: `pkgs/pi/evals/recall.sh` asks 22 questions the way a
+person would (not the way the title reads) and reports top-1, top-3 and
+anywhere-in-the-top-6. Baseline when it was written: 13/22, 17/22, 18/22, with
+the misses being entries newer than the index. Run it after touching the
+embedder, the thresholds, or `mem index` — and add a case whenever a lesson turns
+out to be one a future session will ask about. A failing case is the measurement,
+not a prompt to reword the question.
 
 `mem index` builds it: one row per archived turn plus one per curated doc, in
 `~/.local/share/agents/index/semantic.db` — outside the archive's git repo,
@@ -103,8 +128,8 @@ bare repo has no `.git` there.
 ## Recall on demand, and the nudge
 
 Two more `pi` extensions use `mem` at the moments a lesson is either useful or
-being made. Both are gated, because recall costs a network round-trip and a
-nudge costs attention:
+being made, and a third puts a lesson in front of the file it describes. All are
+gated, because recall costs a network round-trip and a nudge costs attention:
 
 - **`memory-recall.ts`** fires only for prompts that ask about the past ("how
   did we", "last time", "have we seen"). It starts `mem recall --mode semantic`
@@ -123,8 +148,17 @@ nudge costs attention:
   failed) was caught by a model before any test did, which is why the logic now
   has one.
 
-`bun ~/.config/nix/pkgs/pi/extensions/tests/extensions-test.ts` covers both
-against a fake `pi` (20 cases): the gating, the invisibility, the once-per-
+- **`learnings-by-path.ts`** is the other half of the brief. The brief lists the
+newest eight titles, which is a good advertisement and a bad index — an entry
+from October is never in view for the session editing the script it describes.
+So when a file is read or edited inside a repo, this one looks for entries whose
+text already names that path (or a distinctive basename, six characters or more)
+and emits up to three per turn, once per entry per session, invisibly. The corpus
+is read once, only when a matching path appears; `MEM_LEARNINGS_DIR` points it at
+a fixture in the tests, and reading a learnings entry never hints at itself.
+
+`bun ~/.config/nix/pkgs/pi/extensions/tests/extensions-test.ts` covers all three
+against a fake `pi` (58 cases): the gating, the invisibility, the once-per-
 session rule, and the shapes that must stay silent.
 
 ## Two kinds of lesson, two homes
@@ -211,6 +245,36 @@ ingest + index + doctor, never `summarize` (money) and never `distill` (a human
 decision). It writes no report — a repair is not a record. Nothing runs it
 automatically: a session-start job would race the 04:10 launchd run, spend
 minutes, and make the brief, which must stay read-only at ~120 ms, a writer.
+
+## The store's own history
+
+The store is a git repo with a `sophrosyne` remote, and for five weeks nothing
+committed it: on 2026-12-05 it held 241 uncommitted paths, 39 untracked nightly
+reports, and a remote 40 days behind — so "one store, four readers" was true on
+one machine only. `mem nightly` and `mem catchup` now commit it after writing the
+report (`--no-commit` opts out), and `mem store-commit [--push]` does it by hand.
+
+**The night job never pushes.** The remote is reached over ssh, so a push waits
+on TouchID, and a launchd job that blocks on a human is worse than a stale
+remote. `mem doctor` reports what is local-only — uncommitted paths and commits
+ahead of the remote-tracking ref — and `mem store-commit --push` is the explicit
+step, taken when someone is there to approve it.
+
+## Principles have a status
+
+`mem principles` generated 24 clustered proposals on 2026-10-26 and then nothing
+could record that one had been promoted, so the file could only be read whole or
+regenerated whole — and neither happened. Each proposal now carries
+`**Status**: proposed | promoted:<path> | rejected:<why>`:
+
+```bash
+mem principles --mark run-in-a-tty promoted:agent-skills/nix-updates/SKILL.md
+mem principles --mark diagnose-urls rejected:covered-by-nix-updates
+```
+
+A regenerated file carries decided statuses forward by slug, and the count of
+unreviewed proposals rides in the brief and in `mem doctor`, so the file is a
+worklist with a size rather than a wall of text.
 
 ## Per-harness wiring
 

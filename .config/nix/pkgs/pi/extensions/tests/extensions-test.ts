@@ -21,6 +21,10 @@ import compact from "../auto-compact.ts";
 import recall from "../memory-recall.ts";
 import nudge from "../learning-nudge.ts";
 import gate from "../permission-gate.ts";
+import learningsByPath from "../learnings-by-path.ts";
+import { mkdtempSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 
 type Handler = (event: any, ctx: any) => Promise<any> | any;
 const REPO = "/Users/scott/.local/share/dotfiles/worktree";
@@ -340,6 +344,91 @@ ok("...and fires just above the cap", (await settled({ tokens: 65_000, window: 8
 ok("an aborted run is not compacted", (await settled({ tokens: 400_000, aborted: true })) === 0);
 ok("a print run is not compacted", (await settled({ tokens: 400_000, mode: "print" })) === 0);
 ok("a busy session is not compacted", (await settled({ tokens: 400_000, idle: false })) === 0);
+
+console.log("\n== learnings-by-path: the entry that names the file you touched ==");
+
+// A fixture corpus, not the real one: a hint test that depends on what this
+// machine happens to have learned is a test that changes meaning every day.
+const learnDir = mkdtempSync(join(tmpdir(), "learnings-"));
+writeFileSync(
+	join(learnDir, "2026-10-19-pipe-masks-exit-code.md"),
+	"# Piping a command to `tail` hides the exit code\n\n`bin/mem` piped to `tail` reports success.\n",
+);
+writeFileSync(
+	join(learnDir, "2026-12-04-doas-uses-the-last-matching-rule.md"),
+	"# `doas` applies the last matching rule\n\n`.config/doas.conf` order matters.\n",
+);
+writeFileSync(join(learnDir, "README.md"), "# Learnings\n\n- a link\n");
+process.env.MEM_LEARNINGS_DIR = learnDir;
+
+const readOf = (path: string, isError = false) => ({
+	toolName: "read",
+	isError,
+	input: { path },
+	content: text("ok"),
+});
+const hintOf = (result: any) =>
+	(result?.entries ?? []).find((entry: any) => entry.customType === "learnings-by-path");
+
+{
+	const h = harness(learningsByPath);
+	await h.fire("session_start", {});
+	await h.fire("tool_result", readOf(join(REPO, "bin/mem")));
+	const hint = hintOf(await h.fire("turn_end", {}));
+	ok("hints when an entry names the path", Boolean(hint));
+	ok("quotes the entry's title", String(hint?.content).includes("Piping a command"));
+	ok("invisibly", hint?.display === false);
+	ok("and never asks for another turn", hint?.continue === undefined);
+
+	const again = await h.fire("tool_result", readOf(join(REPO, "bin/mem")));
+	ok("the same entry is not hinted twice", hintOf(await h.fire("turn_end", {})) === undefined, String(again));
+}
+
+{
+	const h = harness(learningsByPath);
+	await h.fire("session_start", {});
+	await h.fire("tool_result", readOf(join(REPO, "bin/wifi_qrcode")));
+	ok("an unrelated path says nothing", hintOf(await h.fire("turn_end", {})) === undefined);
+}
+
+{
+	const h = harness(learningsByPath);
+	await h.fire("session_start", {});
+	await h.fire("tool_result", readOf(join(REPO, "bin/mem"), true));
+	ok("a failed read says nothing", hintOf(await h.fire("turn_end", {})) === undefined);
+}
+
+{
+	const h = harness(learningsByPath);
+	await h.fire("session_start", {});
+	await h.fire("tool_result", readOf("/tmp/elsewhere/mem"));
+	ok("a path outside the repo says nothing", hintOf(await h.fire("turn_end", {})) === undefined);
+}
+
+{
+	const h = harness(learningsByPath);
+	await h.fire("session_start", {});
+	await h.fire("tool_result", readOf(join(REPO, "docs/learnings/2026-10-19-pipe-masks-exit-code.md")));
+	ok("reading a learnings entry does not hint at itself", hintOf(await h.fire("turn_end", {})) === undefined);
+}
+
+{
+	// Four matching entries, one turn: the cap holds, and the overflow is queued
+	// for the next turn rather than dropped.
+	const many = mkdtempSync(join(tmpdir(), "learnings-many-"));
+	for (let i = 0; i < 4; i += 1) {
+		writeFileSync(join(many, `2026-01-0${i + 1}-trap-${i}.md`), `# Trap ${i}\n\n\`bin/mem\` again.\n`);
+	}
+	process.env.MEM_LEARNINGS_DIR = many;
+	const h = harness(learningsByPath);
+	await h.fire("session_start", {});
+	await h.fire("tool_result", readOf(join(REPO, "bin/mem")));
+	const first = hintOf(await h.fire("turn_end", {}));
+	ok("caps at three entries per turn", (String(first?.content).match(/Trap \d/g) ?? []).length === 3);
+	const second = hintOf(await h.fire("turn_end", {}));
+	ok("queues the overflow for the next turn", (String(second?.content).match(/Trap \d/g) ?? []).length === 1);
+	process.env.MEM_LEARNINGS_DIR = learnDir;
+}
 
 console.log(`\n== summarized: ${pass} passed, ${fail} failed ==\n`);
 process.exit(fail === 0 ? 0 : 1);

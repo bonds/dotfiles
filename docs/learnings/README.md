@@ -91,3 +91,5 @@ lesson that was true once is still a lesson about why it changed.
 - [2026-12-04 — `nr --update` on sophrosyne can lose its flake.lock to the next `post-receive` checkout](2026-12-04-nr-update-on-sophrosyne-can-lose-its-lock.md)
 - [2026-12-04 — llama.cpp 0.9.0's tools/MCP security gate fails at random, and its advice names a flag that does not exist](2026-12-04-llamacpp-tools-security-gate-is-flaky.md)
 - [2026-12-04 — Naming your own tmux session `nr-build` makes `nr` refuse to run, and the session dies with no output](2026-12-04-naming-your-tmux-session-nr-build-makes-nr-refuse.md)
+- [2026-12-05 — HN's Algolia items API puts comment bodies in `text`, and a null `gsub` kills the whole jq pipeline](2026-12-05-hn-algolia-items-text-field.md)
+- [2026-12-05 — MEM_DOCS relabels curated docs, so indexing a fixture adds duplicate rows to the shared index](2026-12-05-mem-docs-override-relabels-index-rows.md)

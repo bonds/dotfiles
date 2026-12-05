@@ -757,5 +757,96 @@ setup
 run brief --cwd "$T/repo" > "$T/out" 2>&1
 grep -q 'none yet' "$T/out" && ok "an empty repo is told how to start" || bad "no nudge: $(cat "$T/out")"
 
+printf '\n== inbox: the same lesson a week later is the same candidate ==\n'
+# The stamp and the session id are metadata. Comparing whole lines (which is
+# what append_locked does) can only ever match a byte-identical repeat, so a
+# failure captured by another harness or on another day landed twice.
+setup
+run inbox add bash "jq: null cannot be matched" --session aaaa > /dev/null
+run inbox add bash "jq: null cannot be matched" --session bbbb > "$T/out" 2>&1
+check_rc 1 $? "dedupes across stamps and sessions"
+grep -q 'same lesson' "$T/out" && ok "says why" || bad "no reason: $(cat "$T/out")"
+[ "$(grep -c '^- \[' "$T/mem/inbox.md")" -eq 1 ] && ok "one line, not two" || bad "duplicated"
+run inbox add bash "flock is missing on macOS" --session cccc > /dev/null
+check_rc 0 $? "a different lesson still lands"
+
+printf '\n== inbox: a lesson the repo already recorded is not a candidate ==\n'
+setup
+run learn jq-null --repo "$T/repo" --title "jq gsub on null kills the pipeline" \
+    --symptom "jq: null cannot be matched" --cause "gsub on null is an error" \
+    --fix "guard with select" > /dev/null
+run inbox add bash "jq: null (null) cannot be matched, as it is not a string" > "$T/out" 2>&1
+check_rc 1 $? "refuses a duplicate of a learnings entry"
+grep -q 'already learned' "$T/out" && ok "says it is already learned" || bad "no pointer: $(cat "$T/out")"
+grep -q 'jq-null' "$T/out" && ok "names the entry" || bad "slug missing: $(cat "$T/out")"
+[ -f "$T/mem/inbox.md" ] && bad "wrote it anyway" || ok "inbox untouched"
+run inbox add bash "jq: null (null) cannot be matched, as it is not a string" --allow-dup > /dev/null
+check_rc 0 $? "--allow-dup overrides"
+# The check must not be a blanket "shares a word with the corpus": every entry
+# and every candidate talks about files, errors and commands.
+run inbox add bash "the printer queues a second copy on resume" > /dev/null
+check_rc 0 $? "an unrelated lesson is not swallowed"
+
+printf '\n== store: the curated store commits itself ==\n'
+setup
+GIT="git -c user.email=t@example.invalid -c user.name=test"
+( cd "$T/mem" && git init -q . && $GIT add -A && $GIT commit -qm init ) > /dev/null 2>&1
+printf 'a candidate\n' > "$T/mem/inbox.md"
+GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@example.invalid \
+GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@example.invalid \
+    run store-commit > "$T/out" 2>&1
+check_rc 0 $? "store-commit runs"
+grep -q 'committed' "$T/out" && ok "commits" || bad "no commit: $(cat "$T/out")"
+[ -z "$(cd "$T/mem" && git status --porcelain)" ] && ok "clean afterwards" || bad "still dirty"
+GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@example.invalid \
+GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@example.invalid \
+    run store-commit > "$T/out" 2>&1
+check_rc 0 $? "a clean store is not an error"
+grep -q 'store clean' "$T/out" && ok "says it is clean" || bad "no message: $(cat "$T/out")"
+printf 'more\n' >> "$T/mem/inbox.md"
+GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@example.invalid \
+GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@example.invalid \
+    run nightly --no-ingest --no-summarize --no-index --no-distill > "$T/out" 2>&1
+check_rc 0 $? "nightly runs"
+grep -q 'store-commit' "$T/out" && ok "the night job commits the store" || bad "no commit stage: $(cat "$T/out")"
+[ -z "$(cd "$T/mem" && git status --porcelain)" ] && ok "including the report it just wrote" || bad "report left uncommitted"
+run nightly --no-ingest --no-summarize --no-index --no-distill --no-commit > /dev/null 2>&1
+printf 'x\n' >> "$T/mem/inbox.md"
+run nightly --no-ingest --no-summarize --no-index --no-distill --no-commit > /dev/null 2>&1
+[ -n "$(cd "$T/mem" && git status --porcelain)" ] && ok "--no-commit leaves it alone" || bad "committed anyway"
+
+printf '\n== principles: a proposal can be closed out ==\n'
+setup
+mkdir -p "$T/mem/principles"
+cat > "$T/mem/principles/proposed-2026-10-26.md" <<'PROP'
+# Proposed principles
+
+## Signal: error:x
+
+### verify-the-generation
+**Statement**: Check the generation advanced.
+**Suggested rung**: agents-md
+
+### run-in-a-tty
+**Statement**: Use a tty.
+**Suggested rung**: skill
+PROP
+run principles --mark verify-the-generation --status promoted:AGENTS.md > "$T/out" 2>&1
+check_rc 0 $? "marks a proposal"
+grep -q 'promoted:AGENTS.md' "$T/mem/principles/proposed-2026-10-26.md" \
+    && ok "status recorded" || bad "no status line"
+[ "$(grep -c '^### ' "$T/mem/principles/proposed-2026-10-26.md")" -eq 2 ] \
+    && ok "leaves the other proposals alone" || bad "rewrote the file"
+run principles --mark verify-the-generation --status rejected:already-covered > /dev/null 2>&1
+[ "$(grep -c '^\*\*Status\*\*' "$T/mem/principles/proposed-2026-10-26.md")" -eq 1 ] \
+    && ok "re-marking replaces, never duplicates" || bad "two status lines"
+run doctor > "$T/out" 2>&1
+grep -q '1 of 2 proposal(s) unreviewed' "$T/out" && ok "doctor counts what is waiting" \
+    || bad "doctor: $(grep -i 'propos' "$T/out")"
+run brief --cwd "$T/repo" > "$T/out" 2>&1
+grep -q 'principles: 1 unreviewed' "$T/out" && ok "the brief carries the count" || bad "brief: $(cat "$T/out")"
+run principles --mark nope --status promoted:x > "$T/out" 2>&1
+check_rc 1 $? "an unknown slug is refused"
+
 printf '\n== summarized: %d passed, %d failed ==\n' "$pass" "$fail"
 [ "$fail" -eq 0 ]

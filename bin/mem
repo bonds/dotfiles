@@ -143,6 +143,115 @@ def append_locked(line: str) -> bool:
     return True
 
 
+_STAMP_RE = re.compile(r"^- \[\d{4}-\d{2}-\d{2} \d{2}:\d{2}\]\s*")
+_SESSION_RE = re.compile(r"\s*—\s*~\s*—\s*session\s+\S+\s*$")
+_KIND_RE = re.compile(r"^[a-z-]+(?:\s+x\d+)?\s+—\s*", re.IGNORECASE)
+_WORD_RE = re.compile(r"[a-z0-9][a-z0-9.+-]*")
+
+# Words that carry no signal, so sharing one is not evidence that two captures
+# are the same lesson. Deliberately includes the vocabulary of failure itself:
+# every candidate is about an error, a file, a command or a return code.
+_STOPWORDS = set("""
+a an the and or but if then than that this these those there here is are was
+were be been being am do does did done have has had not no yes can cannot could
+would should will shall may might must about after again all also any as at
+before both by for from into it its just like more most much new nor of off on
+once only other our out over own same so some such still their them they to too
+under until up very way we what when where which while who why with you your
+error errors exit code status failed failure null none true false file files line
+lines call calls tool tools output input command commands returned return returns
+got get gets make makes made use used uses using one two three first second last
+time times still yet even back well
+""".split())
+
+# Two captures of the same lesson are one candidate. The rarity sum is what makes
+# that decidable: a candidate shares "file", "error" and "command" with half the
+# corpus, but the words that actually name the trap appear in one entry.
+LEARNINGS_MATCH_SCORE = 1.3
+
+
+def candidate_signature(line: str) -> str:
+    """What a candidate *says*, with the parts that always differ removed.
+
+    The stamp and the session id are metadata. `append_locked` compares whole
+    lines, so it can only ever match a byte-identical repeat: the same failure
+    captured a week later, or by another harness, carries a different minute and
+    a different session and lands as a second candidate. This is the key the
+    inbox set was always meant to be compared on.
+    """
+    body = _SESSION_RE.sub("", _STAMP_RE.sub("", line.strip()))
+    body = _KIND_RE.sub("", body).lower()
+    return " ".join(_WORD_RE.findall(body))
+
+
+def _signal_words(text: str) -> set:
+    return {word for word in _WORD_RE.findall(text.lower())
+            if len(word) >= 2 and word not in _STOPWORDS and not word.isdigit()}
+
+
+def learning_corpus() -> list:
+    """(slug, text) for every docs/learnings entry this capture can see.
+
+    Three roots, because the tracked tree is materialised three times: the repo
+    the session is in, the dotfiles edit checkout (where `learning` writes), and
+    `learnings_root()`. An explicit MEM_DOCS wins outright — a fixture is a
+    corpus, and mixing it with the real one would make the tests depend on what
+    this machine happens to have learned.
+    """
+    if _DOC_ENV:
+        roots = [pathlib.Path(_DOC_ENV)]
+    else:
+        roots = []
+        for root in (git_toplevel(), dotfiles_edit_checkout()):
+            if root is not None:
+                roots.append(root / "docs" / "learnings")
+        roots.append(learnings_root())
+    seen = {}
+    for root in roots:
+        if not root.is_dir():
+            continue
+        for path in sorted(root.glob("*.md")):
+            if path.name == "README.md" or path.stem in seen:
+                continue
+            try:
+                seen[path.stem] = path.read_text(errors="replace")
+            except OSError:
+                continue
+    return list(seen.items())
+
+
+def learnings_already_say(text: str) -> str | None:
+    """The slug of a learnings entry that already records this, or None.
+
+    A capture arrives as a raw symptom ("jq: error … null cannot be matched"),
+    so it will never share a title with the entry it duplicates. Shared rare
+    vocabulary is the signal: score each entry by summed inverse document
+    frequency of the words it has in common, and require at least two of them.
+    """
+    corpus = learning_corpus()
+    if not corpus:
+        return None
+    wanted = _signal_words(text)
+    if len(wanted) < 2:
+        return None
+    docs = {}
+    df = {}
+    for slug, body in corpus:
+        words = _signal_words(body)
+        docs[slug] = words
+        for word in words:
+            df[word] = df.get(word, 0) + 1
+    best_score, best_slug = 0.0, None
+    for slug, words in docs.items():
+        shared = wanted & words
+        if len(shared) < 2:
+            continue
+        score = sum(1.0 / df[word] for word in shared if word in df)
+        if score > best_score:
+            best_score, best_slug = score, slug
+    return best_slug if best_score >= LEARNINGS_MATCH_SCORE else None
+
+
 def cmd_inbox_add(args) -> int:
     text = " ".join(args.text).strip()
     if not text:
@@ -151,6 +260,22 @@ def cmd_inbox_add(args) -> int:
     line = f"- [{now_stamp()}] {args.kind} — {text}"
     if args.session:
         line += f" — ~ — session {args.session}"
+    if not getattr(args, "allow_dup", False):
+        signature = candidate_signature(line)
+        for existing in inbox_candidates():
+            if candidate_signature(existing) == signature:
+                print("mem: already in the inbox (same lesson, different stamp)",
+                      file=sys.stderr)
+                return 1
+        # The other half of the boundary. A candidate that the repo has already
+        # written down is not an unresolved lesson — this session filed the
+        # jq-null trap as a candidate one minute after writing its entry, and
+        # `distill` would have presented it as new.
+        known = learnings_already_say(text)
+        if known:
+            print(f"mem: already learned — docs/learnings/{known} records this "
+                  "(pass --allow-dup if it is a different lesson)", file=sys.stderr)
+            return 1
     if append_locked(line):
         print(f"mem: captured ({args.kind})")
         return 0
@@ -2644,7 +2769,16 @@ def semantic_hits(query: str, days: int, limit: int, min_score: float = SEMANTIC
         floor = max(min_score, min(scored[0][0] - SEMANTIC_MARGIN, SEMANTIC_FLOOR_CAP))
         scored = [row for row in scored if row[0] >= floor]
     hits = []
-    for score, kind, ref, harness, when, role, text in scored[: max(limit * 4, 12)]:
+    # Curated docs and transcripts share a score scale but not a distribution: a
+    # 3 KB learnings entry is a long, diffuse vector, so its best match sits
+    # several points below a short turn's. Taking one global top-N therefore
+    # returned *no* curated document for 22 of 22 realistic queries
+    # (evals/recall.sh): the distilled answer was in the index and never in the
+    # result, which inverts the whole reason the docs are indexed. Budget the
+    # two classes separately, docs first — the order the display already wanted.
+    docs = [row for row in scored if row[1] == "doc"][:limit]
+    turns = [row for row in scored if row[1] != "doc"][: max(limit * 4, 12)]
+    for score, kind, ref, harness, when, role, text in docs + turns:
         if not text:
             continue
         if kind == "doc":
@@ -3396,7 +3530,112 @@ def audit_proposals(path: pathlib.Path) -> int:
     return 0
 
 
+_STATUS_LINE = re.compile(r"(?m)^\*\*Status\*\*:[^\n]*\n?")
+_STATUS_VALUE = re.compile(r"(?m)^\*\*Status\*\*:\s*(\S+)")
+
+
+def principle_sections(text: str) -> list:
+    """(slug, section) for each proposal in a proposal file."""
+    parts = re.split(r"(?m)^### ", text)[1:]
+    return [(part.splitlines()[0].strip(), part) for part in parts if part.strip()]
+
+
+def principle_status(section: str) -> str:
+    match = _STATUS_VALUE.search(section)
+    return match.group(1).strip() if match else "proposed"
+
+
+def principles_summary() -> dict:
+    """Counts from the newest proposal file, for the brief and `doctor`.
+
+    Proposals were generated once, on 2026-10-26, and nothing could record that
+    one had been promoted — so a file of 24 candidates could only be read whole
+    or regenerated whole, and neither happened. A status line per proposal is
+    what makes "24 proposed, 0 reviewed (40d)" sayable.
+    """
+    out = {"file": None, "total": 0, "proposed": 0, "promoted": 0,
+           "rejected": 0, "days": None}
+    files = sorted(PRINCIPLES.glob("proposed-*.md"))
+    if not files:
+        return out
+    newest = files[-1]
+    out["file"] = newest.name
+    try:
+        out["days"] = (dt.date.today()
+                       - dt.date.fromisoformat(newest.stem.split("-", 1)[1])).days
+    except (OSError, ValueError, IndexError):
+        pass
+    try:
+        text = newest.read_text(errors="replace")
+    except OSError:
+        return out
+    for _slug, section in principle_sections(text):
+        out["total"] += 1
+        status = principle_status(section)
+        if status.startswith("promoted"):
+            out["promoted"] += 1
+        elif status.startswith("rejected"):
+            out["rejected"] += 1
+        else:
+            out["proposed"] += 1
+    return out
+
+
+def carry_status(block: str, previous: dict) -> str:
+    """Re-insert a decided status after regenerating the same slug."""
+    def repl(match):
+        slug = match.group(1).strip()
+        status = previous.get(slug)
+        if not status:
+            return match.group(0)
+        return f"### {slug}\n**Status**: {status}\n"
+
+    return re.sub(r"(?m)^### (.+?)[ \t]*$", repl, block)
+
+
+def mark_principle(path: pathlib.Path, slug: str, status: str) -> bool:
+    """Set one proposal's status line, leaving the rest of the file alone."""
+    try:
+        text = path.read_text(encoding="utf-8")
+    except OSError as exc:
+        die(f"cannot read {path}: {exc}", 2)
+    parts = re.split(r"(?m)^(### )", text)
+    changed = False
+    out = [parts[0]]
+    for i in range(1, len(parts), 2):
+        delim, body = parts[i], parts[i + 1]
+        head, _, rest = body.partition("\n")
+        if head.strip() == slug:
+            rest = _STATUS_LINE.sub("", rest)
+            out.append(f"{delim}{head}\n**Status**: {status}\n{rest}")
+            changed = True
+        else:
+            out.append(delim + body)
+    if not changed:
+        return False
+    write_atomic(path, "".join(out))
+    return True
+
+
 def cmd_principles(args) -> int:
+    if getattr(args, "mark", None):
+        target = (pathlib.Path(args.file) if getattr(args, "file", None)
+                  else (sorted(PRINCIPLES.glob("proposed-*.md")) or [None])[-1])
+        if target is None:
+            die("no proposal file to mark; run `mem principles` first", 1)
+        if not target.exists():
+            die(f"no such proposal file: {target}", 2)
+        status = args.status
+        if not status:
+            die("--mark needs --status, e.g. promoted:agent-skills/memory/SKILL.md", 2)
+        if not mark_principle(target, args.mark, status):
+            die(f"no proposal named {args.mark} in {target.name}", 1)
+        print(f"mem: {args.mark} -> {status} ({target.name})")
+        summary = principles_summary()
+        print(f"mem: {summary['proposed']} still proposed, {summary['promoted']} promoted, "
+              f"{summary['rejected']} rejected")
+        return 0
+
     if args.audit:
         if args.audit == "latest":
             found = sorted(PRINCIPLES.glob("proposed-*.md"))
@@ -3444,6 +3683,23 @@ def cmd_principles(args) -> int:
         return 0
 
     target = PRINCIPLES / f"proposed-{today()}.md"
+    # A regenerated file must not lose the decisions taken on the old one: the
+    # slug is the identity, and a proposal that was promoted last month is not
+    # new because today's clustering found it again.
+    previous = {}
+    for old in sorted(PRINCIPLES.glob("proposed-*.md")):
+        try:
+            old_text = old.read_text(errors="replace")
+        except OSError:
+            continue
+        for slug, section in principle_sections(old_text):
+            status = principle_status(section)
+            if status != "proposed":
+                previous[slug] = status
+    if previous:
+        proposals = [carry_status(block, previous) for block in proposals]
+        print(f"mem: carried {len(previous)} decided status(es) forward")
+
     write_atomic(target, (
         "---\n"
         "kind: principle-proposals\n"
@@ -3454,7 +3710,9 @@ def cmd_principles(args) -> int:
         "---\n\n"
         "# Proposed principles\n\n"
         "Generated from the archive. Nothing here is in effect: promoting one means\n"
-        "editing the skill it names, as a diff, for review.\n\n"
+        "editing the skill it names, as a diff, for review. Record the decision so\n"
+        "the file can be read as a worklist rather than a wall:\n\n"
+        "    mem principles --mark <slug> promoted:<path>   # or rejected:<why>\n\n"
         + "\n".join(proposals)))
     print(f"mem: wrote {target} ({len(proposals)} cluster(s), ${spent:.4f})")
     return 0
@@ -3532,7 +3790,7 @@ def cmd_doctor(args) -> int:
     brief = brief_text(
         pathlib.Path.cwd(), brief_repo,
         brief_learnings(brief_repo) if brief_repo is not None else [],
-        brief_inbox(), brief_freshness(), distill_stats(),
+        brief_inbox(), brief_freshness(), distill_stats(), principles_summary(),
     )
     findings.append(("info", "budget",
                      f"session brief        {_tokens(brief):5} tokens (this repo, per session)"))
@@ -3722,6 +3980,41 @@ def cmd_doctor(args) -> int:
         else:
             findings.append(("warn", "freshness", "nightly reports directory is empty"))
 
+    # --- store ----------------------------------------------------------
+    # The curated store's own history: an uncommitted store is a store that
+    # exists on one machine, which is the opposite of what it is for.
+    if store_is_repo():
+        dirty = store_dirty_paths()
+        age = store_last_commit_age()
+        aged = f", last commit {age}d ago" if age is not None else ""
+        findings.append(("warn" if dirty else "ok", "store",
+                         f"{dirty} uncommitted path(s){aged}" if dirty
+                         else f"clean{aged}"))
+        ahead = store_unpushed()
+        if ahead:
+            findings.append(("warn", "store",
+                             f"{ahead} commit(s) not pushed to {STORE_REMOTE} "
+                             "— `mem store-commit --push`"))
+        elif ahead is None:
+            # No tracking ref means nobody has fetched or pushed yet: "in step"
+            # would be a guess, so say what is actually known.
+            findings.append(("info", "store",
+                             f"no refs/remotes/{STORE_REMOTE}/* — never fetched or pushed"))
+    else:
+        findings.append(("info", "store", f"no git repository at {MEMORY_DIR}"))
+
+    # --- principles -----------------------------------------------------
+    # A proposal file nobody closes out is a wall of text pretending to be a
+    # worklist. Nothing here promotes anything; it counts what is waiting.
+    proposals = principles_summary()
+    if proposals["total"]:
+        days = f" ({proposals['days']}d old)" if proposals["days"] is not None else ""
+        level = "warn" if proposals["proposed"] and (proposals["days"] or 0) > 30 else "ok"
+        findings.append((level, "principles",
+                         f"{proposals['proposed']} of {proposals['total']} proposal(s) "
+                         f"unreviewed{days}" if proposals["proposed"]
+                         else f"all {proposals['total']} reviewed{days}"))
+
     # --- report ---------------------------------------------------------
     if args.json:
         print(json.dumps({
@@ -3762,6 +4055,104 @@ NIGHTLY_HARNESSES = ("pi", "opencode", "hermes", "osaurus")
 # the age of the newest report is the only evidence the loop still runs. One day
 # is normal: the report is written after the check that reads it.
 NIGHTLY_STALE_DAYS = 2
+
+# --- the store's git identity ----------------------------------------------
+#
+# The curated store is a git repo with a remote, and nothing ever committed it:
+# on 2026-12-05 it held 241 uncommitted paths and its sophrosyne remote was 40
+# days behind, so the "one store, four readers" invariant was true on one
+# machine only. The night job is the one place that can close that loop without
+# a session having to remember — but it must not *push*: the remote is reached
+# over ssh, so a push waits on TouchID, and a launchd job that blocks on a human
+# is worse than a stale remote. Push is explicit.
+STORE_REMOTE = os.environ.get("MEM_STORE_REMOTE", "sophrosyne")
+STORE_DIRTY_WARN_DAYS = 3
+
+
+def _git_store(*argv, timeout: int = 120) -> tuple:
+    """Run git inside the curated store. Returns (rc, combined output)."""
+    try:
+        proc = subprocess.run(["git", "-C", str(MEMORY_DIR), *argv],
+                              capture_output=True, text=True, timeout=timeout)
+    except (OSError, subprocess.SubprocessError) as exc:
+        return 1, str(exc)
+    return proc.returncode, (proc.stdout or "") + (proc.stderr or "")
+
+
+def store_is_repo() -> bool:
+    return (MEMORY_DIR / ".git").exists()
+
+
+def store_dirty_paths() -> int:
+    rc, out = _git_store("status", "--porcelain")
+    return len([ln for ln in out.splitlines() if ln.strip()]) if rc == 0 else 0
+
+
+def store_last_commit_age() -> int | None:
+    rc, out = _git_store("log", "-1", "--format=%cI")
+    if rc != 0 or not out.strip():
+        return None
+    try:
+        when = dt.datetime.fromisoformat(out.strip())
+    except ValueError:
+        return None
+    return (dt.datetime.now(when.tzinfo) - when).days
+
+
+def store_unpushed() -> int | None:
+    """Commits ahead of the remote-tracking ref, without touching the network."""
+    rc, branch = _git_store("rev-parse", "--abbrev-ref", "HEAD")
+    branch = branch.strip()
+    if rc != 0 or not branch:
+        return None
+    ref = f"refs/remotes/{STORE_REMOTE}/{branch}"
+    if _git_store("rev-parse", "--verify", "--quiet", ref)[0] != 0:
+        return None
+    rc, out = _git_store("rev-list", "--count", f"{ref}..HEAD")
+    if rc != 0:
+        return None
+    try:
+        return int(out.strip() or 0)
+    except ValueError:
+        return None
+
+
+def commit_store(message: str, push: bool = False) -> tuple:
+    """Commit the curated store, and push only when asked to."""
+    if not store_is_repo():
+        return 0, "no store repository"
+    rc, out = _git_store("status", "--porcelain")
+    if rc != 0:
+        return 1, out.strip()[:400]
+    if not out.strip():
+        return 0, "store clean"
+    # `add -A` is safe here and nowhere else in this repo family: every path
+    # under the store is written by mem, so nothing unrelated can be swept in.
+    rc, out = _git_store("add", "-A")
+    if rc != 0:
+        return 1, f"git add failed: {out.strip()[:300]}"
+    rc, out = _git_store("commit", "-m", message)
+    if rc != 0:
+        return 1, f"git commit failed: {out.strip()[:300]}"
+    first = (out.strip().splitlines() or ["committed"])[0][:120]
+    detail = f"committed: {first}"
+    if not push:
+        return 0, detail
+    rc, out = _git_store("push", STORE_REMOTE, "HEAD", timeout=90)
+    if rc != 0:
+        # A push needs TouchID over ssh: an unanswered prompt is a hand-off,
+        # exactly as it is in a session, not a failed night.
+        return 0, f"{detail}; push to {STORE_REMOTE} failed: {out.strip()[:160]}"
+    return 0, f"{detail}; pushed to {STORE_REMOTE}"
+
+
+def cmd_store_commit(args) -> int:
+    if not store_is_repo():
+        die(f"no git repository at {MEMORY_DIR}", 2)
+    message = args.message or f"memory: {dt.datetime.now().strftime('%Y-%m-%d %H:%M')}"
+    rc, out = commit_store(message, push=args.push)
+    print(f"mem: {out}")
+    return rc
 
 
 REPORT_STAGE_RE = re.compile(r"^## (.+?) — (ok|exit \d+)$", re.M)
@@ -3848,6 +4239,13 @@ def cmd_nightly(args) -> int:
     REPORTS.mkdir(parents=True, exist_ok=True)
     target = REPORTS / f"{stamps[:10]}.md"
     write_atomic(target, report)
+    # After the report is on disk, so the commit carries today's record. It is
+    # deliberately not added to the report body: the body is written above, and
+    # a stage that describes the commit of its own file can only describe the
+    # previous night. `mem doctor` reports store drift instead.
+    if not getattr(args, "no_commit", False):
+        rc, out = commit_store(f"nightly: {stamps[:10]}")
+        stages.append(("store-commit", rc, out))
     print(f"mem: nightly report {target}")
     for name, rc, out in stages:
         first = (out.splitlines() or [""])[0][:100]
@@ -3880,6 +4278,12 @@ def cmd_catchup(args) -> int:
     # Same rule as the night job: doctor's exit code is a finding, not a crash.
     rc, out = _step(["doctor"])
     stages.append(("doctor", rc, out.strip()))
+
+    # A repair is also the moment to close the store's loop, for the same reason
+    # it exists: ingest and index are local and idempotent, and so is a commit.
+    if not getattr(args, "no_commit", False) and store_is_repo():
+        rc, out = commit_store(f"catchup: {dt.datetime.now().strftime('%Y-%m-%d %H:%M')}")
+        stages.append(("store-commit", rc, out))
 
     for name, rc, out in stages:
         first = (out.splitlines() or [""])[0][:100]
@@ -4310,7 +4714,7 @@ def brief_repo_name(root: pathlib.Path) -> str:
 
 
 def brief_text(cwd: pathlib.Path, repo, learnings: list, inbox: dict, fresh: dict,
-               distill: dict) -> str:
+               distill: dict, principles: dict | None = None) -> str:
     lines = []
     if repo is not None:
         lines.append(f"repo: {brief_repo_name(repo)} ({repo})")
@@ -4345,6 +4749,14 @@ def brief_text(cwd: pathlib.Path, repo, learnings: list, inbox: dict, fresh: dic
     else:
         lines.append("inbox: empty")
 
+    # Quiet when there is nothing to decide, and a count rather than a file when
+    # there is: the proposals were generated once and never reviewed, so the only
+    # useful thing to say is how many are still waiting.
+    if principles and principles.get("proposed"):
+        age = f" ({principles['days']}d)" if principles.get("days") is not None else ""
+        lines.append(f"principles: {principles['proposed']} unreviewed{age} "
+                     "— `mem principles --mark <slug> promoted:<path>`")
+
     if fresh["last_report"]:
         age = f" ({fresh['report_days']}d ago)" if fresh["report_days"] is not None else ""
         failed = fresh.get("report_failed") or []
@@ -4375,7 +4787,7 @@ def cmd_brief(args) -> int:
     inbox = brief_inbox()
     fresh = brief_freshness()
     distill = distill_stats()
-    text = brief_text(cwd, repo, learnings, inbox, fresh, distill)
+    text = brief_text(cwd, repo, learnings, inbox, fresh, distill, principles_summary())
     if args.json:
         print(json.dumps({
             "cwd": str(cwd),
@@ -4385,6 +4797,7 @@ def cmd_brief(args) -> int:
             "learning_count": len(learnings),
             "inbox": inbox,
             "distill": distill,
+            "principles": principles_summary(),
             "nightly": fresh,
             "text": text,
         }, indent=2))
@@ -4423,6 +4836,8 @@ def main(argv: list[str]) -> int:
     add.add_argument("--session")
     add.add_argument("--allow-secret", action="store_true",
                      help="store text that looks like a credential (it is a pattern, not a key)")
+    add.add_argument("--allow-dup", action="store_true",
+                     help="capture even when an inbox line or a learnings entry already says it")
     add.set_defaults(fn=cmd_inbox_add)
     show = inbox_sub.add_parser("show", help="print the inbox")
     show.set_defaults(fn=cmd_inbox_show)
@@ -4477,13 +4892,24 @@ def main(argv: list[str]) -> int:
     night.add_argument("--no-summarize", action="store_true")
     night.add_argument("--no-index", action="store_true", help="skip the semantic index update")
     night.add_argument("--no-distill", action="store_true", help="skip the inbox audit")
+    night.add_argument("--no-commit", action="store_true",
+                       help="do not commit the curated store (never pushes)")
     night.add_argument("--dry-run", action="store_true", help="print the report, write nothing")
     night.set_defaults(fn=cmd_nightly)
 
     catch = sub.add_parser("catchup", help="ingest and index now, without spending")
     catch.add_argument("--harness", choices=NIGHTLY_HARNESSES, help="just one harness")
     catch.add_argument("--no-index", action="store_true", help="skip the semantic index")
+    catch.add_argument("--no-commit", action="store_true",
+                       help="do not commit the curated store")
     catch.set_defaults(fn=cmd_catchup)
+
+    store_p = sub.add_parser("store-commit",
+                             help="commit the curated store, and optionally push it")
+    store_p.add_argument("--push", action="store_true",
+                         help=f"also push to {STORE_REMOTE} (needs TouchID)")
+    store_p.add_argument("--message", help="commit message")
+    store_p.set_defaults(fn=cmd_store_commit)
 
     doc = sub.add_parser("doctor", help="audit the budget, skills and skill references")
     doc.add_argument("--budget", type=int, default=4000, help="always-loaded token target")
@@ -4516,6 +4942,11 @@ def main(argv: list[str]) -> int:
     prin.add_argument("--cluster-only", action="store_true", help="cluster, no model call")
     prin.add_argument("--audit", nargs="?", const="latest", help="dedupe an existing proposal file")
     prin.add_argument("--dry-run", action="store_true")
+    prin.add_argument("--mark", metavar="SLUG",
+                      help="record a decision on one proposal: promoted:<path> or rejected:<why>")
+    prin.add_argument("--status",
+                      help="the decision for --mark, e.g. promoted:agent-skills/memory/SKILL.md")
+    prin.add_argument("--file", help="proposal file to mark (default: the newest)")
     prin.set_defaults(fn=cmd_principles)
 
     summ = sub.add_parser("summarize", help="summarize archived sessions (network)")

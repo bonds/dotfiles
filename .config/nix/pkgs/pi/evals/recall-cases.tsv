@@ -1,0 +1,37 @@
+# Recall evals for the shared memory store.
+#
+# One case per line: <question>\t<expected source substring>
+#
+# The question is phrased the way a person would ask it mid-task, NOT the way the
+# entry's title reads — that is the whole point. If a case only passes when the
+# query reuses the title's words, it is testing grep, not recall.
+#
+# The expected value is matched against a hit's `source` (for a curated document
+# that is `docs/learnings/<file>.md`). Add a case whenever a lesson turns out to
+# be one a future session is likely to ask about; do not tune the question to
+# make a failing case pass — a failing case is the measurement.
+#
+#     ~/.config/nix/pkgs/pi/evals/recall.sh
+
+why does the photos app ask for screen recording permission again after every rebuild	adhoc-signature-keys-tcc-grant
+a package I deleted from the flake is still installed after a rebuild	apply-checkout-never-deletes
+flake check passed but the build is broken	no-build-never-runs-the-checks
+nix says my new file does not exist but it is right there	flakes-ignore-untracked-files
+how many times has a pi package been downloaded	pi-package-gallery-download-counts
+did the proxy change the price I was actually billed	verifying-billed-cost-through-a-proxy
+where does pi compute the cost of a turn	pi-cost-seam-is-message-end
+the same recall query scores differently every time I run it	embedding-scores-jitter-between-calls
+mem doctor says a skill mentions a path that does not exist	skill-path-tokens-are-claims
+a second copy of an app in the dock loses its permissions	cloned-app-resign-outer-bundle-only
+my edits to nr do not take effect until I open a new shell	fish-function-frozen-at-shell-start
+the nightly summarizer gets rate limited by deep infra	deepinfra-429-is-transient
+I edited mem but the tests still run the old code	mem-tests-must-run-from-the-worktree
+a background server makes the command substitution hang forever	backgrounded-server-hangs-cmdsub
+git shows staged reverts of the last update commit	stale-edit-index-looks-like-pending-bumps
+the commit message came out mangled with a command's output in it	backtick-in-commit-message-runs-commands
+nr reported success but the build had actually failed	nr-exits-zero-on-a-failed-build
+ripgrep found nothing but the string is definitely in the config	rg-skips-the-hidden-config-dir
+doas keeps running the wrong rule	doas-uses-the-last-matching-rule
+the garnix binary cache is not resolving anymore	garnix-cache-subdomain-is-gone
+a tmux session named nr-build makes the rebuild refuse to run	naming-your-tmux-session-nr-build
+mcp server decorators were removed in version 2	mcp-2-removed-server-decorators
