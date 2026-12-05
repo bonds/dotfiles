@@ -77,11 +77,14 @@ now keeps `docs[:limit]` and `turns[:limit*4]` apart and emits docs first.
 
 That number exists now: `pkgs/pi/evals/recall.sh` asks 22 questions the way a
 person would (not the way the title reads) and reports top-1, top-3 and
-anywhere-in-the-top-6. Baseline when it was written: 13/22, 17/22, 18/22, with
-the misses being entries newer than the index. Run it after touching the
-embedder, the thresholds, or `mem index` — and add a case whenever a lesson turns
-out to be one a future session will ask about. A failing case is the measurement,
-not a prompt to reword the question.
+anywhere-in-the-top-6, gating at 60% top-1 and 90% top-3. Measured: **18/22
+top-1, 22/22 top-3**. The first run of the same cases read 13/22 and 17/22 —
+because 11 documents were on disk and not yet in the index, so the four "misses"
+were unindexed entries rather than ranking failures. Run `mem index --docs-only`
+first; an unembedded doc is indistinguishable from a retrieval bug. Then run it
+after touching the embedder, the thresholds or `mem index` — and add a case
+whenever a lesson turns out to be one a future session will ask about. A failing
+case is the measurement, not a prompt to reword the question.
 
 `mem index` builds it: one row per archived turn plus one per curated doc, in
 `~/.local/share/agents/index/semantic.db` — outside the archive's git repo,

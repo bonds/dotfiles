@@ -18,6 +18,11 @@
 # Cost: one embedding request per case (~$0.000002 each). No model calls, so
 # this is cheap enough to run whenever the index, the embedder or the thresholds
 # change.
+#
+# Run `mem index --docs-only` first. A doc that is on disk but not in the index
+# cannot be retrieved, and the first baseline here read 13/22 against a set with
+# 11 unembedded docs; after indexing it was 18/22 top-1 and 22/22 top-3. An
+# unindexed entry looks exactly like a ranking bug.
 set -uo pipefail
 
 here="$(cd "$(dirname "$0")" && pwd)"
@@ -25,7 +30,8 @@ cases="${1:-$here/recall-cases.tsv}"
 mem="${MEM:-$HOME/bin/mem}"
 days="${MEM_RECALL_EVAL_DAYS:-365}"
 limit="${MEM_RECALL_EVAL_LIMIT:-6}"
-min_top3="${MEM_RECALL_EVAL_MIN:-0.6}"
+min_top1="${MEM_RECALL_EVAL_MIN_TOP1:-0.6}"
+min_top3="${MEM_RECALL_EVAL_MIN:-0.9}"
 
 if ! command -v "$mem" > /dev/null; then
     printf 'recall.sh: no mem at %s\n' "$mem" >&2
@@ -73,6 +79,10 @@ printf '\nrecall: %d/%d top-1 (%s%%), %d/%d top-3 (%s%%), %d/%d anywhere in the 
     "$top1" "$n" "$(pct "$top1")" "$top3" "$n" "$(pct "$top3")" \
     "$any" "$n" "$limit" "$(pct "$any")"
 
+awk -v a="$top1" -v b="$n" -v m="$min_top1" 'BEGIN { exit !(b && a / b >= m) }' || {
+    printf 'recall: below the top-1 bar (%s)\n' "$min_top1"
+    exit 1
+}
 awk -v a="$top3" -v b="$n" -v m="$min_top3" 'BEGIN { exit !(b && a / b >= m) }' || {
     printf 'recall: below the top-3 bar (%s)\n' "$min_top3"
     exit 1
