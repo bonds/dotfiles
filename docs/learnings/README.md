@@ -90,3 +90,4 @@ lesson that was true once is still a lesson about why it changed.
 - [2026-12-04 — `garnix.io` still answers but `cache.garnix.io` is NXDOMAIN, so the cache is gone](2026-12-04-garnix-cache-subdomain-is-gone.md)
 - [2026-12-04 — `nr --update` on sophrosyne can lose its flake.lock to the next `post-receive` checkout](2026-12-04-nr-update-on-sophrosyne-can-lose-its-lock.md)
 - [2026-12-04 — llama.cpp 0.9.0's tools/MCP security gate fails at random, and its advice names a flag that does not exist](2026-12-04-llamacpp-tools-security-gate-is-flaky.md)
+- [2026-12-04 — Naming your own tmux session `nr-build` makes `nr` refuse to run, and the session dies with no output](2026-12-04-naming-your-tmux-session-nr-build-makes-nr-refuse.md)
