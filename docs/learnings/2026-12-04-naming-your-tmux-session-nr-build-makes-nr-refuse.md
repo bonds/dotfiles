@@ -44,3 +44,23 @@ ssh host 'tmux has-session -t nr-build; echo rc=$status' # gone = finished
 in the foreground and needs a real tty (`open terminal failed: not a terminal`
 without one). A unit-file-only change builds and switches in about 60 seconds,
 so poll quickly — the session is often gone before the first 20 s check.
+
+## Follow-up (2026-12-05): a *finished* run still blocks the next one
+
+`tmux has-session -t nr-build` is true for a session whose pane is already
+**dead** (e.g. started with `remain-on-exit on`, as the nightly `nr --update`
+does). The guard only tests for existence, so a completed run looks identical
+to a live one:
+
+```
+nr: a run is already in the 'nr-build' session — not starting another
+```
+
+while the pane actually says `NR_DONE rc=0` and `Pane is dead (status 0, …)`.
+An agent that trusts the message concludes a build is in flight and waits for
+nothing. Always read the pane before believing it:
+
+```bash
+tmux capture-pane -t nr-build -p | tail -5   # NR_DONE / 'Pane is dead' = leftover
+tmux kill-session -t nr-build && fish -c 'nr'
+```
