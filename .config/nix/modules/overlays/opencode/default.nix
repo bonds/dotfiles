@@ -10,11 +10,15 @@
 # own metadata); the desktop app, which npm never published, comes from the
 # release zip that exists again from v2.2.5 on.
 #
-# Self-expiry: comparing `pkgs.opencode.version` to a version on a *different
-# product line* is meaningless (1.19.x is the V1 line, not an older V2), so we
-# only warn if nixpkgs ever ships >= 2.0.0. We never substitute `prev.opencode`
-# on that signal: a silent swap would change packaging shape underneath us, and
-# the V1-named package is not the same artifact as this one.
+# Self-expiry: warn once nixpkgs ships >= cliVersion. The original trigger was
+# `>= 2.0.0`, because comparing a V1 nixpkgs version to a V2 pin was meaningless
+# (1.19.x is the V1 line, not an older V2). nixpkgs is on the V2 line itself now
+# (2.3.0 at the time of writing, both CLI and desktop), so the cross-line caveat
+# is gone and the honest trigger is catch-up with our own pin. Today that
+# warning is silent: nixpkgs' derivations are bun *source* builds absent from
+# cache.nixos.org, so dropping this overlay would mean an older version plus a
+# large local build per bump. We never substitute `prev.opencode` on that
+# signal: a silent swap would change packaging shape underneath us.
 #
 # ROLLBACK: V1 and V2 both install the `opencode` binary and read the same
 # config locations, so they cannot coexist. To go back to V1 1.19.4:
@@ -38,10 +42,10 @@ nixpkgs: final: prev: let
     system = "aarch64-darwin";
     config.allowUnfree = true;
   };
-  nixpkgsHasV2 = prev.lib.versionAtLeast basePkgs.opencode.version "2.0.0";
+  nixpkgsCaughtUp = prev.lib.versionAtLeast basePkgs.opencode.version cliVersion;
 in
-  prev.lib.warnIf nixpkgsHasV2
-  "opencode >= 2.0.0 is now in nixpkgs, the V2 half of this overlay can be removed."
+  prev.lib.warnIf nixpkgsCaughtUp
+  "nixpkgs ships opencode ${basePkgs.opencode.version} >= the ${cliVersion} pinned here, so this overlay can be removed."
   {
     opencode = final.mkDarwinPackage {
       pname = "opencode";
