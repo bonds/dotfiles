@@ -144,7 +144,12 @@ credentials here. `config.yml` must stay a writable regular file — OMP takes a
 advisory lock on it and rewrites it at runtime (`/settings`, the `/models`
 roles view, onboarding), and a `/nix/store` symlink breaks every launch with
 EACCES. `startup.checkUpdate` is off (nix pins the binary); `autolearn` is off
-by default, so OMP never writes skills of its own.
+by default, so OMP never writes skills of its own. `startup.setupWizard` is
+also off: activation replaces the file wholesale, which drops the
+`setupVersion` OMP writes when its onboarding wizard completes, so without the
+flag the wizard (sign in / model / theme / composer / updates) reruns after
+every `nr`. The declared flag is version-proof; do not "fix" it by pinning a
+setupVersion number.
 
 Skills need no setting: OMP's default `agents` provider reads
 `~/.agents/skills`. Its `~/.omp/agent/skill-descriptions.db` cache fills one
