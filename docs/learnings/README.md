@@ -89,3 +89,4 @@ lesson that was true once is still a lesson about why it changed.
 - [2026-12-04 — `doas` applies the LAST matching rule, and `doas -C` names the winner](2026-12-04-doas-uses-the-last-matching-rule.md)
 - [2026-12-04 — `garnix.io` still answers but `cache.garnix.io` is NXDOMAIN, so the cache is gone](2026-12-04-garnix-cache-subdomain-is-gone.md)
 - [2026-12-04 — `nr --update` on sophrosyne can lose its flake.lock to the next `post-receive` checkout](2026-12-04-nr-update-on-sophrosyne-can-lose-its-lock.md)
+- [2026-12-04 — llama.cpp 0.9.0's tools/MCP security gate fails at random, and its advice names a flag that does not exist](2026-12-04-llamacpp-tools-security-gate-is-flaky.md)
