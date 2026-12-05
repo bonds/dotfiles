@@ -2762,13 +2762,6 @@ def semantic_hits(query: str, days: int, limit: int, min_score: float = SEMANTIC
         score = dot(query_vec, vec)
         scored.append((score, kind, ref, harness, when, role, text))
     scored.sort(reverse=True)
-    if scored and min_score > 0:
-        # Absolute floor, plus nothing far behind the best hit. `--min-score 0`
-        # means "keep everything", which is what to reach for when a near-exact
-        # top match pulls the relative floor up past the other relevant rows.
-        floor = max(min_score, min(scored[0][0] - SEMANTIC_MARGIN, SEMANTIC_FLOOR_CAP))
-        scored = [row for row in scored if row[0] >= floor]
-    hits = []
     # Curated docs and transcripts share a score scale but not a distribution: a
     # 3 KB learnings entry is a long, diffuse vector, so its best match sits
     # several points below a short turn's. Taking one global top-N therefore
@@ -2776,8 +2769,24 @@ def semantic_hits(query: str, days: int, limit: int, min_score: float = SEMANTIC
     # (evals/recall.sh): the distilled answer was in the index and never in the
     # result, which inverts the whole reason the docs are indexed. Budget the
     # two classes separately, docs first — the order the display already wanted.
-    docs = [row for row in scored if row[1] == "doc"][:limit]
-    turns = [row for row in scored if row[1] != "doc"][: max(limit * 4, 12)]
+    docs = [row for row in scored if row[1] == "doc"]
+    turns = [row for row in scored if row[1] != "doc"]
+    if min_score > 0:
+        # The floors are per class for the same reason as the budget: one turn
+        # that quotes the query verbatim scores ~0.68, and judging docs against
+        # that best hit deleted the doc at ~0.60 that was the actual answer.
+        # `--min-score 0` means "keep everything", which is what to reach for
+        # when a near-exact top match pulls the relative floor up past the rest.
+        def keep(rows: list) -> list:
+            if not rows:
+                return rows
+            floor = max(min_score, min(rows[0][0] - SEMANTIC_MARGIN, SEMANTIC_FLOOR_CAP))
+            return [row for row in rows if row[0] >= floor]
+
+        docs, turns = keep(docs), keep(turns)
+    docs = docs[:limit]
+    turns = turns[: max(limit * 4, 12)]
+    hits = []
     for score, kind, ref, harness, when, role, text in docs + turns:
         if not text:
             continue

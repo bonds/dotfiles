@@ -47,7 +47,11 @@ while IFS=$'\t' read -r query want; do
     [[ -z ${query:-} || ${query:0:1} == '#' ]] && continue
     [[ -z ${want:-} ]] && continue
     n=$((n + 1))
-    out=$("$mem" recall "$query" --mode semantic --days "$days" --limit "$limit" --json 2>/dev/null)
+    out=$("$mem" recall "$query" --mode semantic --source docs --days "$days" --limit "$limit" --json 2>/dev/null)
+    # `--source docs`: the claim under test is "can recall surface the curated
+    # entry", and a session that runs this eval gets ingested — its own output
+    # quotes every question below, so unscoped queries would be graded against
+    # the transcript of the last time they were graded.
     # A miss prints prose ("mem: nothing …"), not JSON: jq fails and the case is
     # a miss, which is the correct reading.
     # Match the whole record, not just `source`: a curated hit carries

@@ -63,10 +63,15 @@ across processes" finds the `flock` session that never says "lock". Keyword
 search requires **every** word, in the archive as well as the stores.
 
 `--min-score` (default 0.55) is the cosine floor, and nothing more than 0.06
-below the best hit survives it either, capped at 0.64 — bge-m3 compresses
-similarity into 0.5-0.7, so a good query tops out near 0.65 and its junk tail
-sits at 0.55-0.58, while a near-verbatim match can score 0.8 and must not drag
-the floor past the 0.65 band. `--min-score 0` keeps everything.
+below the best hit of its class survives it either, capped at 0.64 — bge-m3
+compresses similarity into 0.5-0.7, so a good query tops out near 0.65 and its
+junk tail sits at 0.55-0.58, while a near-verbatim match can score 0.8 and must
+not drag the floor past the 0.65 band. `--min-score 0` keeps everything.
+
+**Per class, not globally.** A transcript turn that quotes the query verbatim
+scores ~0.68; judging docs against that best hit deleted the 0.60 doc that was
+the actual answer, which is how one of the eval cases went from rank 1 to a miss
+with no code change. Docs and turns are floored, then budgeted, separately.
 
 **Docs and transcripts are budgeted separately.** They share a score scale but
 not a distribution: a 3 KB learnings entry is a long, diffuse vector, so its best
@@ -78,13 +83,16 @@ now keeps `docs[:limit]` and `turns[:limit*4]` apart and emits docs first.
 That number exists now: `pkgs/pi/evals/recall.sh` asks 22 questions the way a
 person would (not the way the title reads) and reports top-1, top-3 and
 anywhere-in-the-top-6, gating at 60% top-1 and 90% top-3. Measured: **18/22
-top-1, 22/22 top-3**. The first run of the same cases read 13/22 and 17/22 —
-because 11 documents were on disk and not yet in the index, so the four "misses"
-were unindexed entries rather than ranking failures. Run `mem index --docs-only`
-first; an unembedded doc is indistinguishable from a retrieval bug. Then run it
-after touching the embedder, the thresholds or `mem index` — and add a case
-whenever a lesson turns out to be one a future session will ask about. A failing
-case is the measurement, not a prompt to reword the question.
+top-1, 22/22 top-3**. It queries `--source docs`, because the session that runs
+an eval gets ingested and its own output quotes every question — unscoped, the
+cases would be graded against the transcript of the last time they were graded.
+The first run of the same cases read 13/22 and 17/22 — 11 documents were on disk
+and not yet in the index, so the four "misses" were unindexed entries rather
+than ranking failures. Run `mem index --docs-only` first; an unembedded doc is
+indistinguishable from a retrieval bug. Then run it after touching the embedder,
+the thresholds or `mem index` — and add a case whenever a lesson turns out to be
+one a future session will ask about. A failing case is the measurement, not a
+prompt to reword the question.
 
 `mem index` builds it: one row per archived turn plus one per curated doc, in
 `~/.local/share/agents/index/semantic.db` — outside the archive's git repo,
