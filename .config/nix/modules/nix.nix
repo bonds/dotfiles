@@ -28,7 +28,7 @@
     trusted-users = lib.mkOverride 99 ["root" "scott"];
     max-jobs = lib.mkDefault "auto";
     auto-optimise-store = lib.mkDefault true;
-    # Binary caches for the DAEMON (garnix / nix-community / zen-browser).
+    # Binary caches for the DAEMON (nix-community / zen-browser).
     # .config/nix/nix.conf configures these at the *user* level, which only
     # helps nix run as scott (a trusted-user). Anything the daemon builds as
     # root — a root-context rebuild, a systemd-triggered build — would
@@ -36,8 +36,11 @@
     # `extra-*` APPENDS rather than replaces, so cache.nixos.org and its key
     # stay in force (the non-extra keys silently break substitution — see the
     # note in nix.conf).
-    extra-substituters = lib.mkDefault "https://cache.garnix.io https://nix-community.cachix.org https://zen-browser.cachix.org";
-    extra-trusted-public-keys = lib.mkDefault "cache.garnix.io:CTFPyKSLcx5RMJKfLo5EEPUObbA78bD7HEGj2x7a7Bs= nix-community.cachix.org-1:mB9FSh9qf2dCimDSUo8Zy7bkq5CX+/rkCWyvRCYg3Fs= zen-browser.cachix.org-1:6ABdUuAq2NIDh3tKf/5uAn7LoFO2duBBLgJMhsF3cig=";
+    # garnix was dropped 2026-12-04 (cache.garnix.io is NXDOMAIN); this is the
+    # daemon-side list, so removing it from nix.conf alone left every build
+    # retrying the dead host.
+    extra-substituters = lib.mkDefault "https://nix-community.cachix.org https://zen-browser.cachix.org";
+    extra-trusted-public-keys = lib.mkDefault "nix-community.cachix.org-1:mB9FSh9qf2dCimDSUo8Zy7bkq5CX+/rkCWyvRCYg3Fs= zen-browser.cachix.org-1:6ABdUuAq2NIDh3tKf/5uAn7LoFO2duBBLgJMhsF3cig=";
   };
   nix.package = lib.mkDefault pkgs.lixPackageSets.latest.lix;
   # Generation retention is owned by ONE thing: modules/prune-generations.nix
