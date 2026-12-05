@@ -4,6 +4,14 @@
 > rather than interception. Nothing points at this, and nix does not build it.
 > Kept because the streaming and SSRF work is sound and wire truth may be wanted
 > later. See `~/docs/plans/2026-10-25-agent-memory-pipeline.md` §5.
+>
+> **2026-12-05: the "wire truth may be wanted later" case was tested.**
+> `mitm-tee.py` in this directory is a mitmproxy reverse-mode addon that tees
+> every request and response to JSONL without changing a byte — verified
+> end to end against Deep Infra with no added latency and exact cost parity.
+> It is an experiment, not shipped: `~/docs/plans/2026-12-05-wire-tee-proxy.md`
+> has the numbers and the deciding test (diff the wire body against what pi's
+> own store recorded for the same turn).
 
 # agent-proxy
 

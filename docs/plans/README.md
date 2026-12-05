@@ -31,6 +31,12 @@ This is deliberately *not* the same as:
 
 ## Index
 
+- [2026-12-05 — Wire tee: a byte-for-byte proxy](2026-12-05-wire-tee-proxy.md) —
+  reopens one question from the 2026-10-25 plan: is the request the model sees
+  different from what the harness store records? The mitmproxy reverse-mode tee
+  is verified end to end (no added latency, exact cost parity); the diff against
+  the store has not been run and decides whether anything gets built. Proposed.
+
 - [2026-11-22 — A `Pi.app` with its own Dock icon](2026-11-22-pi-dock-app.md) —
   clone Ghostty.app into `Pi.app`, give it its own config via
   `LSEnvironment` + `XDG_CONFIG_HOME`, and sign the outer bundle only. The
@@ -44,4 +50,5 @@ This is deliberately *not* the same as:
   ingest from the native harness stores, summaries, principles with evidence
   anchors, and the Osaurus Working Folder split. Phase 0 (a proxy) was built and
   then superseded once the stores turned out to hold the same data; phases 1–6
-  are proposed.
+  are proposed. **§5's "wire truth may be wanted later" is now being tested:
+  see [2026-12-05](2026-12-05-wire-tee-proxy.md).**

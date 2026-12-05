@@ -94,3 +94,5 @@ lesson that was true once is still a lesson about why it changed.
 - [2026-12-05 — HN's Algolia items API puts comment bodies in `text`, and a null `gsub` kills the whole jq pipeline](2026-12-05-hn-algolia-items-text-field.md)
 - [2026-12-05 — MEM_DOCS relabels curated docs, so indexing a fixture adds duplicate rows to the shared index](2026-12-05-mem-docs-override-relabels-index-rows.md)
 - [2026-12-05 — swival has no `{file:…}` / `!command` for `api_key` — use a PATH wrapper, and env beats a CLI flag](2026-12-05-swival-key-has-no-file-indirection.md)
+- [2026-12-05 — mitmproxy 12 has no `done` hook, so a streamed tee must flush at the protocol terminator](2026-12-05-mitmproxy-stream-tee-needs-terminator.md)
+- [2026-12-05 — A redaction regex must capture the prefix, not the token — otherwise it logs the secret and labels it redacted](2026-12-05-redaction-regex-capture-prefix-not-token.md)
