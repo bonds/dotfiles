@@ -24,15 +24,16 @@ in {
   # credential (nix-config-review.md F4). Only the noPass command rules below
   # are host-specific.
   #
-  # `lib.mkBefore` is load-bearing, not tidiness. nixpkgs injects its own
-  # `permit … :wheel` rule at `mkOrder 600`, and a plain list definition here
-  # sorts at 1000 — i.e. AFTER it. `doas` applies the FIRST matching rule, and
-  # scott is in wheel, so the injected rule swallowed every one of these and
-  # agent rebuilds started prompting for a password (observed 2026-12-04:
-  # `doas -n /run/current-system/sw/bin/nixos-rebuild --version` →
-  # "Authentication required" with the nopass rule present in the file).
-  # mkBefore sorts at 500, ahead of the wheel rule.
-  security.doas.extraRules = lib.mkBefore [
+  # `lib.mkAfter` is load-bearing, not tidiness. `doas` applies the LAST
+  # matching rule (verified 2026-12-04 on doas 6.8.2 with `doas -C`: a config
+  # with `permit nopass … cmd X` then `permit :wheel` reports plain `permit`;
+  # reversed, it reports `permit nopass`). Two later rules would otherwise
+  # shadow these: nixpkgs injects `permit … :wheel` at `mkOrder 600`, and
+  # modules/nixos-common.nix adds `users = [":wheel"]; persist = true` at the
+  # default order — i.e. AFTER a plain list here. scott ∈ wheel, so the persist
+  # rule won and every agent rebuild stopped at
+  # `doas (scott@sophrosyne) password:`. mkAfter sorts at 1500, last of all.
+  security.doas.extraRules = lib.mkAfter [
     {
       users = ["scott"];
       cmd = "/run/current-system/sw/bin/nixos-rebuild";

@@ -86,3 +86,4 @@ lesson that was true once is still a lesson about why it changed.
 - [2026-12-03 — rg from the worktree root skips .config/, so 'no reference anywhere in the flake' can be false](2026-12-03-rg-skips-the-hidden-config-dir.md)
 - [2026-12-04 — An emitted command can carry a corrupted token, so a typo-shaped 127 is the model, not the shell](2026-12-04-emitted-commands-can-carry-corrupted-tokens.md)
 - [2026-12-04 — mcp 2.x deleted `@server.list_tools()`, so handlers go to the `Server` constructor](2026-12-04-mcp-2-removed-server-decorators.md)
+- [2026-12-04 — `doas` applies the LAST matching rule, and `doas -C` names the winner](2026-12-04-doas-uses-the-last-matching-rule.md)
