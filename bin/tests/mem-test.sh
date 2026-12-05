@@ -869,6 +869,21 @@ run brief --cwd "$T/repo" > "$T/out" 2>&1
 grep -q 'principles: 1 unreviewed' "$T/out" && ok "the brief carries the count" || bad "brief: $(cat "$T/out")"
 run principles --mark nope --status promoted:x > "$T/out" 2>&1
 check_rc 1 $? "an unknown slug is refused"
+# Reading must not spend: a bare `principles` used to regenerate, which cost a
+# model call and replaced the worklist someone had just reviewed.
+run principles > "$T/out" 2>&1
+check_rc 0 $? "bare principles reads without a model call"
+grep -q 'proposed-2026-10-26.md' "$T/out" && ok "names the file it read" || bad "no file: $(cat "$T/out")"
+grep -q '1 proposed, 0 promoted, 1 rejected' "$T/out" && ok "reports the split" || bad "no split: $(cat "$T/out")"
+[ "$(grep -c '^### ' "$T/mem/principles/proposed-2026-10-26.md")" -eq 2 ] \
+    && ok "left the file untouched" || bad "rewrote it"
+# The guard keys on today's file, which is the one a regeneration would rewrite.
+printf '### t\n**Status**: promoted:x\n' > "$T/mem/principles/proposed-$(date +%F).md"
+run principles --generate > "$T/out" 2>&1
+check_rc 1 $? "refuses to regenerate over decisions"
+grep -q 'recorded decision' "$T/out" && ok "says why" || bad "no reason: $(cat "$T/out")"
+[ "$(grep -c '^### ' "$T/mem/principles/proposed-$(date +%F).md")" -eq 1 ] \
+    && ok "and left the decisions in place" || bad "clobbered it anyway"
 
 printf '\n== summarized: %d passed, %d failed ==\n' "$pass" "$fail"
 [ "$fail" -eq 0 ]

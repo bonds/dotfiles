@@ -273,7 +273,7 @@ step, taken when someone is there to approve it.
 
 ## Principles have a status
 
-`mem principles` generated 24 clustered proposals on 2026-10-26 and then nothing
+`mem principles --generate` clustered 24 proposals on 2026-10-26 and then nothing
 could record that one had been promoted, so the file could only be read whole or
 regenerated whole — and neither happened. Each proposal now carries
 `**Status**: proposed | promoted:<path> | rejected:<why>`:
@@ -286,6 +286,17 @@ mem principles --mark diagnose-urls rejected:covered-by-nix-updates
 A regenerated file carries decided statuses forward by slug, and the count of
 unreviewed proposals rides in the brief and in `mem doctor`, so the file is a
 worklist with a size rather than a wall of text.
+
+**Reading is the default.** A bare `mem principles` prints the newest file and
+its split; `--generate` is the one that spends a model call (~$0.02) and
+rewrites today's file. It refuses to do that when today's file already holds a
+decision, because the model re-clusters the whole archive and renames every
+cluster — `verify-effect-not-exit-code` comes back as
+`verify-effects-not-exit-codes-remotely` — so slug-keyed carry matches nothing
+and a reviewed worklist silently becomes a fresh one. Measured: statement
+similarity cannot stand in for the slug (best-match lexical score across a
+regenerated file runs 0.29-0.85 with no gap between paraphrase and coincidence),
+so the guard is the fix and a regeneration is honestly a fresh pass.
 
 ## Per-harness wiring
 

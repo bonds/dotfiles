@@ -3631,7 +3631,7 @@ def cmd_principles(args) -> int:
         target = (pathlib.Path(args.file) if getattr(args, "file", None)
                   else (sorted(PRINCIPLES.glob("proposed-*.md")) or [None])[-1])
         if target is None:
-            die("no proposal file to mark; run `mem principles` first", 1)
+            die("no proposal file to mark; run `mem principles --generate` first", 1)
         if not target.exists():
             die(f"no such proposal file: {target}", 2)
         status = args.status
@@ -3649,9 +3649,36 @@ def cmd_principles(args) -> int:
         if args.audit == "latest":
             found = sorted(PRINCIPLES.glob("proposed-*.md"))
             if not found:
-                die("no proposal file to audit; run `mem principles` first", 1)
+                die("no proposal file to audit; run `mem principles --generate` first", 1)
             return audit_proposals(found[-1])
         return audit_proposals(pathlib.Path(args.audit))
+
+    # Reading is the default. Regenerating costs a model call (~$0.02) and
+    # replaces the newest file, so a bare `mem principles` used to spend money
+    # and reset a half-reviewed worklist just because someone asked to see it.
+    if not getattr(args, "generate", False):
+        found = sorted(PRINCIPLES.glob("proposed-*.md"))
+        if not found:
+            print("mem: no proposal file — run `mem principles --generate`")
+            return 0
+        summary = principles_summary()
+        print(f"mem: {found[-1].name} — {summary['proposed']} proposed, "
+              f"{summary['promoted']} promoted, {summary['rejected']} rejected")
+        if summary["proposed"]:
+            print("mem: `mem principles --mark <slug> --status promoted:<path>|rejected:<why>`")
+        return 0
+
+    # Regenerating rewrites today's file, and the model re-clusters the whole
+    # archive — so the new slugs never match the old ones and no decision can be
+    # carried forward. That silently turned a reviewed file into a fresh
+    # 36-item worklist once. Checked before any work, so a refusal costs nothing.
+    target = PRINCIPLES / f"proposed-{today()}.md"
+    if target.exists() and not getattr(args, "force", False):
+        decided = sum(1 for _, section in principle_sections(target.read_text(errors="replace"))
+                      if principle_status(section) != "proposed")
+        if decided:
+            die(f"{target.name} already has {decided} recorded decision(s); "
+                "pass --force to overwrite them", 1)
 
     clusters = build_clusters(args.min_sessions)
     if not clusters:
@@ -3691,7 +3718,6 @@ def cmd_principles(args) -> int:
         print(f"mem: no principles proposed, ${spent:.4f}")
         return 0
 
-    target = PRINCIPLES / f"proposed-{today()}.md"
     # A regenerated file must not lose the decisions taken on the old one: the
     # slug is the identity, and a proposal that was promoted last month is not
     # new because today's clustering found it again.
@@ -3706,8 +3732,13 @@ def cmd_principles(args) -> int:
             if status != "proposed":
                 previous[slug] = status
     if previous:
+        # Say how many actually matched. "carried 24 forward" when the new
+        # clustering renamed every slug is a claim the file does not support.
         proposals = [carry_status(block, previous) for block in proposals]
-        print(f"mem: carried {len(previous)} decided status(es) forward")
+        carried = sum(1 for block in proposals
+                      if principle_status(block) != "proposed")
+        print(f"mem: {carried} of {len(previous)} decided status(es) carried forward"
+              f"{'' if carried else ' (all slugs were new)'}")
 
     write_atomic(target, (
         "---\n"
@@ -4954,6 +4985,10 @@ def main(argv: list[str]) -> int:
     prin.add_argument("--max-clusters", type=int, default=12)
     prin.add_argument("--budget", type=float, default=0.50)
     prin.add_argument("--cluster-only", action="store_true", help="cluster, no model call")
+    prin.add_argument("--generate", action="store_true",
+                      help="cluster the archive into a new proposal file (costs a model call)")
+    prin.add_argument("--force", action="store_true",
+                      help="regenerate even when today's file already has decisions")
     prin.add_argument("--audit", nargs="?", const="latest", help="dedupe an existing proposal file")
     prin.add_argument("--dry-run", action="store_true")
     prin.add_argument("--mark", metavar="SLUG",
