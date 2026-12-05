@@ -21,7 +21,7 @@ const protectedPatterns: { pattern: RegExp; why: string }[] = [
 	{ pattern: /(^|\/)\.ssh(\/|$)/, why: "SSH keys and agent config" },
 	{ pattern: /(^|\/)\.config\/passage(\/|$)/, why: "password store" },
 	{ pattern: /(^|\/)authorized_keys$/, why: "SSH authorization" },
-	{ pattern: /(^|\/)\.pi\/agent\/auth\.json$/, why: "saved API credentials" },
+	{ pattern: /(^|\/)(\.pi\/agent|\.config\/pi)\/auth\.json$/, why: "saved API credentials" },
 ];
 
 export default function (pi: ExtensionAPI) {

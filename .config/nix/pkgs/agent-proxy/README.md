@@ -67,7 +67,7 @@ there is a one-line switch when the proxy is down.
 
 | Harness | File | Key |
 |---|---|---|
-| pi | `~/.pi/agent/models.json` | `providers.deepinfra.baseUrl` |
+| pi | `~/.config/pi/models.json` | `providers.deepinfra.baseUrl` |
 | opencode | `~/.config/opencode/opencode.jsonc` | `provider.<id>.options.baseURL` |
 | hermes | `~/.hermes/config.yaml` | `model.base_url` |
 | osaurus | `~/.osaurus/providers/remote.json` | `host` + `basePath` + `providerProtocol: http` |

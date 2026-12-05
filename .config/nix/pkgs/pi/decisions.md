@@ -118,7 +118,7 @@ passing list off as billed.
 **Skills live in `.config/nix/agent-skills/`, one symlink per skill per
 harness.** Rejected: one symlink for the whole directory, because each harness
 must be able to keep its own skills. `~/.agents/skills` is the only pi path —
-linking `~/.pi/agent/skills` as well makes every skill collide at startup.
+linking `~/.config/pi/skills` as well makes every skill collide at startup.
 
 **`enabledModels: ["deepinfra/**"]`.** `**`, not `*`: model IDs contain a slash
 and the glob does not cross it, so `deepinfra/*` matches nothing and `ctrl+p`

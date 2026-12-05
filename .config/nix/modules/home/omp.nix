@@ -18,14 +18,21 @@
 #
 # What OMP reads, and where it comes from:
 #
-#   ~/.omp/agent/models.yml   generated here from lib/deepinfra-models.nix —
-#                             the SAME attrset pi's models.json uses, so models,
-#                             list prices and the API-key command cannot drift
-#   ~/.omp/agent/config.yml   generated here, copied into place at activation
-#   ~/.agents/skills          already linked by pi.nix, and OMP's default
-#                             `agents` provider reads it (enableAgentsUser is
-#                             true by default) — no skills setting needed
-#   ~/AGENTS.md, ~/DECISIONS.md  read directly (no config)
+#   ~/.config/omp/agent/models.yml   generated here from lib/deepinfra-models.nix —
+#                                    the SAME attrset pi's models.json uses, so models,
+#                                    list prices and the API-key command cannot drift
+#   ~/.config/omp/agent/config.yml   generated here, copied into place at activation
+#   ~/.local/share/omp               sessions, agent/history/models DBs, blobs
+#   ~/.local/state/omp               logs, terminal sessions, run state
+#   ~/.cache/omp                     natives, caches
+#   ~/.agents/skills                 already linked by pi.nix, and OMP's default
+#                                    `agents` provider reads it (enableAgentsUser is
+#                                    true by default) — no skills setting needed
+#   ~/AGENTS.md, ~/DECISIONS.md      read directly (no config)
+#
+# The three data dirs need the `ompCli` wrapper below: OMP's config root is
+# `$HOME/$PI_CONFIG_DIR` and it only uses XDG data/state/cache when those env
+# vars are set and `<XDG_*_HOME>/omp` exists.
 #
 # `nr` is the only way to change any of it — same rule as pi.
 {
@@ -36,10 +43,29 @@
 }: let
   omp = pkgs.callPackage ../../pkgs/omp {};
 
+  # OMP's config root is `$HOME/$PI_CONFIG_DIR` (default `.omp`), and its
+  # data/state/cache subdirs move to XDG only when XDG_*_HOME is set AND
+  # `<XDG_*_HOME>/omp` exists (see `omp config init-xdg`). The variables are
+  # set here rather than in the shell for the same reason as pi's wrapper:
+  # `PI_CODING_AGENT_DIR` would disable the XDG split, and pi must not see
+  # PI_CONFIG_DIR. PI_CONFIG_DIR is home-relative by design, so it only lines
+  # up with XDG_CONFIG_HOME while that is the default `~/.config`.
+  ompCli = pkgs.writeShellScriptBin "omp" ''
+    export XDG_CONFIG_HOME="''${XDG_CONFIG_HOME:-''$HOME/.config}"
+    export XDG_DATA_HOME="''${XDG_DATA_HOME:-''$HOME/.local/share}"
+    export XDG_STATE_HOME="''${XDG_STATE_HOME:-''$HOME/.local/state}"
+    export XDG_CACHE_HOME="''${XDG_CACHE_HOME:-''$HOME/.cache}"
+    export PI_CONFIG_DIR=".config/omp"
+    # The shared session-recall extension reads this; OMP's own default would
+    # be $XDG_DATA_HOME/omp/sessions anyway.
+    export PI_CODING_AGENT_SESSION_DIR="$XDG_DATA_HOME/omp/sessions"
+    exec ${omp}/bin/omp "$@"
+  '';
+
   # Single source of truth for the provider block, shared with pi.nix.
   deepinfra = import ../../lib/deepinfra-models.nix;
 
-  # `~/.omp/agent/models.yml` — YAML, same field names as pi's JSON. A
+  # `~/.config/omp/agent/models.yml` — YAML, same field names as pi's JSON. A
   # read-only symlink is safe here (unlike config.yml): the model registry only
   # READS this file, and the "legacy models.json is migrated to models.yml"
   # path in the docs only fires when neither YAML file exists — which never
@@ -64,7 +90,7 @@
       };
   };
 
-  # `~/.omp/agent/config.yml`. Model selection in OMP lives in `modelRoles`,
+  # `~/.config/omp/agent/config.yml`. Model selection in OMP lives in `modelRoles`,
   # not in a defaultModel key: `default` is the chat model, and `smol`/`slow`/
   # `plan` are assigned explicitly because an unset role resolves against
   # OMP's built-in provider priorities (anthropic/openai/…), which have no
@@ -87,7 +113,7 @@
   #                  Skills standard location pi.nix already links every skill
   #                  into — verified, all 9 load. `autolearn` is off by default
   #                  too, so OMP never writes skills of its own into
-  #                  ~/.omp/agent/managed-skills.)
+  #                  ~/.config/omp/agent/managed-skills.)
   settings = {
     modelRoles = {
       default = "deepinfra/deepseek-ai/DeepSeek-V4.1-Flash-1017";
@@ -111,27 +137,38 @@
 
   settingsFile = (pkgs.formats.yaml {}).generate "omp-config.yml" settings;
 in {
-  home.packages = [omp];
+  home.packages = [ompCli];
+
+  # OMP switches to XDG data/state/cache only when `<XDG_*_HOME>/omp` exists;
+  # otherwise it silently keeps everything under the config root. Create them
+  # at activation so a fresh machine gets the split on first launch.
+  home.activation.ompXdgDirs = lib.hm.dag.entryAfter ["writeBoundary"] ''
+    run mkdir -p \
+      "${config.xdg.configHome}/omp" \
+      "${config.xdg.dataHome}/omp" \
+      "${config.xdg.stateHome}/omp" \
+      "${config.xdg.cacheHome}/omp"
+  '';
 
   home.file = {
-    ".omp/agent/models.yml".source = modelsFile;
+    ".config/omp/agent/models.yml".source = modelsFile;
 
     # The memory extensions, from the same files pi loads. OMP's native
-    # discovery scans `~/.omp/agent/extensions`, and the fork keeps pi's
+    # discovery scans `~/.config/omp/agent/extensions`, and the fork keeps pi's
     # extension API, so one file serves both hosts; where the event shapes
     # differ (`systemPrompt` as a section array, `tool_result.additionalContext`
     # instead of turn_end entries) the extension branches on the shape.
     #
     # Deliberately not the safety/extensions set: OMP has its own approval
     # modes, and permission-gate/protected-paths assume pi's tool surface.
-    ".omp/agent/extensions/memory-brief.ts".source = ../../pkgs/pi/extensions/memory-brief.ts;
-    ".omp/agent/extensions/memory-recall.ts".source = ../../pkgs/pi/extensions/memory-recall.ts;
-    ".omp/agent/extensions/learnings-capture.ts".source = ../../pkgs/pi/extensions/learnings-capture.ts;
-    ".omp/agent/extensions/corrections-capture.ts".source = ../../pkgs/pi/extensions/corrections-capture.ts;
-    ".omp/agent/extensions/learning-nudge.ts".source = ../../pkgs/pi/extensions/learning-nudge.ts;
-    ".omp/agent/extensions/learnings-by-path.ts".source = ../../pkgs/pi/extensions/learnings-by-path.ts;
-    ".omp/agent/extensions/record-learning.ts".source = ../../pkgs/pi/extensions/record-learning.ts;
-    ".omp/agent/extensions/auto-compact.ts".source = ../../pkgs/pi/extensions/auto-compact.ts;
+    ".config/omp/agent/extensions/memory-brief.ts".source = ../../pkgs/pi/extensions/memory-brief.ts;
+    ".config/omp/agent/extensions/memory-recall.ts".source = ../../pkgs/pi/extensions/memory-recall.ts;
+    ".config/omp/agent/extensions/learnings-capture.ts".source = ../../pkgs/pi/extensions/learnings-capture.ts;
+    ".config/omp/agent/extensions/corrections-capture.ts".source = ../../pkgs/pi/extensions/corrections-capture.ts;
+    ".config/omp/agent/extensions/learning-nudge.ts".source = ../../pkgs/pi/extensions/learning-nudge.ts;
+    ".config/omp/agent/extensions/learnings-by-path.ts".source = ../../pkgs/pi/extensions/learnings-by-path.ts;
+    ".config/omp/agent/extensions/record-learning.ts".source = ../../pkgs/pi/extensions/record-learning.ts;
+    ".config/omp/agent/extensions/auto-compact.ts".source = ../../pkgs/pi/extensions/auto-compact.ts;
   };
 
   # Same shape as the pi settings merge: run at activation, idempotent, and
@@ -140,7 +177,7 @@ in {
   # /settings change) is overwritten by the declared values on the next `nr` —
   # intended: this file is the declaration, edits belong in the repo.
   home.activation.ompConfig = lib.hm.dag.entryAfter ["writeBoundary"] ''
-    ompConfig="${config.home.homeDirectory}/.omp/agent/config.yml"
+    ompConfig="${config.home.homeDirectory}/.config/omp/agent/config.yml"
     run mkdir -p "$(dirname "$ompConfig")"
     run install -m 600 ${settingsFile} "$ompConfig"
   '';

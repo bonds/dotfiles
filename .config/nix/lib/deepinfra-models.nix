@@ -1,6 +1,6 @@
 # The Deep Infra provider block, shared by every harness here that speaks the
-# pi models format: pi (`~/.pi/agent/models.json`, JSON) and OMP
-# (`~/.omp/agent/models.yml`, YAML). Both accept the same camelCase field names,
+# pi models format: pi (`~/.config/pi/models.json`, JSON) and OMP
+# (`~/.config/omp/agent/models.yml`, YAML). Both accept the same camelCase field names,
 # so one nix attrset feeds both — models, prices and the API-key command cannot
 # drift between the two agents.
 #

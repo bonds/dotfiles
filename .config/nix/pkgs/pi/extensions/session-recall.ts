@@ -23,7 +23,9 @@ import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
 
 const AGENT_DIR = process.env.PI_CODING_AGENT_DIR ?? join(homedir(), ".pi", "agent");
-const SESSIONS = join(AGENT_DIR, "sessions");
+// pi and OMP both honour PI_CODING_AGENT_SESSION_DIR; the dotfiles wrappers set
+// it so transcripts live under XDG_DATA_HOME (<data>/pi/sessions, <data>/omp/sessions).
+const SESSIONS = process.env.PI_CODING_AGENT_SESSION_DIR ?? join(AGENT_DIR, "sessions");
 const MAX_OUTPUT = 4000;
 const MAX_SEARCH_CHARS = 16_000;
 const MAX_SNIPPET = 240;

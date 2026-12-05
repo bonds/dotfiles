@@ -64,7 +64,7 @@ vmlx patch, sandboxed `swift test` invocation) is in the `osaurus-build` skill.
 ## pi coding agent
 
 Declared in `.config/nix/pkgs/pi/` (extensions, prompts, keybindings,
-`decisions.md`) and symlinked read-only into `~/.pi/agent/` by
+`decisions.md`) and symlinked read-only into `~/.config/pi/` by
 `modules/home/pi.nix`; only `settings.json` is merged, with `jq`, at activation.
 So **edit the repo, then `nr`** — `pi install` and `pi mcp add` cannot persist.
 The extension inventory, prompt templates, the Deep Infra cost story,

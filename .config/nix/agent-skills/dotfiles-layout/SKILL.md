@@ -234,7 +234,8 @@ reads the ref instead of trusting a pipeline.
 - `AGENTS.md` — always-loaded agent instructions for `$HOME` (routing + non-negotiables; detail belongs in a skill)
 - `DECISIONS.md` — settled choices and their rationale, so they stop being re-litigated (symlink into `.config/nix/pkgs/pi/decisions.md`)
 - `~/.local/share/agents/memory/inbox.md` — **untracked**, written by every harness (pi's capture extensions, the opencode plugin, the hermes hook, `mem inbox add`); drained by `mem distill`
-- `~/.pi/agent/sessions/` — **untracked** JSONL session tree, searchable with the `recall` tool
+- `~/.local/share/pi/sessions/` — **untracked** JSONL session tree, searchable with the `recall` tool
+- `~/.config/pi/` — pi's agent dir (symlinks from `.config/nix/pkgs/pi/`, merged settings); OMP mirrors it under `~/.config/omp/agent/` with data in `~/.local/share/omp/`
 - `docs/learnings/` — per-repo lesson notes, written by `/learn` (symptom / cause / takeaway)
 
 ### Misc

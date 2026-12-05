@@ -23,6 +23,12 @@
 #   pkgs/pi/keybindings.json
 #   (mcp.json is generated below)
 #
+# The agent dir is ~/.config/pi, not ~/.pi/agent: pi has no XDG support, so
+# the `pi` wrapper in modules/packages/macos.nix sets PI_CODING_AGENT_DIR and
+# PI_CODING_AGENT_SESSION_DIR (~/.local/share/pi/sessions) for it. Every path
+# below is relative to that agent dir. Do not set those variables globally —
+# OMP honours PI_CODING_AGENT_DIR too and would read pi's tree.
+#
 # settings.json and fast-tui.json are MERGED rather than symlinked, because both
 # are written at runtime. Consequence of the symlinks: `pi mcp add` cannot
 # persist (mcp.json is regenerated on every activation), and `pi install` writes
@@ -95,20 +101,20 @@ in {
       # provider block — including why the cost numbers are Deep Infra's LIST
       # prices and what `reported-cost.ts` does about the discount — lives in
       # lib/deepinfra-models.nix, because OMP needs the same one.
-      ".pi/agent/models.json".text = builtins.toJSON {
+      ".config/pi/models.json".text = builtins.toJSON {
         providers.deepinfra = deepinfra;
       };
 
       # pi's own resources: read-only, discovered by convention (no settings
       # arrays needed). Skills are symlinked per skill above, since they are
       # shared with the other agents.
-      ".pi/agent/extensions".source = piConfig + "/extensions";
-      ".pi/agent/prompts".source = piConfig + "/prompts";
-      ".pi/agent/keybindings.json".source = piConfig + "/keybindings.json";
+      ".config/pi/extensions".source = piConfig + "/extensions";
+      ".config/pi/prompts".source = piConfig + "/prompts";
+      ".config/pi/keybindings.json".source = piConfig + "/keybindings.json";
 
       # Settled decisions and their rationale: AGENTS.md says what to do, this
       # says why, so an odd-looking choice is not re-litigated every session.
-      # At $HOME root (not under .pi) so every harness can find it.
+      # At $HOME root (not under .config/pi) so every harness can find it.
       "DECISIONS.md".source = piConfig + "/decisions.md";
 
       # MCP servers. reel-summarize-mcp runs on sophrosyne and speaks streamable
@@ -116,7 +122,7 @@ in {
       # transport, not this URL). Reachable over Tailscale only. The bearer
       # token is optional on the server side; set REEL_SUMMARIZE_MCP_TOKEN here
       # if it is ever enabled there.
-      ".pi/agent/mcp.json".text = builtins.toJSON {
+      ".config/pi/mcp.json".text = builtins.toJSON {
         mcpServers.reel-summarize = {
           url = "http://sophrosyne.taileafac.ts.net:8892/sse";
           description = "Summarize Instagram Reels: transcript, sampled frames, vision OCR, final summary.";
@@ -146,16 +152,16 @@ in {
   #                   package: the /i-have-adhd session toggle plus its skill).
   #                   The UI pair is cosmetic — nothing here depends on it.
   #                   pi-tidy-tools defaults to ENABLED when
-  #                   ~/.pi/agent/pi-tidy-tools.json is absent, so it needs no
+  #                   ~/.config/pi/pi-tidy-tools.json is absent, so it needs no
   #                   seeded state; only fast-tui's toolView needs pinning (see
   #                   piFastTuiSettings below). i-have-adhd is OFF unless
   #                   `/i-have-adhd`, `pi --adhd`, `alwaysOn` in
-  #                   ~/.pi/agent/i-have-adhd.json, or the .i-have-adhd-always
+  #                   ~/.config/pi/i-have-adhd.json, or the .i-have-adhd-always
   #                   flag asks for it. Unpinned git source: the checkout
   #                   follows upstream main and `pi update --extensions`
   #                   reconciles it, so a bump needs no edit here.
   home.activation.piSettings = lib.hm.dag.entryAfter ["writeBoundary"] ''
-    piSettings="${config.home.homeDirectory}/.pi/agent/settings.json"
+    piSettings="${config.home.homeDirectory}/.config/pi/settings.json"
     mkdir -p "$(dirname "$piSettings")"
     if [ ! -f "$piSettings" ]; then
       echo '{}' > "$piSettings"
@@ -187,7 +193,7 @@ in {
   # pi-tidy owns the tool rows. fast-tui writes this file from its `/fast-tui`
   # menu, so merge it the same way as settings.json rather than symlinking.
   home.activation.piFastTuiSettings = lib.hm.dag.entryAfter ["writeBoundary"] ''
-    fastTui="${config.home.homeDirectory}/.pi/agent/fast-tui.json"
+    fastTui="${config.home.homeDirectory}/.config/pi/fast-tui.json"
     mkdir -p "$(dirname "$fastTui")"
     if [ ! -f "$fastTui" ]; then
       echo '{}' > "$fastTui"

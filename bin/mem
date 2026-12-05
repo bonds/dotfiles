@@ -65,8 +65,8 @@ MEMORY_DIR = pathlib.Path(
 INBOX = MEMORY_DIR / "inbox.md"
 DECISIONS = HOME / "DECISIONS.md"
 # Recall sources, overridable so the test suite can point at fixtures.
-PI_SESSIONS = pathlib.Path(os.environ.get("MEM_PI_SESSIONS", HOME / ".pi" / "agent" / "sessions"))
-OMP_SESSIONS = pathlib.Path(os.environ.get("MEM_OMP_SESSIONS", HOME / ".omp" / "agent" / "sessions"))
+PI_SESSIONS = pathlib.Path(os.environ.get("MEM_PI_SESSIONS", _xdg_data_home() / "pi" / "sessions"))
+OMP_SESSIONS = pathlib.Path(os.environ.get("MEM_OMP_SESSIONS", _xdg_data_home() / "omp" / "sessions"))
 OPENCODE_DB = pathlib.Path(os.environ.get("MEM_OPENCODE_DB", HOME / ".local" / "share" / "opencode" / "opencode.db"))
 HERMES_DB = pathlib.Path(os.environ.get("MEM_HERMES_DB", HOME / ".hermes" / "state.db"))
 OSAURUS_DB = pathlib.Path(os.environ.get("MEM_OSAURUS_DB", HOME / ".osaurus" / "activity" / "activity.sqlite"))

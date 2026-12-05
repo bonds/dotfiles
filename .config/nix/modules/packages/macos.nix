@@ -3,7 +3,25 @@
   pkgs-unstable,
   inputs,
   ...
-}: {
+}: let
+  # pi keeps its whole agent dir (settings, auth, extensions, npm, tmp) in one
+  # place and has no XDG support of its own: PI_CODING_AGENT_DIR is the only
+  # switch. Sessions are separable via PI_CODING_AGENT_SESSION_DIR, so config
+  # goes to XDG_CONFIG_HOME/pi and the JSONL transcripts to
+  # XDG_DATA_HOME/pi/sessions.
+  #
+  # These variables are set HERE, not in the shell environment: OMP is a pi
+  # fork and also honours PI_CODING_AGENT_DIR, so a global value would make
+  # OMP read pi's config tree (and disable OMP's own XDG data/state/cache
+  # split). The wrapper scopes them to pi.
+  pi = pkgs.writeShellScriptBin "pi" ''
+    export XDG_CONFIG_HOME="''${XDG_CONFIG_HOME:-''$HOME/.config}"
+    export XDG_DATA_HOME="''${XDG_DATA_HOME:-''$HOME/.local/share}"
+    export PI_CODING_AGENT_DIR="$XDG_CONFIG_HOME/pi"
+    export PI_CODING_AGENT_SESSION_DIR="$XDG_DATA_HOME/pi/sessions"
+    exec ${inputs.pi.packages.${pkgs.stdenv.hostPlatform.system}.default}/bin/pi "$@"
+  '';
+in {
   environment.systemPackages = with pkgs; [
     age-plugin-yubikey # age encryption with YubiKey support
     angband # best cli game ever
@@ -27,7 +45,7 @@
     idris2Packages.idris2Lsp # language service provider for idris2
     idris2Packages.pack # packages manager for idris2
     inputs.neocode.packages.${pkgs.stdenv.hostPlatform.system}.default # Native macOS SwiftUI client for OpenCode (community, flake, nr --update)
-    inputs.pi.packages.${pkgs.stdenv.hostPlatform.system}.default # Pi coding agent (earendil-works/pi, flake input, CLI)
+    pi # Pi coding agent (earendil-works/pi, flake input) wrapped for XDG dirs
     inputs.polyptych.packages.${pkgs.stdenv.hostPlatform.system}.default # spanned fullscreen video player
     jujutsu # git alternative
     lagrange # gemini protocol client

@@ -4,22 +4,26 @@ description: "How this machine's pi coding agent is configured: the extensions (
 ---
 
 Everything is declared in `.config/nix/pkgs/pi/` and symlinked read-only into
-`~/.pi/agent/` by `modules/home/pi.nix` (accismus only). So: **edit the repo,
-then `nr`**. `pi install` / `pi mcp add` cannot persist — they write into
-nix-store symlinks, and `settings.json` is re-merged on every activation, so an
-installed package that is not in the `piSettings` jq list is dropped by the next
-`nr`. Declare it there instead: `pi-fast-tui`, `pi-tidy-tools`, and
-`i-have-adhd` (git, unpinned: `/i-have-adhd` toggles ADHD-friendly output for a
-session; the every-session flag `~/.pi/agent/.i-have-adhd-always` is absent until
-you `touch` it, and `pi --adhd` needs no flag).
+`~/.config/pi/` by `modules/home/pi.nix` (accismus only); sessions are JSONL
+under `~/.local/share/pi/sessions`. pi has no XDG support, so both paths come
+from the `pi` wrapper in `modules/packages/macos.nix` (`PI_CODING_AGENT_DIR` /
+`PI_CODING_AGENT_SESSION_DIR`) — never set those globally, OMP reads the agent
+dir variable too. So: **edit the repo, then `nr`**. `pi install` / `pi mcp add`
+cannot persist — they write into nix-store symlinks, and `settings.json` is
+re-merged on every activation, so an installed package that is not in the
+`piSettings` jq list is dropped by the next `nr`. Declare it there instead:
+`pi-fast-tui`, `pi-tidy-tools`, and `i-have-adhd` (git, unpinned:
+`/i-have-adhd` toggles ADHD-friendly output for a session; the every-session
+flag `~/.config/pi/.i-have-adhd-always` is absent until you `touch` it, and
+`pi --adhd` needs no flag).
 The package's skill carries `disable-model-invocation: true`, so it is absent
 from `<available_skills>` by design — that is not a discovery failure.
 
 | Repo path | Lands at | Contents |
 |---|---|---|
-| `pkgs/pi/extensions/` | `~/.pi/agent/extensions` | the extensions below |
-| `pkgs/pi/prompts/` | `~/.pi/agent/prompts` | `/review`, `/ship`, `/nr`, `/learn`, `/distill` |
-| `pkgs/pi/keybindings.json` | `~/.pi/agent/keybindings.json` | `ctrl+shift+n` new, `+r` resume, `+t` tree |
+| `pkgs/pi/extensions/` | `~/.config/pi/extensions` | the extensions below |
+| `pkgs/pi/prompts/` | `~/.config/pi/prompts` | `/review`, `/ship`, `/nr`, `/learn`, `/distill` |
+| `pkgs/pi/keybindings.json` | `~/.config/pi/keybindings.json` | `ctrl+shift+n` new, `+r` resume, `+t` tree |
 | `pkgs/pi/decisions.md` | `~/DECISIONS.md` | settled choices and their rationale |
 | `pkgs/pi/evals/` | not linked | routing evals, run from the repo |
 | `agent-skills/` | per-skill symlinks | shared with every harness |
@@ -117,13 +121,23 @@ wait (a long `sleep` in bash — codemode has no timers) before polling
 
 `omp` is can1357's fork of pi (Stencil Labs, omp.sh), installed **alongside** pi
 on accismus by `modules/home/omp.nix`. Same provider, same default model, own
-config tree — it does not read or write `~/.pi`.
+config tree — it does not read or write pi's.
 
 | Path | What |
 |---|---|
 | `pkgs/omp/` | the PREBUILT release binary, bumped by `nr --update` via its `update.sh` (version + SRI from the release's `SHA256SUMS.txt`) |
-| `~/.omp/agent/models.yml` | read-only symlink, generated from `lib/deepinfra-models.nix` |
-| `~/.omp/agent/config.yml` | copied at activation (`install`), never symlinked |
+| `~/.config/omp/agent/models.yml` | read-only symlink, generated from `lib/deepinfra-models.nix` |
+| `~/.config/omp/agent/config.yml` | copied at activation (`install`), never symlinked |
+| `~/.local/share/omp/` | sessions, `agent.db`, `history.db`, `models.db`, `blobs` |
+| `~/.local/state/omp/` | logs, terminal sessions, run state |
+| `~/.cache/omp/` | natives and caches |
+
+The split needs the `omp` wrapper: OMP's config root is `$HOME/$PI_CONFIG_DIR`
+(here `.config/omp`) and its data/state/cache subdirs only leave the config
+root when `XDG_DATA_HOME` / `XDG_STATE_HOME` / `XDG_CACHE_HOME` are set **and**
+`<dir>/omp` exists. Setting `PI_CODING_AGENT_DIR` would disable the split, and
+OMP also sets `PI_CONFIG_DIR` in subprocess environments — do not move these
+into the global shell.
 
 Not upstream's `packages.omp`: that builds bun + ~80k lines of Rust through
 crane with no substituter, i.e. a long local build on every bump. The prebuilt
@@ -152,14 +166,14 @@ every `nr`. The declared flag is version-proof; do not "fix" it by pinning a
 setupVersion number.
 
 Skills need no setting: OMP's default `agents` provider reads
-`~/.agents/skills`. Its `~/.omp/agent/skill-descriptions.db` cache fills one
+`~/.agents/skills`. Its `~/.local/share/omp/skill-descriptions.db` cache fills one
 batch per session, so a skill missing from that table after the first run is
 not a discovery bug — run once more before debugging.
 
 The memory extensions are shared rather than duplicated: `omp.nix` symlinks
 `memory-brief`, `memory-recall`, `learnings-capture`, `corrections-capture`,
 `learning-nudge`, `learnings-by-path` and `record-learning` into
-`~/.omp/agent/extensions`, which OMP's native discovery scans. OMP is a pi fork
+`~/.config/omp/agent/extensions`, which OMP's native discovery scans. OMP is a pi fork
 and loads them unchanged, but two event shapes differ and the files branch on
 the shape, not on a config flag:
 
@@ -183,19 +197,19 @@ and an explicit `cost` overrides it — the 1017 then overstates ~2x (discount
 there; if discovery fails the cost falls back to 0, not a wrong number.
 
 Auto-compact is wired too: `auto-compact.ts` is symlinked into
-`~/.omp/agent/extensions`. OMP has no `agent_settled`, so it runs on `agent_end`
+`~/.config/omp/agent/extensions`. OMP has no `agent_settled`, so it runs on `agent_end`
 and skips non-terminal settles (`willContinue` / `awaitingAsyncWork`); it is
 TUI-only and idle-gated, so it never compacts mid-task. OMP compacts at 25% of
 the window (pi stays at 10%); `COMPACT_WINDOW_FRACTION` and
 `COMPACT_MIN_THRESHOLD` override the threshold for a run or a test.
 
 OMP's own `retain`/`recall`/`learn`/`reflect` tools (off by default) are a
-separate long-term store inside `~/.omp`; they do not replace `mem`, and the
+separate long-term store inside OMP's XDG data/state dirs; they do not replace `mem`, and the
 memory extensions deliberately use the shared store. `mem ingest omp` reads
 OMP's v3 session JSONL (same shape as pi's) into `archive/sessions/omp`, so
 `mem recall --source omp` and the nightly index cover it.
 
-Test without touching `~/.omp` by pointing it at a scratch agent dir:
+Test without touching the real agent dir by pointing it at a scratch one:
 
 ```bash
 PI_CODING_AGENT_DIR=/tmp/omptest/agent omp models find MiMo
@@ -209,7 +223,7 @@ skill, per harness, so each harness keeps its own directory real:
 
 | Harness | Directory |
 |---|---|
-| pi / Agent Skills standard | `~/.agents/skills/` (pi reads it natively — do **not** also link `~/.pi/agent/skills`, the duplicate makes every skill collide) |
+| pi / Agent Skills standard | `~/.agents/skills/` (pi reads it natively — do **not** also link `~/.config/pi/skills`, the duplicate makes every skill collide) |
 | OMP | `~/.agents/skills/` too — its default `agents` provider, no config needed |
 | Claude Code | `~/.claude/skills/` |
 | opencode | `~/.config/opencode/skills/` |
