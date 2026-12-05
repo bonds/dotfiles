@@ -19,10 +19,9 @@
  * untouched as the safety net and `/compact` still works.
  *
  * Silent on success — the footer's context figure is the signal. Threshold is
- * max(100k, fraction of the window), capped at 80% of it. pi uses 10%, so the
- * 1M models compact at 100k; OMP uses 25% (250k on the same window), matching
- * the requested earlier maintenance point. `COMPACT_WINDOW_FRACTION` overrides
- * either for a one-off run or a test. The floor exists because a threshold
+ * max(100k, fraction of the window), capped at 80% of it. Both harnesses use
+ * 10%, so the 1M models compact at 100k. `COMPACT_WINDOW_FRACTION` overrides
+ * it for a one-off run or a test. The floor exists because a threshold
  * below 100k pays for summaries of contexts that were never large; the cap
  * exists because a floor above the window would compact on *every* settle.
  */
@@ -32,11 +31,8 @@ import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-a
 /** Floor: never compact below this many tokens. */
 const MIN_THRESHOLD = 100_000;
 
-/** pi: 10% of the window (100k on the 1M models). */
-const PI_WINDOW_FRACTION = 0.1;
-
-/** OMP: 25% of the window, the requested earlier maintenance point. */
-const OMP_WINDOW_FRACTION = 0.25;
+/** 10% of the window (100k on the 1M models). */
+const WINDOW_FRACTION = 0.1;
 
 /** A threshold above this share of the window would fire on every settle. */
 const MAX_WINDOW_SHARE = 0.8;
@@ -48,11 +44,7 @@ export default function (pi: ExtensionAPI) {
 
 	const override = Number(process.env.COMPACT_WINDOW_FRACTION);
 	const fraction =
-		Number.isFinite(override) && override > 0
-			? override
-			: isOmp
-				? OMP_WINDOW_FRACTION
-				: PI_WINDOW_FRACTION;
+		Number.isFinite(override) && override > 0 ? override : WINDOW_FRACTION;
 	// Test/one-off override for the floor; production keeps the 100k guard.
 	const floorOverride = Number(process.env.COMPACT_MIN_THRESHOLD);
 	const minThreshold =
