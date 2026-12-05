@@ -69,3 +69,11 @@
 .omo/
 .raven/
 .osaurus/
+# swival: config.toml is written by its own first-run onboarding and holds
+# `api_key` when it does (the key normally comes from agenix via bin/swival,
+# but onboarding does not know that). Unmanaged on purpose — the app must be
+# able to rewrite it — so it is ignored rather than tracked. `.swival/` is its
+# per-project and $HOME state (HISTORY.md, repl_history, cache.db), created
+# wherever it is run.
+.config/swival/
+.swival/

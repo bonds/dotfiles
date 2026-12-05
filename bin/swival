@@ -1,0 +1,47 @@
+#!/bin/sh
+# swival — PATH wrapper that hands swival its DeepInfra key from agenix.
+#
+# WHY A WRAPPER. swival's `api_key` accepts no indirection: unlike opencode
+# (`{file:/run/agenix/...}`) and pi (`apiKey = "!command"`), a TOML string is
+# the only form, so putting the key in ~/.config/swival/config.toml means a
+# plaintext key on disk in a directory the dotfiles repo does not manage.
+# swival does read the provider's environment variable as a fallback, so this
+# wrapper sets OPENAI_API_KEY (the fallback its `generic` provider consults:
+# `resolved_key = api_key or os.environ.get("OPENAI_API_KEY")`) and execs the
+# real binary.
+#
+# WHY THE ENV VAR AND NOT `--api-key`. A CLI flag overrides the config
+# (`apply_config_to_args` only fills what the CLI left unset), so `--api-key`
+# would also override a *different* provider's key in a profile. The env var is
+# consulted only by `generic`/`google`, and an explicit `api_key` in a profile
+# still wins over it — the right precedence for a multi-profile config.
+#
+# ~/bin precedes /run/current-system/sw/bin on PATH, so this shadows the nix
+# package (modules/packages/dev.nix). Absent secret = exec unchanged: on a host
+# without this secret (sophrosyne) swival just uses its own config/env, and a
+# missing key fails as a 401 rather than a broken wrapper.
+KEY_FILE=/run/agenix/swival-deepinfra
+
+real=
+for candidate in \
+    /run/current-system/sw/bin/swival \
+    "/etc/profiles/per-user/$(id -un)/bin/swival" \
+    "$HOME/.nix-profile/bin/swival"; do
+    if [ -x "$candidate" ]; then
+        real=$candidate
+        break
+    fi
+done
+
+if [ -z "$real" ]; then
+    echo "swival: no swival binary found (looked in /run/current-system/sw/bin, /etc/profiles/per-user/$(id -un)/bin, ~/.nix-profile/bin)" >&2
+    echo "swival: this wrapper is ~/bin/swival — check modules/packages/dev.nix" >&2
+    exit 127
+fi
+
+if [ -z "${OPENAI_API_KEY:-}" ] && [ -r "$KEY_FILE" ]; then
+    OPENAI_API_KEY=$(cat "$KEY_FILE")
+    export OPENAI_API_KEY
+fi
+
+exec "$real" "$@"

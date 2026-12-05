@@ -23,4 +23,10 @@ in {
   # Serper web-search key for Raven (tools.web.search.apiKey). Content is the
   # bare key; an activation script merges it into ~/.raven/config.json.
   "/Users/scott/.config/nix/secrets/serper-api-key.age".publicKeys = [sophrosyne accismus-yubikey accismus-host];
+  # DeepInfra API key for Swival. Content is the BARE key, `cat`ed into
+  # OPENAI_API_KEY by the `bin/swival` PATH wrapper — swival has no
+  # `{file:...}` / `!command` indirection for `api_key`, so the wrapper is what
+  # keeps the key out of ~/.config/swival/config.toml. Own file (not Hermes' or
+  # OpenCode's) so each harness's key rotates independently.
+  "/Users/scott/.config/nix/secrets/swival-deepinfra.age".publicKeys = [sophrosyne accismus-yubikey accismus-host];
 }

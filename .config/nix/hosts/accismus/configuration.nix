@@ -79,6 +79,17 @@ in {
       group = "staff";
       mode = "0400";
     };
+    # DeepInfra API key for Swival. Content is the BARE key (no
+    # `DEEPINFRA_API_KEY=` prefix); the `bin/swival` PATH wrapper `cat`s it into
+    # OPENAI_API_KEY, which is the env fallback swival's `generic` provider
+    # reads. Swival's config has no file/command indirection for `api_key`, so
+    # the wrapper is the only way to keep the key off disk.
+    swival-deepinfra = {
+      file = ../../secrets/swival-deepinfra.age;
+      owner = "scott";
+      group = "staff";
+      mode = "0400";
+    };
   };
 
   # nix-darwin 26.05 renders ONLY its built-in activationScripts attr names
