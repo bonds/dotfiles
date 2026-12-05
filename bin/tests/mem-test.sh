@@ -50,7 +50,7 @@ run() { # run <args...> — with the fixture store
     # MEM_EMBED_KEY_FILE points at nothing so a test can never reach the real
     # embeddings endpoint: an accidental network call in a test suite is a
     # flaky test that also costs money.
-    MEMORY_DIR="$T/mem" MEM_PI_SESSIONS="$T/pi" \
+    MEMORY_DIR="$T/mem" MEM_PI_SESSIONS="$T/pi" MEM_OMP_SESSIONS="$T/omp" \
         MEM_OPENCODE_DB="$T/absent.db" MEM_HERMES_DB="$T/absent.db" \
         MEM_OSAURUS_DB="$T/absent.db" \
         MEMORY_RAW="$T/raw" MEM_INDEX_DIR="$T/index" MEM_DOCS="$T/repo/docs/learnings" \

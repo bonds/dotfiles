@@ -155,8 +155,20 @@ export default function (pi: ExtensionAPI) {
 	});
 
 	pi.on("before_agent_start", async (event, ctx) => {
-		if (event.messageType !== "user" || !event.prompt) return;
-		const key = event.prompt.trim();
+		// pi tags the event with `messageType`; OMP (a pi fork) omits it and
+		// tags the run with `reason` instead. Read both as unknown so the same
+		// handler gates correctly on either host.
+		const raw: unknown = event;
+		let messageType: unknown;
+		let reason: unknown;
+		if (raw && typeof raw === "object") {
+			if ("messageType" in raw) messageType = raw.messageType;
+			if ("reason" in raw) reason = raw.reason;
+		}
+		const isUserPrompt = messageType === "user" || (messageType === undefined && reason === "prompt");
+		const promptText = "prompt" in event ? event.prompt : undefined;
+		if (!isUserPrompt || typeof promptText !== "string" || !promptText) return;
+		const key = promptText.trim();
 		// The prompt that started this run may differ from the one `input` saw
 		// (a template expanded, a skill command ran), so only use a recall that
 		// was started for this exact text.

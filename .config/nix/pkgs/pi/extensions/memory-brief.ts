@@ -171,6 +171,19 @@ export default function (pi: ExtensionAPI) {
 	pi.on("before_agent_start", async (event, ctx) => {
 		const loaded = await ensure(ctx);
 		if (!loaded) return;
+		// OMP (a pi fork) passes the prompt as a section array and expects the
+		// replacement array back; pi passes a rendered string plus mutable
+		// sections. The host types describe pi only, so this one boundary cast
+		// carries the fork's shape.
+		const current: unknown = event.systemPrompt;
+		if (Array.isArray(current)) {
+			const sections = current.filter((section): section is string => typeof section === "string");
+			// pi renders the section as `<memory>…</memory>`; OMP takes the text
+			// verbatim, so name it here for the same noticeability.
+			return { systemPrompt: [...sections, `<memory>\n${loaded.text}\n</memory>`] } as unknown as {
+				systemPrompt: string;
+			};
+		}
 		// Mutating the collection is the documented way to add a section: pi
 		// renders it as <memory>…</memory> and patches only what changed.
 		event.systemPromptOptions.sections.memory = loaded.text;

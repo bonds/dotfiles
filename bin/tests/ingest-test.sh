@@ -425,6 +425,34 @@ case "$out" in
     *) bad "anchor repair wrong: $out" ;;
 esac
 
+echo "== ingest omp: v3 sessions, sidecar skipped, reasoning tokens =="
+mkdir -p "$T/omp/sessions/proj/omp-sess"
+cat > "$T/omp/sessions/proj/2026-10-25T12-00-00-000Z_omp-sess.jsonl" <<'EOF'
+{"type":"session","version":3,"id":"omp-sess","timestamp":"2026-10-25T12:00:00.000Z","cwd":"/tmp/omp"}
+{"type":"title","v":1,"title":"probe","source":"auto","updatedAt":"2026-10-25T12:00:01.000Z"}
+{"type":"message","id":"m1","timestamp":"2026-10-25T12:00:01.000Z","message":{"role":"user","content":[{"type":"text","text":"omp-only-marker"}]}}
+{"type":"message","id":"m2","timestamp":"2026-10-25T12:00:02.000Z","message":{"role":"assistant","content":[{"type":"text","text":"ok"}],"model":"model-a","provider":"deepinfra","usage":{"input":10,"output":5,"cacheRead":0,"cacheWrite":0,"reasoningTokens":7,"cost":{"total":0.001}}}}
+{"type":"message","id":"m3","timestamp":"2026-10-25T12:00:03.000Z","message":{"role":"toolResult","content":[{"type":"text","text":"done"}],"toolName":"bash","toolCallId":"call-1","isError":false}}
+EOF
+printf '%s\n' '{"type":"message","message":{"role":"user","content":[{"type":"text","text":"sidecar noise"}]}}' \
+    > "$T/omp/sessions/proj/omp-sess/changes.jsonl"
+run_omp() {
+    MEMORY_DIR="$T/mem" MEMORY_RAW="$T/raw-omp" MEM_OMP_SESSIONS="$T/omp/sessions" "$MEM" ingest omp "$@"
+}
+out="$(run_omp 2>&1)"
+check "ingests one omp session" "1" "$(printf '%s' "$out" | sed -n 's/.*ingested \([0-9]*\) omp session(s).*/\1/p')"
+manifest="$T/raw-omp/sessions/omp/2026/10/omp-sess/session.json"
+check "manifest harness is omp" "omp" "$(python3 -c 'import json,sys;print(json.load(open(sys.argv[1]))["harness"])' "$manifest")"
+check "reasoningTokens is counted" "7" "$(python3 -c 'import json,sys;print(json.load(open(sys.argv[1]))["usage"]["reasoning"])' "$manifest")"
+check "sidecar changes.jsonl is not a session" "1" "$(find "$T/raw-omp/sessions/omp" -name session.json | wc -l | tr -d ' ')"
+out="$(run_omp 2>&1)"
+check "omp re-ingest skips the session" "1" "$(printf '%s' "$out" | sed -n 's/.*, \([0-9]*\) unchanged.*/\1/p')"
+out="$(MEMORY_DIR="$T/mem" MEMORY_RAW="$T/raw-omp" MEM_OMP_SESSIONS="$T/omp/sessions" "$MEM" recall omp-only-marker --source omp --days 3650 2>&1)"
+case "$out" in
+    *omp-sess*) ok "omp recall labels the session id from the head line" ;;
+    *) bad "omp recall missed the session: $(printf '%s' "$out" | head -2)" ;;
+esac
+
 echo
 printf 'summarized: %d passed, %d failed\n' "$pass" "$fail"
 [ "$fail" -eq 0 ]

@@ -26,7 +26,7 @@
 
 import { existsSync } from "node:fs";
 import { dirname, join } from "node:path";
-import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
+import type { ExtensionAPI, ToolResultEventResult } from "@earendil-works/pi-coding-agent";
 
 const RETRY_WINDOW = 6;
 const MAX_QUOTE = 160;
@@ -94,6 +94,24 @@ export default function (pi: ExtensionAPI) {
 	let wroteLearning = false;
 	let calls = 0;
 
+	// OMP exposes its schema builders on the extension API; pi does not. OMP's
+	// `turn_end` has no entry-append result, so the nudge rides on the retry's
+	// own `tool_result` as `additionalContext` instead.
+	const api: unknown = pi;
+	const isOmp = api !== null && typeof api === "object" && "zod" in api;
+
+	const nudgeText = (f: Failure): string =>
+		[
+			`A \`${f.toolName}\` call failed and then succeeded with different arguments.`,
+			`  failed: ${f.message}`,
+			f.fix ? `  worked: ${f.fix}` : undefined,
+			"If a future session in this repository would hit the same trap, record it with",
+			"`learning` (symptom, cause, fix). Agent-conduct rules belong in the inbox instead",
+			"(`mem inbox add`), which /distill drains.",
+		]
+			.filter(Boolean)
+			.join("\n");
+
 	pi.on("session_start", async () => {
 		failure = undefined;
 		nudged = false;
@@ -101,7 +119,7 @@ export default function (pi: ExtensionAPI) {
 		calls = 0;
 	});
 
-	pi.on("tool_result", async (event) => {
+	pi.on("tool_result", async (event, ctx) => {
 		calls += 1;
 		if (event.isError) {
 			if (SEARCH_TOOLS.has(event.toolName)) return;
@@ -130,6 +148,13 @@ export default function (pi: ExtensionAPI) {
 			return;
 		}
 		failure = { ...failure, fix: quote(textOf(event.content)), age: calls };
+		// OMP has no turn_end entry result, so deliver the same line here, where
+		// it lands before the next provider request. OMP's result type accepts
+		// `additionalContext`; pi's does not, hence the boundary cast.
+		if (isOmp && !nudged && !wroteLearning && repoRoot(ctx.cwd)) {
+			nudged = true;
+			return { additionalContext: nudgeText(failure) } as unknown as ToolResultEventResult;
+		}
 	});
 
 	pi.on("turn_end", async (event, ctx) => {
@@ -138,22 +163,12 @@ export default function (pi: ExtensionAPI) {
 		// again is worse than silence — the model rightly distrusts it.
 		if (!failure || !failure.fix || nudged || wroteLearning) return;
 		// Same tool, changed arguments, and it worked: the pair is the lesson.
-		const fix = failure.fix;
 		// The window was checked when the retry was recognised; a failure with
 		// no `fix` never reaches here.
 		if (!repoRoot(ctx.cwd)) return;
 
 		nudged = true;
-		const content = [
-			`A \`${failure.toolName}\` call failed and then succeeded with different arguments.`,
-			`  failed: ${failure.message}`,
-			fix ? `  worked: ${fix}` : undefined,
-			"If a future session in this repository would hit the same trap, record it with",
-			"`learning` (symptom, cause, fix). Agent-conduct rules belong in the inbox instead",
-			"(`mem inbox add`), which /distill drains.",
-		]
-			.filter(Boolean)
-			.join("\n");
+		const content = nudgeText(failure);
 
 		return {
 			entries: [

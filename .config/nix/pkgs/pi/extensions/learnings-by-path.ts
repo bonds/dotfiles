@@ -21,7 +21,7 @@
 
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { dirname, join, relative, sep } from "node:path";
-import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
+import type { ExtensionAPI, ToolResultEventResult } from "@earendil-works/pi-coding-agent";
 
 /** Tools whose `input.path` is a file the agent is about to reason about. */
 const PATH_TOOLS = new Set(["read", "edit", "write"]);
@@ -71,6 +71,19 @@ export default function (pi: ExtensionAPI) {
 	let pending: Entry[] = [];
 	const shown = new Set<string>();
 
+	// OMP exposes its schema builders on the extension API; pi does not. OMP's
+	// `turn_end` has no entry-append result, so hints ride on the tool_result
+	// that surfaced the path instead.
+	const api: unknown = pi;
+	const isOmp = api !== null && typeof api === "object" && "zod" in api;
+
+	const hintText = (batch: Entry[]): string =>
+		[
+			"docs/learnings already records something about the file just touched:",
+			...batch.map((entry) => `  ${entry.slug} — ${entry.title}`),
+			"Read it before changing the behaviour it describes; `mem why <slug>` traces its evidence.",
+		].join("\n");
+
 	pi.on("session_start", async () => {
 		entries = undefined;
 		root = undefined;
@@ -107,6 +120,16 @@ export default function (pi: ExtensionAPI) {
 			if (!names) continue;
 			pending.push(entry);
 		}
+
+		if (isOmp && pending.length) {
+			// Same cap and once-per-entry rule as the turn_end path. OMP's
+			// result type accepts `additionalContext`; pi's does not, hence the
+			// boundary cast.
+			const batch = pending.slice(0, MAX_HINTS);
+			pending = pending.slice(batch.length);
+			for (const entry of batch) shown.add(entry.slug);
+			return { additionalContext: hintText(batch) } as unknown as ToolResultEventResult;
+		}
 	});
 
 	pi.on("turn_end", async (event) => {
@@ -116,11 +139,7 @@ export default function (pi: ExtensionAPI) {
 		const batch = pending.slice(0, MAX_HINTS);
 		pending = pending.slice(batch.length);
 		for (const entry of batch) shown.add(entry.slug);
-		const content = [
-			"docs/learnings already records something about the file just touched:",
-			...batch.map((entry) => `  ${entry.slug} — ${entry.title}`),
-			"Read it before changing the behaviour it describes; `mem why <slug>` traces its evidence.",
-		].join("\n");
+		const content = hintText(batch);
 		return {
 			entries: [
 				...(event.entries ?? []),

@@ -44,8 +44,8 @@ const MAX_SIGNATURE = 140;
 
 const HEADER = `# Learnings inbox
 
-Candidates appended by every agent harness — pi (\`learnings-capture\` and
-\`corrections-capture\`), opencode and hermes hooks, or \`mem inbox add\` — when a
+Candidates appended by every agent harness — pi and omp (\`learnings-capture\`
+and \`corrections-capture\`), opencode and hermes hooks, or \`mem inbox add\` — when a
 tool call failed, or when the user corrected the agent or stated a rule.
 
 Run \`mem distill\` (or \`/distill\`) to cluster these and promote each one up the

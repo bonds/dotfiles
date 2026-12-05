@@ -1,10 +1,10 @@
 ---
 name: memory
-description: "The shared memory system for every agent harness (pi, opencode, hermes, osaurus): one inbox at ~/.local/share/agents/memory/inbox.md, `mem` for capturing and recalling, ~/DECISIONS.md for settled choices, and <repo>/docs/learnings/ for domain facts. Use when something surprised you, a tool failed, the user corrected you or stated a rule, when asked to distill the inbox, or when deciding where a lesson belongs."
+description: "The shared memory system for every agent harness (pi, omp, opencode, hermes, osaurus): one inbox at ~/.local/share/agents/memory/inbox.md, `mem` for capturing and recalling, ~/DECISIONS.md for settled choices, and <repo>/docs/learnings/ for domain facts. Use when something surprised you, a tool failed, the user corrected you or stated a rule, when asked to distill the inbox, or when deciding where a lesson belongs."
 ---
 
-One store, four readers. The files are harness-neutral on purpose — pi, opencode,
-hermes and osaurus all read and write the same ones — and `mem` is the neutral
+One store, five readers. The files are harness-neutral on purpose — pi, omp,
+opencode, hermes and osaurus all read and write the same ones — and `mem` is the neutral
 interface so no harness needs its own copy of the logic.
 
 | Store | What goes there | Write it with |
@@ -26,9 +26,9 @@ mem principles --mark <slug> promoted:<path>            # close out a proposal
 mem decisions                                           # ~/DECISIONS.md
 ```
 
-`mem recall` searches pi's JSONL sessions, opencode's SQLite and hermes' SQLite
-in one query — use it before re-deriving something you may have already worked
-out. `--source pi|opencode|hermes|all`, `--days`, `--limit`, `--tokens`.
+`mem recall` searches pi's and OMP's JSONL sessions, opencode's SQLite and
+hermes' SQLite in one query — use it before re-deriving something you may have already worked
+out. `--source pi|omp|opencode|hermes|all`, `--days`, `--limit`, `--tokens`.
 
 ## Three guards on the write and read paths
 
@@ -303,6 +303,7 @@ so the guard is the fix and a regeneration is honestly a fresh pass.
 | Harness | Reads | Captures |
 |---|---|---|
 | pi | AGENTS.md + skills | `learnings-capture.ts`, `corrections-capture.ts` (both write the shared inbox) |
+| omp | AGENTS.md + skills (same files as pi) | the same capture extensions, symlinked into `~/.omp/agent/extensions` by `omp.nix`; `mem brief` is injected and its sessions are ingested as source `omp` |
 | opencode | AGENTS.md from the working directory upward, `instructions:` in `opencode.jsonc`, skills | `~/.config/opencode/plugins/memory-capture.js` |
 | hermes | skills (`~/.hermes/skills/dotfiles/`); it does **not** read AGENTS.md — `SOUL.md` and `~/.hermes/memories/` are its own | shell hook in `~/.hermes/config.yaml` (`post_tool_call`) |
 | osaurus | `~/AGENTS.md` | no hooks; a custom agent can run `mem` in its sandbox |

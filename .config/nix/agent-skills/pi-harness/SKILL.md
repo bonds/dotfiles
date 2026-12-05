@@ -151,6 +151,27 @@ Skills need no setting: OMP's default `agents` provider reads
 batch per session, so a skill missing from that table after the first run is
 not a discovery bug — run once more before debugging.
 
+The memory extensions are shared rather than duplicated: `omp.nix` symlinks
+`memory-brief`, `memory-recall`, `learnings-capture`, `corrections-capture`,
+`learning-nudge`, `learnings-by-path` and `record-learning` into
+`~/.omp/agent/extensions`, which OMP's native discovery scans. OMP is a pi fork
+and loads them unchanged, but two event shapes differ and the files branch on
+the shape, not on a config flag:
+
+- `before_agent_start` receives the prompt as a `systemPrompt` **section array**
+  and expects the replacement array back (`memory-brief`); pi receives a
+  rendered string plus mutable `systemPromptOptions.sections`.
+- `turn_end` has no entry-append result, so `learning-nudge` and
+  `learnings-by-path` deliver through `tool_result.additionalContext` instead
+  of returning `entries` (verified: the model sees the context on the next
+  request).
+
+OMP's own `retain`/`recall`/`learn`/`reflect` tools (off by default) are a
+separate long-term store inside `~/.omp`; they do not replace `mem`, and the
+memory extensions deliberately use the shared store. `mem ingest omp` reads
+OMP's v3 session JSONL (same shape as pi's) into `archive/sessions/omp`, so
+`mem recall --source omp` and the nightly index cover it.
+
 Test without touching `~/.omp` by pointing it at a scratch agent dir:
 
 ```bash

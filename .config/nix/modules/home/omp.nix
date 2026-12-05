@@ -90,7 +90,25 @@
 in {
   home.packages = [omp];
 
-  home.file.".omp/agent/models.yml".source = modelsFile;
+  home.file = {
+    ".omp/agent/models.yml".source = modelsFile;
+
+    # The memory extensions, from the same files pi loads. OMP's native
+    # discovery scans `~/.omp/agent/extensions`, and the fork keeps pi's
+    # extension API, so one file serves both hosts; where the event shapes
+    # differ (`systemPrompt` as a section array, `tool_result.additionalContext`
+    # instead of turn_end entries) the extension branches on the shape.
+    #
+    # Deliberately not the safety/extensions set: OMP has its own approval
+    # modes, and permission-gate/protected-paths assume pi's tool surface.
+    ".omp/agent/extensions/memory-brief.ts".source = ../../pkgs/pi/extensions/memory-brief.ts;
+    ".omp/agent/extensions/memory-recall.ts".source = ../../pkgs/pi/extensions/memory-recall.ts;
+    ".omp/agent/extensions/learnings-capture.ts".source = ../../pkgs/pi/extensions/learnings-capture.ts;
+    ".omp/agent/extensions/corrections-capture.ts".source = ../../pkgs/pi/extensions/corrections-capture.ts;
+    ".omp/agent/extensions/learning-nudge.ts".source = ../../pkgs/pi/extensions/learning-nudge.ts;
+    ".omp/agent/extensions/learnings-by-path.ts".source = ../../pkgs/pi/extensions/learnings-by-path.ts;
+    ".omp/agent/extensions/record-learning.ts".source = ../../pkgs/pi/extensions/record-learning.ts;
+  };
 
   # Same shape as the pi settings merge: run at activation, idempotent, and
   # never abort the switch. `install` replaces the file wholesale, so anything
