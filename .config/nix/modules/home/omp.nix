@@ -98,6 +98,15 @@
     defaultThinkingLevel = "high";
     enabledModels = map (m: "deepinfra/${m.id}") deepinfra.models;
     startup.checkUpdate = false;
+
+    # Activation replaces this file wholesale, which also drops the
+    # `setupVersion` OMP writes when the onboarding wizard completes. With
+    # setupVersion back at 0, OMP reruns the wizard (sign in / model / theme /
+    # composer / auto-update) on the next launch after every `nr`. The flag is
+    # OMP's own switch ("Show newly added onboarding steps once per setup
+    # version"); nix owns the config, so the wizard never runs. Verified on
+    # v19.0.1: with setupVersion absent and this false, the TUI starts clean.
+    startup.setupWizard = false;
   };
 
   settingsFile = (pkgs.formats.yaml {}).generate "omp-config.yml" settings;
