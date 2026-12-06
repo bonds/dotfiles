@@ -1729,6 +1729,26 @@ run doctor --json > "$T/out" 2>&1
 grep -q '^ok clean' <<<"$(archive_finding clean)" && ok "in step after the push" \
     || bad "still behind: $(cat "$T/out")"
 grep -q 'not pushed' <<<"$(archive_finding not pushed)" && bad "stale warning" || ok "and no warning"
+# The night job publishes it too, in ssh BatchMode: a key in the agent pushes,
+# a key that is not fails in a second instead of prompting at 04:10.
+printf '{}\n' > "$T/raw/sessions/pi/2026/12/sess-n/extra3.json"
+GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@example.invalid \
+GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@example.invalid \
+    run nightly --no-ingest --no-summarize --no-index --no-distill > "$T/out" 2>&1
+grep -q 'archive-commit.*pushed' "$T/out" && ok "the night job pushes the archive" \
+    || bad "no archive push: $(grep archive-commit "$T/out")"
+branch=$(cd "$T/raw" && git rev-parse --abbrev-ref HEAD)
+[ "$(git -C "$T/raw-remote.git" rev-parse "$branch" 2>/dev/null)" = "$(cd "$T/raw" && git rev-parse HEAD)" ] \
+    && ok "the remote has it" || bad "remote is behind"
+# A failed push is a hand-off, not a failed night: it is reported, and doctor
+# carries the unpushed count to the next morning.
+( cd "$T/raw" && git remote set-url sophrosyne "$T/no-such-remote" ) > /dev/null 2>&1
+printf '{}\n' > "$T/raw/sessions/pi/2026/12/sess-n/extra4.json"
+GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@example.invalid \
+GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@example.invalid \
+    run nightly --no-ingest --no-summarize --no-index --no-distill > "$T/out" 2>&1
+check_rc 0 $? "a failed archive push does not fail the night"
+grep -q 'push failed' "$T/out" && ok "and says so" || bad "silent: $(grep archive-commit "$T/out")"
 # A clean tree is not the interesting case for --push: the one that matters is a
 # commit made earlier and never published, which is how the store sat 40 days
 # behind while every command reported success.
@@ -1751,6 +1771,16 @@ GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@example.invalid \
     run store-commit --push > "$T/out" 2>&1
 check_rc 0 $? "nothing to push is not an error"
 grep -q 'store clean' "$T/out" && ok "says it is clean" || bad "no message: $(cat "$T/out")"
+# And the night job publishes the store, with the same hand-off semantics.
+printf 'more\n' >> "$T/mem/inbox.md"
+GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@example.invalid \
+GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@example.invalid \
+    run nightly --no-ingest --no-summarize --no-index --no-distill > "$T/out" 2>&1
+grep -q 'store-commit.*pushed to sophrosyne' "$T/out" && ok "the night job pushes the store" \
+    || bad "no store push: $(grep store-commit "$T/out")"
+branch=$(cd "$T/mem" && git rev-parse --abbrev-ref HEAD)
+[ "$(git -C "$T/remote.git" rev-parse "$branch" 2>/dev/null)" = "$(cd "$T/mem" && git rev-parse HEAD)" ] \
+    && ok "the remote has it" || bad "remote is behind"
 
 printf '\n== principles: a proposal can be closed out ==\n'
 setup

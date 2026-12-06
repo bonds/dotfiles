@@ -6200,18 +6200,23 @@ NIGHTLY_STALE_DAYS = 2
 # on 2026-12-05 it held 241 uncommitted paths and its sophrosyne remote was 40
 # days behind, so the "one store, four readers" invariant was true on one
 # machine only. The night job is the one place that can close that loop without
-# a session having to remember — but it must not *push*: the remote is reached
-# over ssh, so a push waits on TouchID, and a launchd job that blocks on a human
-# is worse than a stale remote. Push is explicit.
+# a session having to remember. It pushes with ssh in BatchMode: a key that is
+# in the agent pushes, a key that is not fails in a second instead of popping a
+# TouchID prompt into the night. A failed push is reported, not fatal, and
+# `mem doctor` carries the unpushed count to the next morning.
 STORE_REMOTE = os.environ.get("MEM_STORE_REMOTE", "sophrosyne")
 STORE_DIRTY_WARN_DAYS = 3
 
 
-def _git_store(*argv, timeout: int = 120) -> tuple:
+BATCH_SSH = "ssh -o BatchMode=yes -o ConnectTimeout=10"
+
+
+def _git_store(*argv, timeout: int = 120, batch: bool = False) -> tuple:
     """Run git inside the curated store. Returns (rc, combined output)."""
     try:
         proc = subprocess.run(["git", "-C", str(MEMORY_DIR), *argv],
-                              capture_output=True, text=True, timeout=timeout)
+                              capture_output=True, text=True, timeout=timeout,
+                              env={**os.environ, "GIT_SSH_COMMAND": BATCH_SSH} if batch else None)
     except (OSError, subprocess.SubprocessError) as exc:
         return 1, str(exc)
     return proc.returncode, (proc.stdout or "") + (proc.stderr or "")
@@ -6284,8 +6289,12 @@ def archive_unpushed() -> int | None:
     return _unpushed(_git_archive, upstream)
 
 
-def commit_store(message: str, push: bool = False) -> tuple:
-    """Commit the curated store, and push only when asked to."""
+def commit_store(message: str, push: bool = False, batch: bool = False) -> tuple:
+    """Commit the curated store, and push only when asked to.
+
+    `batch` is the scheduler's push: ssh in BatchMode, so a missing key fails
+    instead of waiting on a human. A session pushes without it and may prompt.
+    """
     if not store_is_repo():
         return 0, "no store repository"
     rc, out = _git_store("status", "--porcelain")
@@ -6295,7 +6304,7 @@ def commit_store(message: str, push: bool = False) -> tuple:
         # A clean tree is not a no-op when pushing was asked for: the case that
         # matters is a commit made earlier on this machine and never published,
         # which is exactly how the store sat 40 days behind.
-        return (0, _push_store("store clean")) if push else (0, "store clean")
+        return (0, _push_store("store clean", batch)) if push else (0, "store clean")
     # `add -A` is safe here and nowhere else in this repo family: every path
     # under the store is written by mem, so nothing unrelated can be swept in.
     rc, out = _git_store("add", "-A")
@@ -6306,11 +6315,11 @@ def commit_store(message: str, push: bool = False) -> tuple:
         return 1, f"git commit failed: {out.strip()[:300]}"
     first = (out.strip().splitlines() or ["committed"])[0][:120]
     detail = f"committed: {first}"
-    return (0, _push_store(detail)) if push else (0, detail)
+    return (0, _push_store(detail, batch)) if push else (0, detail)
 
 
-def _push_store(detail: str) -> str:
-    rc, out = _git_store("push", STORE_REMOTE, "HEAD", timeout=90)
+def _push_store(detail: str, batch: bool = False) -> str:
+    rc, out = _git_store("push", STORE_REMOTE, "HEAD", timeout=90, batch=batch)
     if rc != 0:
         # A push needs TouchID over ssh: an unanswered prompt is a hand-off,
         # exactly as it is in a session, not a failed night.
@@ -6322,22 +6331,23 @@ def archive_is_repo() -> bool:
     return (RAW_DIR / ".git").exists()
 
 
-def _git_archive(*argv, timeout: int = 600) -> tuple:
+def _git_archive(*argv, timeout: int = 600, batch: bool = False) -> tuple:
     """Run git inside the raw archive. Returns (rc, combined output)."""
     try:
         proc = subprocess.run(["git", "-C", str(RAW_DIR), *argv],
-                              capture_output=True, text=True, timeout=timeout)
+                              capture_output=True, text=True, timeout=timeout,
+                              env={**os.environ, "GIT_SSH_COMMAND": BATCH_SSH} if batch else None)
     except (OSError, subprocess.SubprocessError) as exc:
         return 1, str(exc)
     return proc.returncode, (proc.stdout or "") + (proc.stderr or "")
 
 
-def commit_archive(message: str) -> tuple:
-    """Commit the raw archive when it is a repository. Never pushes.
+def commit_archive(message: str, push: bool = False, batch: bool = False) -> tuple:
+    """Commit the raw archive when it is a repository, and push when asked.
 
     The archive is the only copy of what the harnesses rotate away, so the
-    night job keeps it committed; the push needs TouchID over ssh and is a
-    session's job, as it is for the store. `add -A` is safe here for the same
+    night job keeps it committed and publishes it; a session can push too,
+    with a prompt if the key needs one. `add -A` is safe here for the same
     reason as in the store: every path under the archive is written by ingest.
     """
     if not archive_is_repo():
@@ -6346,7 +6356,7 @@ def commit_archive(message: str) -> tuple:
     if rc != 0:
         return 1, out.strip()[:400]
     if not out.strip():
-        return 0, "archive clean"
+        return (0, _push_archive("archive clean", batch)) if push else (0, "archive clean")
     rc, out = _git_archive("add", "-A")
     if rc != 0:
         return 1, f"git add failed: {out.strip()[:300]}"
@@ -6354,7 +6364,15 @@ def commit_archive(message: str) -> tuple:
     if rc != 0:
         return 1, f"git commit failed: {out.strip()[:300]}"
     first = (out.strip().splitlines() or ["committed"])[0][:120]
-    return 0, f"committed: {first}"
+    detail = f"committed: {first}"
+    return (0, _push_archive(detail, batch)) if push else (0, detail)
+
+
+def _push_archive(detail: str, batch: bool = False) -> str:
+    rc, out = _git_archive("push", timeout=180, batch=batch)
+    if rc != 0:
+        return f"{detail}; push failed: {out.strip()[:160]}"
+    return f"{detail}; pushed"
 
 
 def cmd_store_commit(args) -> int:
@@ -6463,13 +6481,12 @@ def cmd_nightly(args) -> int:
     # a stage that describes the commit of its own file can only describe the
     # previous night. `mem doctor` reports store drift instead.
     if not getattr(args, "no_commit", False):
-        rc, out = commit_store(f"nightly: {stamps[:10]}")
+        rc, out = commit_store(f"nightly: {stamps[:10]}", push=True, batch=True)
         stages.append(("store-commit", rc, out))
         # The archive is the only copy of sessions the harnesses rotate away,
-        # so the night job keeps it committed too. It is not pushed here for
-        # the same reason as the store: the push needs TouchID.
+        # so the night job keeps it committed and published too.
         if archive_is_repo():
-            rc, out = commit_archive(f"ingest: {stamps[:10]}")
+            rc, out = commit_archive(f"ingest: {stamps[:10]}", push=True, batch=True)
             stages.append(("archive-commit", rc, out))
     print(f"mem: nightly report {target}")
     for name, rc, out in stages:
