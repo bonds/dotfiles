@@ -5477,9 +5477,17 @@ def cmd_nightly(args) -> int:
             failed = failed or rc != 0
             stages.append((f"ingest {harness}", rc, out.strip()))
 
+    if not args.no_summarize:
+        rc, out = _step(["summarize", "--budget", str(args.budget), "--jobs", "8"])
+        failed = failed or rc != 0
+        stages.append((f"summarize (budget ${args.budget:.2f})", rc, out.strip()))
+
     if not getattr(args, "no_index", False):
-        # Incremental and derived: a failure here must not fail the night, since
-        # the archive it indexes is still intact and the next run retries.
+        # After summarize, not before: a summary is the `scent` row the failure
+        # trigger quotes, and indexing first would make every summary wait a day
+        # to be searchable. Incremental and derived either way, so a failure
+        # here must not fail the night — the archive it indexes is intact and
+        # the next run retries.
         rc, out = _step(["index"])
         tail = "\n".join(out.strip().splitlines()[-3:])
         stages.append(("index (semantic)", rc, tail))
@@ -5489,11 +5497,6 @@ def cmd_nightly(args) -> int:
         # reports what is waiting and leaves the promotion alone.
         rc, out = _step(["distill", "--summary"])
         stages.append(("distill", rc, out.strip()))
-
-    if not args.no_summarize:
-        rc, out = _step(["summarize", "--budget", str(args.budget), "--jobs", "8"])
-        failed = failed or rc != 0
-        stages.append((f"summarize (budget ${args.budget:.2f})", rc, out.strip()))
 
     rc, out = _step(["doctor"])
     # doctor exits 1 for a failing check, which is a finding, not a crash: the

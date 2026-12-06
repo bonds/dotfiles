@@ -331,7 +331,9 @@ After changing `~/AGENTS.md`, a skill description or `~/DECISIONS.md`, run
 
 `mem nightly` runs from launchd at 04:10 (`modules/darwin-agents.nix`) and writes
 one file per night under `~/.local/share/agents/memory/reports/`, named for the
-date (`2026-11-21.md`). It exits 0 when only
+date (`2026-11-21.md`). Its stages run ingest → summarize → index → distill →
+doctor: summarize before index, so the night's new summaries are `scent` rows
+the failure trigger can quote the same night rather than the next. It exits 0 when only
 `doctor` fails, on purpose — so the report's stage headings, not the exit code,
 are the record. That is the failure mode this loop actually had: doctor failed
 **20 of 26 nights** (always-loaded over budget, a skill out of step, a learnings
