@@ -5992,8 +5992,31 @@ def brief_repo_name(root: pathlib.Path) -> str:
     return root.name
 
 
+def brief_archive() -> dict | None:
+    """The archive index's size — the surface `mem query` reads.
+
+    Printed in the brief because the closed loop is otherwise invisible: the
+    schema card lives behind `mem query` with no argument and the skill that
+    documents it only loads when something already went wrong. Measured over
+    1,279 archived sessions, 9 ran a `mem query`/`recall`/`prior`/`show`.
+    """
+    if not ARCHIVE_DB.exists():
+        return None
+    try:
+        con = sqlite3.connect(f"file:{ARCHIVE_DB}?mode=ro", uri=True, timeout=5)
+        try:
+            sessions = con.execute("select count(*) from sessions").fetchone()[0]
+            turns = con.execute("select count(*) from turns").fetchone()[0]
+        finally:
+            con.close()
+    except (sqlite3.Error, OSError):
+        return None
+    return {"sessions": sessions, "turns": turns}
+
+
 def brief_text(cwd: pathlib.Path, repo, learnings: list, inbox: dict, fresh: dict,
-               distill: dict, principles: dict | None = None) -> str:
+               distill: dict, principles: dict | None = None,
+               archive: dict | None = None) -> str:
     lines = []
     if repo is not None:
         lines.append(f"repo: {brief_repo_name(repo)} ({repo})")
@@ -6008,6 +6031,17 @@ def brief_text(cwd: pathlib.Path, repo, learnings: list, inbox: dict, fresh: dic
             lines.append("docs/learnings: none yet — `learning` writes one when you find a trap")
     else:
         lines.append(f"no git repository at {cwd} — no repo learnings to show")
+
+    # The archive is the one store a session cannot see into without a verb, so
+    # the brief carries its shape and one working example. Tables and verbs are
+    # the whole interface: `mem query` with no argument prints the schema card.
+    if archive:
+        lines.append(
+            f"archive: {archive['sessions']:,} sessions / {archive['turns']:,} turns — "
+            "`mem query \"select session,ts,dst from edges where kind='error' "
+            "and dst like '%x%'\"`; tables: sessions turns edges scent docs; "
+            "`mem recall <q> --mode hybrid`; `mem show <anchor>` = the verbatim turn"
+        )
 
     if inbox["count"]:
         age = f", oldest {inbox['oldest_days']}d" if inbox["oldest_days"] is not None else ""
@@ -6066,7 +6100,8 @@ def cmd_brief(args) -> int:
     inbox = brief_inbox()
     fresh = brief_freshness()
     distill = distill_stats()
-    text = brief_text(cwd, repo, learnings, inbox, fresh, distill, principles_summary())
+    archive = brief_archive()
+    text = brief_text(cwd, repo, learnings, inbox, fresh, distill, principles_summary(), archive)
     if args.json:
         print(json.dumps({
             "cwd": str(cwd),
@@ -6078,6 +6113,7 @@ def cmd_brief(args) -> int:
             "distill": distill,
             "principles": principles_summary(),
             "nightly": fresh,
+            "archive": archive,
             "text": text,
         }, indent=2))
         return 0

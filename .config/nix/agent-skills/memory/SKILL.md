@@ -1,6 +1,6 @@
 ---
 name: memory
-description: "The shared memory system for every agent harness (pi, omp, opencode, hermes, osaurus): one inbox at ~/.local/share/agents/memory/inbox.md, `mem` for capturing and recalling, ~/DECISIONS.md for settled choices, and <repo>/docs/learnings/ for domain facts. Use when something surprised you, a tool failed, the user corrected you or stated a rule, when asked to distill the inbox, or when deciding where a lesson belongs."
+description: "The shared memory system for every agent harness (pi, omp, opencode, hermes, osaurus): one inbox at ~/.local/share/agents/memory/inbox.md, `mem recall`/`mem query` over every past session, ~/DECISIONS.md for settled choices, and <repo>/docs/learnings/ for domain facts. Use before re-deriving something you may have done before, when something surprised you, a tool failed, the user corrected you or stated a rule, when asked to distill the inbox, or when deciding where a lesson belongs."
 ---
 
 One store, five readers. The files are harness-neutral on purpose — pi, omp,
