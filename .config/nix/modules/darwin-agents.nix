@@ -49,6 +49,27 @@ in {
         StandardErrorPath = "${userHome}/Library/Logs/mem-nightly.err.log";
       };
     };
+    mem-recheck = {
+      # Monthly, on the 1st: the archive is worth its nightly rebuild only if
+      # sessions reach for it, and a ratio nobody looks at cannot tell "the
+      # brief is working" from "the brief is read and ignored". `mem recheck`
+      # stores the snapshot, so each run also prints the change since the last
+      # one; the notification is the reminder. A machine that was asleep on the
+      # 1st runs it at the next wake.
+      command = "${userHome}/bin/mem recheck --notify";
+      serviceConfig = {
+        StartCalendarInterval = [
+          {
+            Day = 1;
+            Hour = 9;
+            Minute = 5;
+          }
+        ];
+        EnvironmentVariables.PATH = "/run/current-system/sw/bin:/usr/bin:/bin:/usr/sbin:/sbin";
+        StandardOutPath = "${userHome}/Library/Logs/mem-recheck.out.log";
+        StandardErrorPath = "${userHome}/Library/Logs/mem-recheck.err.log";
+      };
+    };
     prune-generations = {
       command = "${pruneGenerations}/bin/prune-generations";
       serviceConfig = {

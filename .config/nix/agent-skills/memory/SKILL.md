@@ -94,11 +94,17 @@ mem query "select cwd, count(*) n from sessions where started > date('now','-30 
 mem query          # prints the schema and examples
 ```
 
-**Is it being used? Recheck monthly.** The index earns its keep only if
+**Is it being used? `mem recheck`, monthly.** The index earns its keep only if
 sessions reach for it. On 2026-12-05 the archive held 1,279 sessions and 9
 (0.7%) ran a `mem query`/`recall`/`prior`/`show` — the closed loop existed and
 nothing in context said it did, which is why the brief now names the archive.
-One command, once a month:
+The launchd agent `org.nixos.mem-recheck` runs `mem recheck --notify` on the 1st
+at 09:05: the per-harness table, the change since the previous snapshot
+(`~/.local/share/agents/state/recheck.jsonl`), and a notification, because a
+number nobody looks at cannot tell "the brief is working" from "the brief is
+read and ignored". By hand: `mem recheck` (add `--no-save` to look without
+recording; `--json` to diff two snapshots). The SQL it runs, for any other
+window:
 
 ```bash
 mem query "select s.harness, count(distinct s.session) sessions, count(distinct e.session) used from sessions s left join edges e on e.session=s.session and e.kind='command' and (e.dst like '%mem query%' or e.dst like '%mem recall%' or e.dst like '%mem prior%' or e.dst like '%mem show%') group by 1 order by 2 desc"
@@ -108,6 +114,8 @@ A harness near zero is either not being briefed (hermes had no injection at
 all until the `pre_llm_call` hook) or never asking a past-tense question. A
 ratio that stays flat while `sessions` grows means the brief's line is not
 landing there: read `mem brief` inside that harness before adding anything.
+One session that used the archive proves nothing; the ratio moving across
+hundreds is the evidence.
 
 `recall --source archive` now goes through `scent` (FTS5, BM25): a **partial**
 match ranks, which is the difference between scent and a gate. The old path

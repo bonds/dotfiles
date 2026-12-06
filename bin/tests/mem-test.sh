@@ -650,6 +650,64 @@ MEMORY_RAW="$T/nothing" MEM_INDEX_DIR="$T/index2" "$MEM" query "select 1" > "$T/
 check_rc 2 $? "a missing index is an error, not a crash"
 grep -q 'mem index' "$T/out" && ok "and it says how to build one" || bad "no hint: $(cat "$T/out")"
 
+printf '\n== recheck: is the archive being used? ==\n'
+# The monthly reading is one row per harness, a total, and the change since the
+# previous snapshot — the only evidence that the brief's archive line works.
+# A hand-built archive.db keeps every number exact.
+recheck_fixture() {
+    rm -f "$T/index/archive.db"
+    python3 - "$T/index/archive.db" <<'DB'
+import pathlib, sqlite3, sys
+p = pathlib.Path(sys.argv[1])
+p.parent.mkdir(parents=True, exist_ok=True)
+con = sqlite3.connect(p)
+con.execute("create table sessions (harness text, session text, started text)")
+con.execute("create table edges (harness text, session text, i int, kind text, dst text)")
+con.executemany("insert into sessions values (?, ?, '2026-12-01')",
+                [("pi", "s1"), ("pi", "s2"), ("omp", "s3")])
+con.execute("insert into edges values ('pi', 's1', 0, 'command', 'mem query \"select 1\"')")
+con.commit()
+DB
+}
+recheck_fixture
+run recheck --no-save > "$T/out" 2>&1
+check_rc 0 $? "recheck runs"
+grep -Eq '^pi +2 +1$' "$T/out" && ok "one row per harness, sessions and used" \
+    || bad "wrong row: $(cat "$T/out")"
+grep -Eq '^total +3 +1 +33\.3%$' "$T/out" && ok "the total carries the ratio" \
+    || bad "wrong total: $(grep total "$T/out")"
+grep -q '^baseline recorded ' "$T/out" && ok "a first reading says it is the baseline" \
+    || bad "no baseline line: $(tail -1 "$T/out")"
+[ ! -f "$T/state/recheck.jsonl" ] && ok "--no-save records nothing" \
+    || bad "an ad-hoc look became the baseline"
+run recheck > "$T/out" 2>&1
+[ "$(wc -l < "$T/state/recheck.jsonl")" = 1 ] && ok "a real run stores one snapshot" \
+    || bad "history: $(cat "$T/state/recheck.jsonl")"
+run recheck --no-save > "$T/out" 2>&1
+grep -q 'since 2026-.*: +0 sessions, +0 used' "$T/out" && ok "the next reading prints the delta" \
+    || bad "no delta: $(tail -1 "$T/out")"
+python3 - "$T/index/archive.db" <<'DB'
+import sqlite3, sys
+con = sqlite3.connect(sys.argv[1])
+con.execute("insert into sessions values ('omp', 's4', '2026-12-02')")
+con.execute("insert into edges values ('omp', 's4', 0, 'command', 'mem recall flock')")
+con.commit()
+DB
+run recheck --json --no-save > "$T/out" 2>&1
+python3 - "$T/out" <<'PY' && ok "--json compares this reading with the stored one" || bad "json shape: $(head -5 "$T/out")"
+import json, sys
+d = json.load(open(sys.argv[1]))
+assert d["now"]["sessions"] == 4 and d["now"]["used"] == 2, d["now"]
+assert d["previous"]["sessions"] == 3 and d["previous"]["used"] == 1, d["previous"]
+assert d["now"]["pct"] == 50.0, d["now"]["pct"]
+PY
+run recheck > "$T/out" 2>&1
+grep -q 'since 2026-.*: +1 sessions, +1 used' "$T/out" && ok "a session that used it moves the delta" \
+    || bad "wrong delta: $(tail -1 "$T/out")"
+MEMORY_RAW="$T/nothing" MEM_INDEX_DIR="$T/nothing" "$MEM" recheck > "$T/out" 2>&1
+check_rc 2 $? "a missing index is an error, not a crash"
+grep -q 'mem index' "$T/out" && ok "and it says how to build one" || bad "no hint: $(cat "$T/out")"
+
 printf '\n== show: a whole-session anchor is bounded ==\n'
 setup
 mkdir -p "$T/raw/sessions/pi/2026/11/sess-d" "$T/raw/messages/aa"
