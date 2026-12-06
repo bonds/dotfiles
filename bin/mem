@@ -3086,6 +3086,16 @@ def semantic_hits(query: str, days: int, limit: int, min_score: float = SEMANTIC
     # two classes separately, docs first — the order the display already wanted.
     docs = [row for row in scored if row[1] == "doc"]
     turns = [row for row in scored if row[1] != "doc"]
+    # Spend the turn budget on sessions, not on one chatty session's
+    # near-duplicates: keep the best hit per (session, role) before the floor
+    # and the `limit*4` cut. A session whose best turn scored 0.62 was invisible
+    # whenever 24 turns from other sessions outranked it — the budget cut it
+    # before the floor ever judged it, and the display never showed the session
+    # that answered. Rows are already sorted, so the first of each key is best.
+    best: dict[tuple, tuple] = {}
+    for row in turns:
+        best.setdefault((row[3], row[2], row[5]), row)
+    turns = list(best.values())
     if min_score > 0:
         # The floors are per class for the same reason as the budget: one turn
         # that quotes the query verbatim scores ~0.68, and judging docs against
