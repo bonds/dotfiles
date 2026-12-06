@@ -197,16 +197,18 @@ and an explicit `cost` overrides it — the 1017 then overstates ~2x (discount
 there; if discovery fails the cost falls back to 0, not a wrong number.
 
 Context maintenance is OMP's own, not the extension: `compaction.thresholdPercent
-= 10` (104,857 tokens on the 1M models) and `midTurnEnabled = true` in
+= 10` (104,857 tokens on the 1M models) and `midTurnEnabled = false` in
 `config.yml`. OMP's default is 85% of the window — 891,290 tokens — which let a
 single long turn carry 382k tokens of context and pay for them on every request
 (2026-12-05: 176k context/request vs pi's 78k, $0.50 vs $0.30 for the same
 request count, 63% of it cache-read). `auto-compact.ts` is NOT symlinked into
 `~/.config/omp/agent/extensions`: it is pi-only (pi's built-in threshold is a
 last-resort net at ~1.03M), and on OMP it never fired — it can only act at
-`agent_end`, which is how that 382k turn slipped through. Native compaction also
-runs at tool-loop boundaries, so it bounds a turn, not just a session.
-`COMPACT_WINDOW_FRACTION` / `COMPACT_MIN_THRESHOLD` are pi-only knobs.
+`agent_end`, which is how that 382k turn slipped through. `midTurnEnabled =
+false` keeps that same settle-only contract on purpose: a compaction never
+lands mid-task, at the price of letting one very long turn outgrow the
+threshold until the next settle. `COMPACT_WINDOW_FRACTION` /
+`COMPACT_MIN_THRESHOLD` are pi-only knobs.
 
 OMP's own `retain`/`recall`/`learn`/`reflect` tools (off by default) are a
 separate long-term store inside OMP's XDG data/state dirs; they do not replace `mem`, and the

@@ -141,15 +141,15 @@
     # spend was cache-read. pi is held at 100k by auto-compact.ts; on OMP the
     # equivalent is this knob (10% = 104,857 tokens).
     #
-    # `midTurnEnabled` stays on, unlike pi's settle-only extension: the check
-    # runs at tool-loop boundaries, so one long turn cannot grow unbounded —
-    # the extension could only act at `agent_end`, which is exactly how that
-    # 382k turn slipped through. Trade-off: a compaction can now land
-    # mid-task. If that hurts a long run, set this false to match pi's
-    # contract; the cost then reverts to turn-length-bounded growth.
+    # `midTurnEnabled = false` matches pi's contract: compaction runs only at
+    # `post-agent-end`, never in the middle of a task, so a compaction cannot
+    # drop context a running turn still needs. The cost is that a single very
+    # long turn can still grow past the threshold before the next settle —
+    # that is the 382k turn's shape, accepted deliberately here; per-turn
+    # growth is bounded by how much one task actually reads.
     compaction = {
       thresholdPercent = 10;
-      midTurnEnabled = true;
+      midTurnEnabled = false;
     };
   };
 
