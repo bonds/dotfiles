@@ -380,16 +380,43 @@ printf '{"turn":0,"ts":"%s","kind":"command","dst":"mem recall \\"one-off questi
     "$NOW" >> "$T/raw/sessions/pi/2026/11/sess-h2/edges.jsonl"
 printf '{"turn":0,"ts":"%s","kind":"command","dst":"for q in a b; do mem recall \\"$q\\"; done"}\n' \
     "$NOW" >> "$T/raw/sessions/pi/2026/11/sess-h2/edges.jsonl"
+# A second repeated question that nothing in the curated layer claims.
+printf '{"turn":1,"ts":"%s","kind":"command","dst":"mem recall \\"photo backup silently\\" --days 30"}\n' \
+    "$NOW" >> "$T/raw/sessions/pi/2026/11/sess-h1/edges.jsonl"
+printf '{"turn":1,"ts":"%s","kind":"command","dst":"mem recall \\"photo backup silently\\" --mode hybrid"}\n' \
+    "$NOW" >> "$T/raw/sessions/pi/2026/11/sess-h2/edges.jsonl"
+# One learning claims the flock question in its slug and heading; nothing
+# claims the photo one.
+cat > "$T/repo/docs/learnings/2026-01-01-flock-across-processes.md" <<'MD'
+# flock across processes
+
+## Symptom
+
+flock is not on macOS, and launchd's minimal PATH hides whatever the shell
+found, so a lock that works interactively silently does nothing under a job.
+
+## Cause
+
+The tool is Linux-only; the PATH is the second half of the trap.
+
+## Fix
+
+Lock with `mkdir` instead: it is atomic on every filesystem and needs no PATH.
+MD
 run_sem index > "$T/out" 2>&1
 check_rc 0 $? "index builds and materialises"
-grep -q 'mem: hot 1 question(s) from 3 command(s)' "$T/out" \
-    && ok "only the repeated question is hot" || bad "hot line: $(grep 'mem: hot' "$T/out")"
+grep -q 'mem: hot 2 question(s) from 5 command(s)' "$T/out" \
+    && ok "only the repeated questions are hot" || bad "hot line: $(grep 'mem: hot' "$T/out")"
 run hot > "$T/out" 2>&1
 check_rc 0 $? "hot runs"
 grep -q '2x  (2 session(s))  mem recall "flock across processes"' "$T/out" \
     && ok "it names the count and the question" || bad "hot view: $(cat "$T/out")"
 grep -q 'session://pi/sess-h1#turn-0' "$T/out" && ok "and carries the archive anchor" \
     || bad "no anchor: $(cat "$T/out")"
+grep -q 'curated: .*2026-01-01-flock-across-processes.md' "$T/out" \
+    && ok "a claimed question names the doc that claims it" || bad "no claim: $(cat "$T/out")"
+grep -A5 'mem recall "photo backup silently"' "$T/out" | grep -q 'curated: none' \
+    && ok "an unclaimed question says so" || bad "not flagged: $(cat "$T/out")"
 grep -Eq 'one-off|\$q' "$T/out" && bad "a one-off or a shell variable became hot" \
     || ok "one-offs and shell variables stay out"
 run hot --json > "$T/out" 2>&1
@@ -397,13 +424,24 @@ python3 - "$T/out" <<'PY'
 import json, sys
 d = json.load(open(sys.argv[1]))
 assert d["stale"] is False, d
-assert len(d["rows"]) == 1, d["rows"]
-row = d["rows"][0]
-assert row["query"] == "flock across processes" and row["n"] == 2 and row["sessions"] == 2, row
-anchors = {a["anchor"] for a in row["answers"]}
-assert anchors == {"session://pi/sess-h1#turn-0", "session://pi/sess-h2#turn-0"}, anchors
+rows = {r["query"]: r for r in d["rows"]}
+assert set(rows) == {"flock across processes", "photo backup silently"}, rows
+flock, photo = rows["flock across processes"], rows["photo backup silently"]
+assert flock["n"] == 2 and flock["sessions"] == 2, flock
+assert {a["anchor"] for a in flock["answers"]} == {
+    "session://pi/sess-h1#turn-0", "session://pi/sess-h2#turn-0"}, flock["answers"]
+assert flock["curated"]["doc"].endswith("2026-01-01-flock-across-processes.md"), flock
+assert photo["curated"] is None, photo
 PY
-[ $? -eq 0 ] && ok "--json carries the view" || bad "json: $(head -5 "$T/out")"
+[ $? -eq 0 ] && ok "--json carries the view and the claim" || bad "json: $(head -5 "$T/out")"
+run distill --summary > "$T/out" 2>&1
+grep -q "1 repeated question(s) with no curated answer (top: 'photo backup silently', 2x)" \
+    "$T/out" && ok "distill names the uncurated repeat" || bad "distill: $(cat "$T/out")"
+run distill > "$T/out" 2>&1
+grep -q '"photo backup silently"  (2 session(s))' "$T/out" \
+    && ok "the detailed list carries it" || bad "detail: $(cat "$T/out")"
+grep -q 'flock across processes' "$T/out" && bad "a claimed question was flagged" \
+    || ok "a claimed question stays out of the list"
 # A new event bumps the archive's revision; the view must say so instead of
 # presenting yesterday's anchors as today's.
 python3 - "$T/index/archive.db" <<'DB'

@@ -149,6 +149,17 @@ questions, 3 asked more than once, all repeats inside a single session. So the
 view is currently a measurement, not a cache that saves work; it becomes one
 when the same question shows up in different sessions, which is what to watch.
 
+**A repeated question with no curated answer is the one cache miss worth filling.**
+Each row says whether the curated layer claims it: `curated: <doc>` when two of
+the question's words appear in one doc's slug or headings (one word for a
+one-word question), `curated: none` otherwise. Body mentions do not count —
+`DECISIONS.md` says `flock` once in a paragraph about agents, and counting that
+would hide the gap. `mem distill` lists the `none` rows, and the nightly report
+carries the count, so a question asked twice that no learning answers shows up
+as work rather than as a curiosity. Measured 2026-12-06: 4 of 6 hot questions
+have no curated answer, including `flock` — asked in two sessions, fixed in one
+of them, never distilled.
+
 **A summary is an index entry, not an answer.** `mem summarize` spends a model
 call per session, and the archive indexes the result as the episode's scent
 (`kind='summary'` in `scent`, anchored to the session). That is the whole job it
