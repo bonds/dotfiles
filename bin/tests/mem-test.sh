@@ -631,6 +631,15 @@ import json, sys
 d = json.load(open(sys.argv[1]))
 sys.exit(0 if d["class"].startswith("ValueError: invalid literal") else 1)
 PY
+# Rich/IPython colorize the traceback, so the exception line starts with an
+# escape rather than its own name.
+run prior $'Traceback (most recent call last):\n  \x1b[35mFile\x1b[0m "/tmp/x.py", line 3, in <module>\n\x1b[31mValueError\x1b[0m: colored failure' \
+    --json > "$T/out" 2>&1
+python3 - "$T/out" <<'PY' && ok "an ANSI-colored traceback is classed too" || bad "wrong class: $(cat "$T/out")"
+import json, sys
+d = json.load(open(sys.argv[1]))
+sys.exit(0 if d["class"].startswith("ValueError: colored failure") else 1)
+PY
 # A class line with no specific word must not borrow a lesson: `permission
 # denied` appears in a dozen unrelated entries, and a confidently wrong fix is
 # worse than no hint.
@@ -926,6 +935,46 @@ grep -q 'edges(harness' "$T/out" && ok "the schema names the tables" || bad "no 
 MEMORY_RAW="$T/nothing" MEM_INDEX_DIR="$T/index2" "$MEM" query "select 1" > "$T/out" 2>&1
 check_rc 2 $? "a missing index is an error, not a crash"
 grep -q 'mem index' "$T/out" && ok "and it says how to build one" || bad "no hint: $(cat "$T/out")"
+
+printf '\n== edges: re-extraction classes a traceback ==\n'
+# Edges are derived from the messages, so a better extractor must be able to
+# repair the log without re-ingesting it — and the archive must follow even
+# though not one turn changed.
+setup
+mkdir -p "$T/raw/sessions/pi/2026/11/sess-x" "$T/raw/messages/e1"
+NOW="$(date -u +%Y-%m-%dT%H:%M:%S+00:00)"
+printf '{"harness":"pi","id":"sess-x","started":"%s","ended":"%s","cwd":"/tmp","turns":1}\n' \
+    "$NOW" "$NOW" > "$T/raw/sessions/pi/2026/11/sess-x/session.json"
+printf '{"i":0,"msg":"e1","role":"tool","ts":"%s"}\n' "$NOW" \
+    > "$T/raw/sessions/pi/2026/11/sess-x/turns.jsonl"
+cat > "$T/raw/messages/e1/e1.json" <<'JSON'
+{"role":"tool","content":[{"type":"text","text":"Traceback (most recent call last):\n  File \"/tmp/x.py\", line 3, in <module>\n    int(\"x\")\nValueError: invalid literal for int() with base 10: 'x'"}]}
+JSON
+# What the old extractor wrote: the banner every traceback carries.
+printf '{"dst":"Traceback (most recent call last):","kind":"error","ts":"%s","turn":0}\n' \
+    "$NOW" > "$T/raw/sessions/pi/2026/11/sess-x/edges.jsonl"
+run_sem index > "$T/out" 2>&1
+run query "select dst from edges where kind='error'" > "$T/out" 2>&1
+grep -q 'Traceback (most recent call last):' "$T/out" && ok "the archive starts from the old edge" \
+    || bad "fixture not indexed: $(cat "$T/out")"
+run reextract-edges --dry-run > "$T/out" 2>&1
+check_rc 0 $? "reextract-edges --dry-run runs"
+grep -q '1 session(s), 1 rewritten' "$T/out" && ok "reports the rewrite" || bad "wrong dry run: $(cat "$T/out")"
+grep -q 'Traceback' "$T/raw/sessions/pi/2026/11/sess-x/edges.jsonl" && ok "dry run writes nothing" \
+    || bad "dry run rewrote the file"
+run reextract-edges > "$T/out" 2>&1
+check_rc 0 $? "reextract-edges runs"
+python3 - "$T/raw/sessions/pi/2026/11/sess-x/edges.jsonl" <<'PY' && ok "the banner becomes the exception" \
+    || bad "wrong edge: $(cat "$T/raw/sessions/pi/2026/11/sess-x/edges.jsonl")"
+import json, sys
+edges = [json.loads(line) for line in open(sys.argv[1]) if line.strip()]
+sys.exit(0 if any(e["dst"].startswith("ValueError: invalid literal") for e in edges) else 1)
+PY
+run query "select dst from edges where kind='error'" > "$T/out" 2>&1
+grep -q 'ValueError: invalid literal' "$T/out" && ok "the archive follows, though no turn changed" \
+    || bad "stale archive: $(cat "$T/out")"
+run reextract-edges > "$T/out" 2>&1
+grep -q '0 rewritten' "$T/out" && ok "a second pass rewrites nothing" || bad "not idempotent: $(cat "$T/out")"
 
 printf '\n== recheck: is the archive being used? ==\n'
 # The monthly reading is one row per harness, a total, and the change since the

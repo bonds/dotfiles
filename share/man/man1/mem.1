@@ -129,6 +129,11 @@ Build the archive database, the scent FTS5 index and the vectors,
 incrementally. \-\-rebuild is required to change embedding models.
 \-\-docs\-only embeds only the curated docs; the archive index is still built.
 .TP
+.B reextract\-edges [\-\-dry\-run]
+Rebuild every session's \fIedges.jsonl\fR from the stored messages, then the
+archive rows. Edges are derived, so a changed extractor (a wider failure
+phrase, a real class for a traceback) is repaired without re-ingesting.
+.TP
 .B ingest [\fIharness\fR] [\-\-dry\-run]
 Pull new sessions from the harness stores into the archive. The harness is
 one of \fIpi\fR, \fIomp\fR, \fIopencode\fR, \fIhermes\fR, \fIosaurus\fR;

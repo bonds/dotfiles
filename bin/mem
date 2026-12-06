@@ -1401,8 +1401,18 @@ _ERROR_PHRASE = re.compile(
     r"(?i)(no such file or directory|permission denied|command not found"
     r"|operation not permitted|traceback \(most recent call last\)|segmentation fault"
     r"|fatal:|exit code [1-9]|is not a function|unknown option|invalid option"
-    r"|npm ERR!|\bpanic:|\bassertionerror\b|\b\w*(?:error|exception):\s"
-    r"|^\s*(?:FAIL|FAILED)\b)")
+    r"|npm ERR!|\bpanic:|\bassertionerror\b"
+    # A language error line starts with the exception's own name: `TypeError:`,
+    # `Error:`, `json.decoder.JSONDecodeError:` — a capitalized identifier
+    # ending in Error/Exception, or a bare `error:`/`exception:`. Anchored to
+    # the line, because the edge extractor sees every tool output, not only the
+    # failed ones: `isError: true,` and "`settings.json` is the exception: …"
+    # are fields and prose, not failures.
+    r"|^(?-i:(?:[A-Z][\w.]*?(?:Error|Exception)|Error|Exception|error|exception)):\s"
+    # A test runner's verdict is uppercase and a word of its own: `FAIL
+    # src/x.test.ts`, `FAILED test_x.py::test_y`. Lowercase `failed = False` is
+    # code, and `fail=0` is not a verdict at all.
+    r"|^\s*(?-i:FAIL|FAILED)(?:\s|$))")
 
 
 def unwrap_output(text: str) -> str:
@@ -1430,7 +1440,10 @@ _EXCEPTION_LINE = re.compile(r"^[A-Za-z_][\w.]*: \S")
 
 
 def first_error_line(text: str) -> str:
-    lines = str(text or "").splitlines()
+    # Rich/IPython colorize a traceback, so the exception line starts with an
+    # escape and `^Name:` would miss it; the hooks strip color before matching
+    # for the same reason.
+    lines = _ANSI.sub("", str(text or "")).splitlines()
     for index, line in enumerate(lines):
         if not _ERROR_PHRASE.search(line):
             continue
@@ -1534,8 +1547,15 @@ def write_session(harness: str, session_id: str, manifest: dict, turns: list, dr
     write_atomic(out / "session.json", json.dumps(manifest, indent=2, sort_keys=True) + "\n")
     write_atomic(out / "turns.jsonl", "".join(canonical(t) + "\n" for t in turns))
 
-    # Edges are derived from the messages already on disk, so every importer
-    # gets them without knowing they exist.
+    edges = session_edges(manifest, turns)
+    if edges:
+        write_atomic(out / "edges.jsonl", "".join(canonical(e) + "\n" for e in edges))
+
+
+def session_edges(manifest: dict, turns: list) -> list[dict]:
+    """Edges are derived from the messages already on disk, so every importer
+    gets them without knowing they exist — and a changed extractor can rebuild
+    them from the log instead of re-ingesting it."""
     cwd = manifest.get("cwd")
     edges = []
     for turn in turns:
@@ -1554,8 +1574,7 @@ def write_session(harness: str, session_id: str, manifest: dict, turns: list, dr
         if isinstance(status, int) and status >= 400:
             edges.append({"kind": "error", "dst": f"http {status} {turn.get('path') or ''}".strip()[:160],
                           "turn": turn.get("i"), "ts": turn.get("ts")})
-    if edges:
-        write_atomic(out / "edges.jsonl", "".join(canonical(e) + "\n" for e in edges))
+    return edges
 
 
 def ms_to_iso(value) -> str | None:
@@ -3167,6 +3186,52 @@ def cmd_index(args) -> int:
     return 0
 
 
+def cmd_reextract_edges(args) -> int:
+    """Rebuild edges.jsonl from the stored messages, then the archive rows.
+
+    Edges are derived from the log, so a changed extractor (a wider failure
+    phrase, a better class for a traceback) can rebuild them without re-ingesting
+    the sessions — the messages, the turns and the manifests are untouched.
+    """
+    scanned = rewritten = unchanged = 0
+    for manifest_file in sorted(RAW_DIR.glob("sessions/*/*/*/*/session.json")):
+        folder = manifest_file.parent
+        turns_file = folder / "turns.jsonl"
+        if not turns_file.exists():
+            continue
+        try:
+            manifest = json.loads(manifest_file.read_text())
+            turns = [json.loads(line) for line in turns_file.read_text().splitlines()
+                     if line.strip()]
+        except (OSError, ValueError):
+            continue
+        scanned += 1
+        text = "".join(canonical(edge) + "\n" for edge in session_edges(manifest, turns))
+        path = folder / "edges.jsonl"
+        try:
+            before = path.read_text()
+        except OSError:
+            before = ""
+        if before == text:
+            unchanged += 1
+            continue
+        rewritten += 1
+        if args.dry_run:
+            continue
+        if text:
+            write_atomic(path, text)
+        else:
+            path.unlink(missing_ok=True)
+    print(f"mem: edges re-extracted — {scanned} session(s), {rewritten} rewritten, "
+          f"{unchanged} unchanged", flush=True)
+    if args.dry_run:
+        return 0
+    stats = index_archive()
+    print(f"mem: archive.db rebuilt — {stats['sessions']} session(s) processed, "
+          f"{stats['turns']} turn(s), {stats['skipped']} unchanged", flush=True)
+    return 0
+
+
 def semantic_hits(query: str, days: int, limit: int, min_score: float = SEMANTIC_MIN_SCORE,
                   snippet: int = SNIPPET_CHARS) -> list[dict] | None:
     """Nearest archived turns and curated docs to `query`, or None if unavailable."""
@@ -4201,7 +4266,13 @@ def index_archive(dry_run: bool = False) -> dict:
         except (OSError, ValueError):
             continue
         summary, summary_digest = session_summary(harness, session)
-        stamp = f"{hashlib.sha256(raw_turns).hexdigest()}:{summary_digest}"
+        # Edges are an input too: a re-extraction changes them without touching
+        # a turn, and the archive rows must follow.
+        try:
+            edges_digest = hashlib.sha256((folder / "edges.jsonl").read_bytes()).hexdigest()
+        except OSError:
+            edges_digest = "none"
+        stamp = f"{hashlib.sha256(raw_turns).hexdigest()}:{summary_digest}:{edges_digest}"
         if con is not None:
             row = con.execute("select built from sessions where harness=? and session=?",
                               (harness, session)).fetchone()
@@ -6959,6 +7030,7 @@ Capture — at the moment it is learned
 Keep it fresh — local first, network last
   index                archive.db + scent FTS + vectors, incremental
                        --days N  --docs-only  --rebuild  --dry-run
+  reextract-edges      rebuild edges.jsonl from the log after an extractor change
   ingest [harness]     pull new sessions from the harness stores
   nightly | catchup    the scheduled pass: ingest, summarize, index, distill, commit
   summarize            session summaries (network, budgeted)
@@ -7085,6 +7157,11 @@ def main(argv: list[str]) -> int:
                      help=f"concurrent embed requests (default {EMBED_JOBS})")
     idx.add_argument("--dry-run", action="store_true", help="report what would be embedded")
     idx.set_defaults(fn=cmd_index)
+
+    reex = sub.add_parser("reextract-edges",
+                          help="rebuild edges.jsonl from the log after an extractor change")
+    reex.add_argument("--dry-run", action="store_true", help="report what would be rewritten")
+    reex.set_defaults(fn=cmd_reextract_edges)
 
     qry = sub.add_parser("query", help="run read-only SQL over the archive index")
     qry.add_argument("sql", nargs="*", help="one SELECT/WITH statement (no argument prints the schema)")
