@@ -340,7 +340,9 @@ the failure trigger can quote the same night rather than the next. It exits 0 wh
 are the record. That is the failure mode this loop actually had: doctor failed
 **20 of 26 nights** (always-loaded over budget, a skill out of step, a learnings
 entry missing from the index) and nothing said so, because the report is a file
-nobody reads.
+nobody reads. When a stage dies on 429/5xx, read the run log and probe the
+endpoint before touching flags: retry/backoff belongs in the code, so a sweep
+that aborts on the first error is a defect, not a concurrency setting.
 
 Three readers now parse it:
 
@@ -436,7 +438,10 @@ mechanism is the whole reason the code differs:
   **replaces** the list on disk, so `settings.plugins.enabled` in
   `hosts/accismus/configuration.nix` is the only place to add a plugin — a
   hand-edited entry is dropped at the next switch (and `hermes plugins enable`
-  refuses outright: the install carries the `.managed` marker).
+  refuses outright: the install carries the `.managed` marker). Discovery runs
+  once per process and the dashboard backend is long-lived, so the module also
+  kickstarts it from `home.activation.hermesPluginRestart` — every switch
+  restarts the backend, which is how a new plugin reaches desktop sessions.
 
 The hermes hook lives in hermes' own (untracked) config, so it is machine-local
 and has to be re-added elsewhere:
