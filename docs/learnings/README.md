@@ -98,3 +98,4 @@ lesson that was true once is still a lesson about why it changed.
 - [2026-12-05 — A redaction regex must capture the prefix, not the token — otherwise it logs the secret and labels it redacted](2026-12-05-redaction-regex-capture-prefix-not-token.md)
 - [2026-12-05 — OMP is a pi fork with two different extension event shapes](2026-12-05-omp-pi-fork-extension-event-shapes.md)
 - [2026-12-05 — OMP's Deep Infra catalog already applies the discount; a cost override defeats it](2026-12-05-omp-catalog-applies-deepinfra-discount.md)
+- [2026-12-05 — pi exits 0 when the model call fails; the error lives only in the JSONL](2026-12-05-pi-exits-zero-on-model-error.md)

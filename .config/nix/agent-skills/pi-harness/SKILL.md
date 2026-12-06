@@ -296,8 +296,14 @@ pi -e .config/nix/pkgs/pi/extensions/protected-paths.ts \
    --prompt-template .config/nix/pkgs/pi/prompts
 ```
 
-Or set `PI_CODING_AGENT_DIR` to a scratch directory. `nh darwin build .` from
-`.config/nix` shows the `hm_*` files that a rebuild would install.
+Or point it at a scratch tree with `XDG_CONFIG_HOME=/tmp/pi-scratch`: the `pi`
+wrapper re-exports `PI_CODING_AGENT_DIR="$XDG_CONFIG_HOME/pi"`, so a bare
+`env PI_CODING_AGENT_DIR=… pi` is silently ignored (set `XDG_DATA_HOME` too for
+sessions, or exec the store's `bin/pi` directly). A failed model call does not
+fail the process — `pi` exits 0 after `stopReason:"error"` — so gate on the
+JSONL, not rc (`docs/learnings/2026-12-05-pi-exits-zero-on-model-error.md`).
+`nh darwin build .` from `.config/nix` shows the `hm_*` files a rebuild would
+install.
 
 `nr` never typechecks an extension — a syntax or type error only surfaces when
 pi loads it. Nor does anything test one: `bun pkgs/pi/extensions/tests/
