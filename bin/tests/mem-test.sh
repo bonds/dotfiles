@@ -426,6 +426,98 @@ check_rc 0 $? "a miss is not an error"
 run prior "totally unrelated words here" > "$T/out" 2>/dev/null
 [ -s "$T/out" ] && bad "printed on a miss: $(cat "$T/out")" || ok "prints nothing on a miss"
 
+printf '\n== prior: a summary answers when no lesson does ==\n'
+setup
+mkdir -p "$T/raw/sessions/pi/2026/11/sess-f" "$T/mem/summaries/pi"
+NOW="$(date -u +%Y-%m-%dT%H:%M:%S+00:00)"
+printf '{"harness":"pi","id":"sess-f","started":"%s","ended":"%s","cwd":"/tmp","turns":1}\n' \
+    "$NOW" "$NOW" > "$T/raw/sessions/pi/2026/11/sess-f/session.json"
+printf '{"i":0,"msg":"ff","role":"assistant","ts":"%s"}\n' "$NOW" \
+    > "$T/raw/sessions/pi/2026/11/sess-f/turns.jsonl"
+# No learnings entry names this failure, so the only answer is the session that
+# hit it — cited with the section it came from, never dressed as a fix.
+cat > "$T/mem/summaries/pi/sess-f.md" <<'MD'
+---
+source_digest: fixture1
+---
+## Goal
+Build the swig wrapper.
+
+## What failed
+
+- `swig: unrecognized option --no-python` stopped the build until the flag was dropped [turn-4].
+
+## What worked
+
+- `swig -python` alone builds the wrapper.
+MD
+run_sem index > "$T/out" 2>&1
+run prior "swig: unrecognized option --no-python" --json > "$T/out" 2>&1
+check_rc 0 $? "prior with a summary runs"
+python3 - "$T/out" <<'PY' && ok "cites the session summary" || bad "no summary cited: $(cat "$T/out")"
+import json, sys
+d = json.load(open(sys.argv[1]))
+hits = d.get("summaries") or []
+sys.exit(0 if hits and hits[0]["anchor"] == "session://pi/sess-f"
+         and "unrecognized option --no-python" in hits[0]["text"] else 1)
+PY
+python3 - "$T/out" <<'PY' && ok "names the section it came from" || bad "wrong section: $(cat "$T/out")"
+import json, sys
+d = json.load(open(sys.argv[1]))
+sys.exit(0 if (d.get("summaries") or [{}])[0].get("heading") == "What failed" else 1)
+PY
+run prior "swig: unrecognized option --no-python" > "$T/out" 2>/dev/null
+grep -q "session: What failed" "$T/out" && ok "prints it as a session account" \
+    || bad "not a session account: $(cat "$T/out")"
+grep -q "^  fix:" "$T/out" && bad "dressed a summary as a fix: $(cat "$T/out")" \
+    || ok "never dresses a summary as a fix"
+run prior "swig: unrecognized option --no-python" --session sess-f --json > "$T/out" 2>&1
+python3 - "$T/out" <<'PY' && ok "never cites the session that is asking" || bad "cited itself: $(cat "$T/out")"
+import json, sys
+d = json.load(open(sys.argv[1]))
+sys.exit(0 if not d.get("summaries") else 1)
+PY
+# The same line under `What worked` is a technique the session found, not this
+# failure: a match outside the failure sections is not a hit.
+cat > "$T/mem/summaries/pi/sess-f.md" <<'MD'
+---
+source_digest: fixture2
+---
+## What worked
+
+- Dropped `--no-python`: swig builds the wrapper once `swig: unrecognized option` is gone.
+MD
+run_sem index > "$T/out" 2>&1
+run prior "swig: unrecognized option --no-python" --json > "$T/out" 2>&1
+python3 - "$T/out" <<'PY' && ok "ignores a match outside the failure sections" || bad "cited What worked: $(cat "$T/out")"
+import json, sys
+d = json.load(open(sys.argv[1]))
+sys.exit(0 if not d.get("summaries") else 1)
+PY
+# A settled fix wins the slot: the summary is not offered alongside it.
+cat > "$T/repo/docs/learnings/2026-11-06-swig-flag.md" <<'MD'
+# swig rejects --no-python
+
+## Symptom
+
+`swig: unrecognized option --no-python` stops the build.
+
+## Cause
+
+The flag was removed upstream.
+
+## Fix
+
+Drop `--no-python`; `swig -python` is enough.
+MD
+run_sem index > "$T/out" 2>&1
+run prior "swig: unrecognized option --no-python" --json > "$T/out" 2>&1
+python3 - "$T/out" <<'PY' && ok "a curated fix wins over the summary" || bad "offered both: $(cat "$T/out")"
+import json, sys
+d = json.load(open(sys.argv[1]))
+sys.exit(0 if d.get("fixes") and not d.get("summaries") else 1)
+PY
+
 printf '\n== docs: FTS ranks sections, and learn indexes at write time ==\n'
 setup
 # The query section below reads this session, so keep one in the fixture: every

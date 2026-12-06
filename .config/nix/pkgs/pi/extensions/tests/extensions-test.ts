@@ -445,6 +445,20 @@ const priorJson = (fix: string | undefined, seen: boolean) =>
 		fixes: fix ? [{ rel: "docs/learnings/2026-12-04-emitted-commands.md", fix }] : [],
 		seen: seen ? [{ anchor: "session://pi/abc#turn-3", when: "2026-12-04", hits: 2 }] : [],
 	});
+const priorWithSummary = (fix: string | undefined) =>
+	JSON.stringify({
+		class: "zsh: command not found: launcHtl",
+		fixes: fix ? [{ rel: "docs/learnings/2026-12-04-emitted-commands.md", fix }] : [],
+		summaries: [
+			{
+				heading: "What failed",
+				text: "`launcHtl` printed `zsh: command not found: launcHtl` — the wrapper was on PATH only for login shells [turn-9].",
+				when: "2026-12-01",
+				anchor: "session://pi/sum1",
+			},
+		],
+		seen: [],
+	});
 const failing = (message: string, toolName = "bash") => ({
 	toolName,
 	isError: true,
@@ -504,6 +518,26 @@ const failing = (message: string, toolName = "bash") => ({
 		results.push(await h.fire("tool_result", failing(`rg: unrecognized flag --nope${i}`)));
 	}
 	ok("caps injections per session", results.filter(Boolean).length === 3, String(results.filter(Boolean).length));
+}
+
+{
+	// No curated entry: the prior session's own account is the answer, and it
+	// says which section of the summary it came from.
+	const h = harness(failureHint, () => ({ code: 0, stdout: priorWithSummary(undefined) }), { zod: {} });
+	await h.fire("session_start", {});
+	const context = String((await h.fire("tool_result", failing("zsh: command not found: launcHtl")))?.additionalContext ?? "");
+	ok("cites a session summary when no lesson fits", context.includes("session (What failed)"), context);
+	ok("quotes what that session recorded", context.includes("wrapper was on PATH only for login shells"), context);
+	ok("carries the summary's session", context.includes("session://pi/sum1"), context);
+	ok("does not dress it as a fix", !context.includes("fix:"), context);
+}
+
+{
+	// A settled fix and a session account for the same class: one answer only.
+	const h = harness(failureHint, () => ({ code: 0, stdout: priorWithSummary("emit the command to a file") }), { zod: {} });
+	await h.fire("session_start", {});
+	const context = String((await h.fire("tool_result", failing("zsh: command not found: launcHtl")))?.additionalContext ?? "");
+	ok("the fix wins over the summary", context.includes("emit the command to a file") && !context.includes("session://pi/sum1"), context);
 }
 
 console.log(`\n== summarized: ${pass} passed, ${fail} failed ==\n`);

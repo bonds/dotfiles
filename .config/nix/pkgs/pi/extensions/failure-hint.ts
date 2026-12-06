@@ -73,9 +73,20 @@ interface Seen {
 	anchor?: string;
 }
 
+interface Account {
+	harness?: string;
+	session?: string;
+	when?: string;
+	heading?: string;
+	text?: string;
+	anchor?: string;
+}
+
 interface Prior {
 	class?: string;
 	fixes?: Fix[];
+	/** A prior session's own summary, cited only when no curated entry fits. */
+	summaries?: Account[];
 	seen?: Seen[];
 }
 
@@ -122,8 +133,11 @@ function signature(text: string): string {
 
 function format(prior: Prior): string | undefined {
 	const fixes = (prior.fixes ?? []).slice(0, 1);
+	// `mem prior` already refuses to send both, but the hint must not cite two
+	// answers for one failure even if it did: the settled fix wins.
+	const accounts = fixes.length > 0 ? [] : (prior.summaries ?? []).slice(0, 1);
 	const seen = (prior.seen ?? []).slice(0, 2);
-	if (fixes.length === 0 && seen.length === 0) return undefined;
+	if (fixes.length === 0 && accounts.length === 0 && seen.length === 0) return undefined;
 	const lines = [
 		`A prior session hit this same failure ("${(prior.class ?? "").slice(0, 100)}").`,
 		"From the memory archive — verify before trusting it:",
@@ -132,6 +146,12 @@ function format(prior: Prior): string | undefined {
 		const body = (fix.fix ?? fix.symptom ?? fix.text ?? "").replace(/\s+/g, " ").slice(0, 320);
 		if (body) lines.push(`  fix: ${body}`);
 		if (fix.rel) lines.push(`       (${fix.rel})`);
+	}
+	for (const hit of accounts) {
+		const body = (hit.text ?? "").replace(/\s+/g, " ").slice(0, 320);
+		if (!body) continue;
+		lines.push(`  session${hit.heading ? ` (${hit.heading})` : ""}: ${body}`);
+		if (hit.anchor) lines.push(`       (${hit.anchor})`);
 	}
 	for (const hit of seen) {
 		const times = hit.hits && hit.hits > 1 ? ` ${hit.hits}x` : "";
@@ -184,7 +204,11 @@ export default function (pi: ExtensionAPI) {
 				});
 				if (result.code === 0 && result.stdout.trim()) {
 					const parsed = JSON.parse(result.stdout) as Prior;
-					if ((parsed.fixes?.length ?? 0) > 0 || (parsed.seen?.length ?? 0) > 0) {
+					if (
+						(parsed.fixes?.length ?? 0) > 0 ||
+						(parsed.summaries?.length ?? 0) > 0 ||
+						(parsed.seen?.length ?? 0) > 0
+					) {
 						prior = parsed;
 					}
 				}

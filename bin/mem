@@ -1032,12 +1032,20 @@ def cmd_prior(args) -> int:
         return 0
     klass = prior_class(line)
     fixes = prior_fixes(klass, tokens)
+    # A summary only answers when no curated entry does: the fix is the settled
+    # answer, the summary is one session's account, and they would otherwise
+    # both claim the same slot.
+    accounts = [] if fixes else prior_summaries(klass, tokens,
+                                                exclude_session=args.session)
     seen = prior_seen(tokens, exclude_session=args.session)
+    if accounts:
+        cited = {hit["anchor"] for hit in accounts}
+        seen = [hit for hit in seen if hit["anchor"] not in cited]
     if args.json:
-        print(json.dumps({"class": klass, "tokens": tokens,
-                          "fixes": fixes, "seen": seen}))
+        print(json.dumps({"class": klass, "tokens": tokens, "fixes": fixes,
+                          "summaries": accounts, "seen": seen}))
         return 0
-    if not fixes and not seen:
+    if not fixes and not accounts and not seen:
         print(f'mem: nothing prior for "{klass[:80]}"', file=sys.stderr)
         return 0
     print(f'mem: this failure has a prior record — "{klass[:100]}"')
@@ -1045,6 +1053,11 @@ def cmd_prior(args) -> int:
         body = hit.get("fix") or hit.get("symptom") or hit.get("text")
         print(f"  fix: {body}")
         print(f"       ({hit.get('rel') or hit['slug']})")
+    for hit in accounts:
+        print(f"  session: {hit['heading'] or 'what that session recorded'}"
+              + (f" — {hit['when']}" if hit["when"] else ""))
+        print(f"    {hit['text']}")
+        print(f"       ({hit['anchor']})")
     for hit in seen[:2]:
         print(f"  seen {hit['hits']}x, last {hit['when']} — {hit['anchor']}")
     return 0
@@ -4044,6 +4057,12 @@ _PRIOR_STOP = {
 
 _ANSI = re.compile(r"\x1b\[[0-9;]*[A-Za-z]")
 _FIX_HEADING = re.compile(r"(?i)^(fix|workaround|solution|resolution|answer)\b")
+# A session summary's sections: the failure account lives in the first three,
+# `What was tried` describes the attempts and may carry the failing command, and
+# `What worked` describes a technique — a match there is not this failure.
+_PRIOR_SUMMARY_HEADING = re.compile(
+    r"(?i)^(what failed|gotchas?|dead ends?|what was tried)\b")
+_PRIOR_SUMMARY_FAILED = re.compile(r"(?i)^(what failed|gotchas?|dead ends?)\b")
 _SYMPTOM_HEADING = re.compile(r"(?i)^symptom\b")
 
 
@@ -4116,7 +4135,8 @@ _PRIOR_BOILER = set("""command not found permission denied no such file files di
 error errors failed failure fatal invalid unknown option options flag flags argument arguments
 operation permitted exit code status cannot could would should does did is was were the a an to
 of in on at by for and or with from your this that it be has have been being while when
-path hash addr id""".split())
+path hash addr id unable locate missing available
+zsh bash fish dash ksh tcsh""".split())
 
 
 def _prior_ident(token: str) -> bool:
@@ -4254,6 +4274,103 @@ def prior_seen(tokens: list[str], limit: int = 3, exclude_session: str = "",
                     "when": when, "hits": row["hits"], "cwd": row["cwd"],
                     "anchor": f"session://{row['harness']}/{row['session']}"})
     return out[:limit]
+
+
+def prior_summaries(line: str, tokens: list[str], limit: int = 2,
+                    exclude_session: str = "", days: int = 365) -> list[dict]:
+    """The prior session whose own summary records this failure.
+
+    Only consulted when no curated entry names it: a lesson is a settled fix,
+    a summary is one session's account of what it tried, and the hint must not
+    promote the weaker thing to the stronger slot.
+
+    Same precision rules as a docs hit, applied to the summary's sections:
+    the match must fall in a section that describes the failure (`What failed`,
+    `Gotchas`, `Dead ends`, `What was tried`) — a summary that mentions the flag
+    under `What worked` is describing a technique, not this break — and must
+    either keep three words of the failure line together with one of them
+    specific, or carry an identifier (a flag, a symbol) that names the failure
+    on its own.
+    """
+    con = open_archive()
+    if con is None or not tokens:
+        return []
+    want = _raw_words(line)
+    rare = [t for t in tokens if _prior_ident(t) and t not in _PRIOR_BOILER]
+    cutoff = (dt.date.today() - dt.timedelta(days=days)).isoformat()
+    try:
+        rows = con.execute(
+            "select s.harness, s.session, s.text, se.started from scent s "
+            "left join sessions se on se.harness = s.harness and se.session = s.session "
+            "where scent match ? and s.kind = 'summary' "
+            "order by bm25(scent) limit 40",
+            (_fts_query(tokens, "OR"),)).fetchall()
+    except sqlite3.OperationalError:
+        return []
+    finally:
+        con.close()
+    out: list[dict] = []
+    for row in rows:
+        if exclude_session and row["session"] == exclude_session:
+            continue
+        when = (row["started"] or "")[:10]
+        if when and when < cutoff:
+            continue
+        sections = [(h, b) for h, b in doc_sections(row["text"] or "")
+                    if _PRIOR_SUMMARY_HEADING.match(h or "")]
+        # `What failed` and `Gotchas` are the account; `What was tried` is the
+        # fallback when the summary has no failure section of its own.
+        sections.sort(key=lambda hb: 0 if _PRIOR_SUMMARY_FAILED.match(hb[0] or "") else 1)
+        hit = None
+        for heading, body in sections:
+            # Paragraph by paragraph, not section-wide: a run that only forms
+            # across a paragraph break is two statements that happen to abut,
+            # and quoting the first of them would answer a question nobody asked.
+            for para in _prior_paras(body):
+                run = _prior_run(want, _raw_words(para))
+                phrase = (len(run) >= PRIOR_PHRASE
+                          and any(len(word) >= 3 and word not in _PRIOR_BOILER
+                                  for word in run))
+                if phrase or any(t in para.lower() for t in rare):
+                    hit = {"heading": heading, "text": para[:PRIOR_FIX_CHARS]}
+                    break
+            if hit:
+                break
+        if not hit:
+            continue
+        out.append({
+            "harness": row["harness"], "session": row["session"], "when": when,
+            "heading": hit["heading"], "text": hit["text"],
+            "anchor": f"session://{row['harness']}/{row['session']}",
+        })
+        if len(out) >= limit:
+            break
+    return out
+
+
+def _prior_paras(body: str) -> list[str]:
+    """A summary section's statements, one per paragraph or bullet.
+
+    A model writes `What failed` as a bullet list with no blank lines, so a
+    blank-line split would glue four unrelated statements into one paragraph and
+    let a phrase form across them.
+    """
+    paras: list[str] = []
+    cur: list[str] = []
+    for line in body.splitlines():
+        if not line.strip():
+            if cur:
+                paras.append(" ".join(cur))
+                cur = []
+            continue
+        if cur and re.match(r"^\s*(?:[-*+]|\d+\.)\s+", line):
+            paras.append(" ".join(cur))
+            cur = []
+        cur.append(line.strip())
+    if cur:
+        paras.append(" ".join(cur))
+    return [re.sub(r"^(?:[-*+]|\d+\.)\s+", "", " ".join(p.split()))
+            for p in paras if p.strip()]
 
 
 QUERY_SCHEMA = """\

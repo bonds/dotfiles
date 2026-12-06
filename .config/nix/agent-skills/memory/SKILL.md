@@ -267,6 +267,15 @@ Overlap alone is not enough — `fatal: not a git repository` shares four words
 with the TouchID lesson and is not about it. When nothing passes, it prints
 nothing and exits 0, because a confidently wrong fix is worse than silence.
 
+When no entry fits, the answer is a prior session's own summary: `mem prior`
+searches the summaries (they are `scent` rows, `kind='summary'`) and quotes the
+statement that carries the failure, with the section it came from and the
+session anchor. Only the sections that describe a failure count — `What failed`,
+`Gotchas`, `Dead ends`, and `What was tried` as the fallback — because a match
+under `What worked` is a technique the session found, not this break. It prints
+as `session:`, never `fix:`, and never alongside one: a summary is one session's
+account, a lesson is a settled answer, and the hint must not blur the two.
+
 ## Two kinds of lesson, two homes
 
 | Lesson | Home | Trigger |
