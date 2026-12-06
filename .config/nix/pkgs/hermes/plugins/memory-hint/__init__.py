@@ -37,11 +37,14 @@ SEARCH_TOOLS = {
 }
 NEGATIVE_EXIT = {1, 141}
 
-# A line that reports a failure rather than mentioning one.
+# A line that reports a failure rather than mentioning one: a tool prefix, a
+# language error, a test runner's verdict (`FAIL`, `FAILED`, `npm ERR!`), or a
+# stock phrase.
 ERROR_LINE = re.compile(
     r"^[a-z][\w.+-]*:\s|fatal:|error:|Error:|panic:|Traceback|Exception|"
     r"No such file|Permission denied|command not found|operation not permitted|"
-    r"unrecognized|invalid option|unknown option",
+    r"unrecognized|invalid option|unknown option|FAIL(?:ED)?\b|npm ERR!|"
+    r"error\[[A-Z]\d+\]",
     re.M,
 )
 EXIT_RE = re.compile(r"exit(?:ed)?(?: with)?(?: code)?[:= ]+(-?\d+)", re.I)

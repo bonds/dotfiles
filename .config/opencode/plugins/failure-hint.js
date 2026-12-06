@@ -27,9 +27,10 @@ const SEARCH_TOOLS = { grep: 1, glob: 1, rg: 1, find: 1, fd: 1, ag: 1, ack: 1, s
 const NEGATIVE_EXIT = new Set([1, 141]);
 
 // A line that reports a failure rather than mentioning one: a tool-name prefix
-// (`rg: unrecognized flag`), a `fatal:`/`error:` banner, or a stock phrase.
+// (`rg: unrecognized flag`), a language error (`TypeError:`), a test runner's
+// verdict (`FAIL`, `FAILED`, `npm ERR!`), or a stock phrase.
 const ERROR_LINE =
-	/^[a-z][\w.+-]*:\s|fatal:|error:|Error:|panic:|Traceback|Exception|No such file|Permission denied|command not found|operation not permitted|unrecognized|invalid option|unknown option/m;
+	/^[a-z][\w.+-]*:\s|fatal:|error:|Error:|panic:|Traceback|Exception|No such file|Permission denied|command not found|operation not permitted|unrecognized|invalid option|unknown option|FAIL(?:ED)?\b|npm ERR!|error\[[A-Z]\d+\]/m;
 const EXIT = /exit(?:ed)?(?: with)?(?: code)?[:= ]+(-?\d+)/i;
 
 function textOf(result) {

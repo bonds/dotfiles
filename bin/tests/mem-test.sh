@@ -629,6 +629,12 @@ check_rc 0 $? "a miss is not an error"
     || ok "prints nothing on a generic failure"
 run prior "totally unrelated words here" > "$T/out" 2>/dev/null
 [ -s "$T/out" ] && bad "printed on a miss: $(cat "$T/out")" || ok "prints nothing on a miss"
+python3 - "$T/state/queries.jsonl" <<'PY' && ok "every lookup is recorded, hit or miss" || bad "no query log: $(cat "$T/state/queries.jsonl" 2>/dev/null)"
+import json, sys
+rows = [json.loads(line) for line in open(sys.argv[1])]
+assert any(r["cmd"] == "prior" and r["hit"] for r in rows), rows
+assert any(r["cmd"] == "prior" and not r["hit"] for r in rows), rows
+PY
 
 printf '\n== prior: a summary answers when no lesson does ==\n'
 setup
@@ -936,6 +942,8 @@ grep -Eq '^pi +2 +1$' "$T/out" && ok "one row per harness, sessions and used" \
     || bad "wrong row: $(cat "$T/out")"
 grep -Eq '^total +3 +1 +33\.3%$' "$T/out" && ok "the total carries the ratio" \
     || bad "wrong total: $(grep total "$T/out")"
+grep -q '^searches (last 7d): ' "$T/out" && ok "reports the searches the archive cannot show" \
+    || bad "no searches line: $(cat "$T/out")"
 grep -q '^baseline recorded ' "$T/out" && ok "a first reading says it is the baseline" \
     || bad "no baseline line: $(tail -1 "$T/out")"
 [ ! -f "$T/state/recheck.jsonl" ] && ok "--no-save records nothing" \

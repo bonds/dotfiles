@@ -1045,6 +1045,7 @@ def cmd_recall(args) -> int:
             print("[]")
         else:
             print(f"mem: nothing in the last {args.days}d matching {' '.join(words)}")
+        log_query("recall", False, n=0)
         return 0    # One long session can otherwise answer every question with itself: the
     # conversation you are in mentions everything you are asking about, and 556
     # turns of it will fill any result limit. Cap how much one session may
@@ -1096,6 +1097,7 @@ def cmd_recall(args) -> int:
         # reader actually sees. Records instead of text: the display truncates
         # ids and snippets, and assertions should not care.
         print(json.dumps(ordered, indent=2))
+        log_query("recall", True, n=len(ordered))
         return 0
 
     # A recall answer is read by a model, so its size is a cost, not a taste:
@@ -1136,6 +1138,7 @@ def cmd_recall(args) -> int:
     show(evidence, args.limit * 2)
     if dropped:
         print(f"  … {dropped} hit(s) over the {budget}-token budget (raise with --tokens)")
+    log_query("recall", True, n=len(ordered))
     return 0
 
 
@@ -1156,10 +1159,11 @@ def cmd_prior(args) -> int:
     # both claim the same slot.
     accounts = [] if fixes else prior_summaries(klass, tokens,
                                                 exclude_session=args.session)
-    seen = prior_seen(tokens, exclude_session=args.session)
+    seen = prior_seen(tokens, klass, exclude_session=args.session)
     if accounts:
         cited = {hit["anchor"] for hit in accounts}
         seen = [hit for hit in seen if hit["anchor"] not in cited]
+    log_query("prior", bool(fixes or accounts or seen), klass=klass)
     if args.json:
         print(json.dumps({"class": klass, "tokens": tokens, "fixes": fixes,
                           "summaries": accounts, "seen": seen}))
@@ -1396,7 +1400,9 @@ _CMD_KEYS = ("cmd", "command", "script", "bash", "shell")
 _ERROR_PHRASE = re.compile(
     r"(?i)(no such file or directory|permission denied|command not found"
     r"|operation not permitted|traceback \(most recent call last\)|segmentation fault"
-    r"|fatal:|exit code [1-9]|is not a function|unknown option|invalid option)")
+    r"|fatal:|exit code [1-9]|is not a function|unknown option|invalid option"
+    r"|npm ERR!|\bpanic:|\bassertionerror\b|\b\w*(?:error|exception):\s"
+    r"|^\s*(?:FAIL|FAILED)\b)")
 
 
 def unwrap_output(text: str) -> str:
@@ -4555,42 +4561,52 @@ def prior_fixes(line: str, tokens: list[str], limit: int = PRIOR_LIMIT) -> list[
     return found
 
 
-def prior_seen(tokens: list[str], limit: int = 3, exclude_session: str = "",
-               days: int = 365) -> list[dict]:
-    """Prior sessions whose error edges carry this class.
+def prior_seen(tokens: list[str], klass: str = "", limit: int = 3,
+               exclude_session: str = "", days: int = 365) -> list[dict]:
+    """Prior sessions whose error edges carry this exact failure class.
 
-    Two tokens, not one: every failure line in the archive contains `error` or
-    `failed`, and matching on that alone would cite a thousand sessions. The
-    LIKE is a scan of ~40k rows — 30 ms, which is the budget.
+    Two tokens pick the candidates — the LIKE is a scan of ~40k rows, 30 ms,
+    which is the budget — and then the edge's own line is normalised the same
+    way the incoming one was. Without that second test the hint claims "you hit
+    this before" for two failures that merely share `test` and `failed`; with
+    it, the claim is the class.
     """
     con = open_archive()
     if con is None or len(tokens) < 2:
         return []
     like = [f"%{token}%" for token in tokens[:2]]
-    cutoff = (dt.date.today() - dt.timedelta(days=days)).isoformat()
     try:
         rows = con.execute(
-            "select e.harness, e.session, min(e.ts) as first, max(e.ts) as last, "
-            "count(*) as hits, s.cwd from edges e "
+            "select e.harness, e.session, e.ts, e.dst, s.cwd from edges e "
             "left join sessions s on s.harness = e.harness and s.session = e.session "
             "where e.kind = 'error' and "
             + " and ".join("lower(e.dst) like ?" for _ in like)
-            + " group by e.harness, e.session order by last desc limit ?",
-            (*like, limit * 3)).fetchall()
+            + " order by e.ts desc limit ?",
+            (*like, limit * 100)).fetchall()
     except sqlite3.OperationalError:
         return []
     finally:
         con.close()
-    out = []
+    cutoff = (dt.date.today() - dt.timedelta(days=days)).isoformat()
+    groups: dict[tuple, dict] = {}
     for row in rows:
+        if klass and prior_class(str(row["dst"])) != klass:
+            continue
         if exclude_session and row["session"] == exclude_session:
             continue
-        when = (row["last"] or "")[:10]
+        when = (row["ts"] or "")[:10]
         if when and when < cutoff:
             continue
-        out.append({"harness": row["harness"], "session": row["session"],
-                    "when": when, "hits": row["hits"], "cwd": row["cwd"],
-                    "anchor": f"session://{row['harness']}/{row['session']}"})
+        key = (row["harness"], row["session"])
+        hit = groups.setdefault(key, {"harness": row["harness"], "session": row["session"],
+                                      "when": when, "hits": 0, "cwd": row["cwd"]})
+        hit["hits"] += 1
+        hit["when"] = max(hit["when"], when)
+    out = [{"harness": g["harness"], "session": g["session"], "when": g["when"],
+            "hits": g["hits"], "cwd": g["cwd"],
+            "anchor": f"session://{g['harness']}/{g['session']}"}
+           for g in groups.values()]
+    out.sort(key=lambda hit: hit["when"], reverse=True)
     return out[:limit]
 
 
@@ -5060,6 +5076,7 @@ def cmd_query(args) -> int:
         die(str(exc), 2)
     more = len(rows) > args.limit
     rows = rows[: args.limit]
+    log_query("query", bool(rows), n=len(rows))
     if args.json:
         print(json.dumps(rows, indent=2))
         return 0
@@ -5096,6 +5113,27 @@ def cmd_query(args) -> int:
 # and ignored".
 
 RECHECK_LOG = RAW_DIR.parent / "state" / "recheck.jsonl"
+
+# Every search, whoever made it: an agent's `mem recall`, a hook's `mem prior`,
+# a `mem query`. The archive can only show the first — a hook's subprocess never
+# becomes a turn, and opencode's hint is pushed onto the request's system array,
+# which is not stored — so this file is the only place a hook's firing is
+# visible. `recheck` reads it.
+QUERY_LOG = RAW_DIR.parent / "state" / "queries.jsonl"
+
+
+def log_query(cmd: str, hit: bool, **fields) -> None:
+    """One line per search. A failed write must never fail the search."""
+    try:
+        QUERY_LOG.parent.mkdir(parents=True, exist_ok=True)
+        record = {"ts": dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds"),
+                  "cmd": cmd, "hit": bool(hit), **fields}
+        with open(QUERY_LOG, "a", encoding="utf-8") as fh:
+            fh.write(json.dumps(record, sort_keys=True) + "\n")
+    except OSError:
+        pass
+
+
 # The agent runs on the 1st; a month plus a few days of slack before the brief
 # starts saying the reading is overdue (a missed wake, a vacation).
 RECHECK_STALE_DAYS = 35
@@ -5107,6 +5145,30 @@ from sessions s left join edges e
    or e.dst like '%mem prior%' or e.dst like '%mem show%')
 group by 1 order by 2 desc
 """
+
+
+def query_stats(days: int = 7) -> dict:
+    """The searches in QUERY_LOG — the hooks' lookups the archive cannot show."""
+    cutoff = (dt.datetime.now(dt.timezone.utc) - dt.timedelta(days=days)).isoformat()
+    by: dict[str, dict] = {}
+    total = hits = 0
+    if QUERY_LOG.exists():
+        for line in QUERY_LOG.read_text(encoding="utf-8").splitlines():
+            try:
+                record = json.loads(line)
+            except json.JSONDecodeError:
+                continue
+            if str(record.get("ts") or "") < cutoff:
+                continue
+            cmd = str(record.get("cmd") or "?")
+            row = by.setdefault(cmd, {"cmd": cmd, "total": 0, "hits": 0})
+            row["total"] += 1
+            total += 1
+            if record.get("hit"):
+                row["hits"] += 1
+                hits += 1
+    return {"days": days, "total": total, "hits": hits,
+            "by_cmd": sorted(by.values(), key=lambda row: row["total"], reverse=True)}
 
 
 def recheck_snapshot() -> dict:
@@ -5122,6 +5184,7 @@ def recheck_snapshot() -> dict:
         "used": used,
         "pct": round(100.0 * used / sessions, 1) if sessions else 0.0,
         "by_harness": by,
+        "queries": query_stats(),
     }
 
 
@@ -5170,6 +5233,10 @@ def cmd_recheck(args) -> int:
     for row in snap["by_harness"]:
         print(f"{row['harness']:{width}} {row['sessions']:>8,} {row['used']:>6,}")
     print(f"{'total':{width}} {snap['sessions']:>8,} {snap['used']:>6,}  {snap['pct']}%")
+    queries = snap["queries"]
+    detail = ", ".join(f"{row['cmd']} {row['total']}" for row in queries["by_cmd"])
+    print(f"searches (last {queries['days']}d): {queries['total']:,} — "
+          f"{queries['hits']:,} hit" + (f" ({detail})" if detail else ""))
     if prev is None:
         print(f"baseline recorded {snap['ts'][:10]}: {snap['sessions']:,} sessions, "
               f"{snap['used']:,} used")

@@ -540,5 +540,40 @@ const failing = (message: string, toolName = "bash") => ({
 	ok("the fix wins over the summary", context.includes("emit the command to a file") && !context.includes("session://pi/sum1"), context);
 }
 
+{
+	// A failing test runner prints no tool prefix and exits 1: `FAIL` is the
+	// line that names the class, and the gate must fire on it.
+	const h = harness(failureHint, () => ({ code: 0, stdout: priorJson("fix the fixture", true) }), { zod: {} });
+	await h.fire("session_start", {});
+	const context = String((await h.fire("tool_result",
+		failing("FAIL src/sum.test.ts\n  ● adds two numbers\n\n  expect(received).toBe(expected)\n\nTests: 1 failed, 2 passed")))?.additionalContext ?? "");
+	ok("fires on a test runner's FAIL line", context.includes("prior session hit"), context);
+	ok("asks mem once", h.calls.length === 1, JSON.stringify(h.calls));
+}
+
+{
+	// A language error is a failure even though no tool name prefixes it.
+	const h = harness(failureHint, () => ({ code: 0, stdout: priorJson("x", true) }), { zod: {} });
+	await h.fire("session_start", {});
+	const context = String((await h.fire("tool_result", failing("TypeError: cannot read properties of undefined")))?.additionalContext ?? "");
+	ok("fires on a TypeError", context.includes("prior session hit"), context);
+}
+
+{
+	// No banner at all: the last line is the verdict, so the key still exists.
+	const h = harness(failureHint, () => ({ code: 0, stdout: priorJson("x", true) }), { zod: {} });
+	await h.fire("session_start", {});
+	const context = String((await h.fire("tool_result", failing("step 1\nstep 2\nmake: *** [all] Error 1")))?.additionalContext ?? "");
+	ok("fires on a build with no banner line", context.includes("prior session hit"), context);
+}
+
+{
+	// A negative exit with no error line is still a search's result: silence.
+	const h = harness(failureHint, () => ({ code: 0, stdout: priorJson("x", true) }), { zod: {} });
+	await h.fire("session_start", {});
+	ok("stays silent on a bare exit 1", (await h.fire("tool_result", failing("exit code 1"))) === undefined);
+	ok("and never calls mem", h.calls.length === 0, JSON.stringify(h.calls));
+}
+
 console.log(`\n== summarized: ${pass} passed, ${fail} failed ==\n`);
 process.exit(fail === 0 ? 0 : 1);

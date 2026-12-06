@@ -44,12 +44,14 @@ const SEARCH_TOOLS: Record<string, true> = {
 const NEGATIVE_EXIT = new Set([1, 141]);
 const EXIT = /(?:exited with code|exit code|exit status)\s+(\d+)/i;
 /**
- * A line that *reports* a failure: `fatal: …`, `rg: unrecognized flag`, or the
- * stock phrases. Mirrors `learnings-capture`; a bare keyword scan would fire on
- * a log that merely discusses errors.
+ * A line that *reports* a failure: a tool prefix (`rg: unrecognized flag`), a
+ * language error (`TypeError:`, `panic:`, `Traceback`, `error[E0308]`), a test
+ * runner's verdict (`FAIL`, `FAILED`, `npm ERR!`), or a stock phrase. Each
+ * alternative is anchored, because a bare keyword scan would fire on a log that
+ * merely discusses errors.
  */
 const ERROR_LINE =
-	/^(?!usage:)[a-z][\w.+-]*:\s|No such file or directory|Permission denied|command not found|operation not permitted|\b(unknown|unrecognized|invalid) (option|flag|argument)/im;
+	/^(?!usage:)(?:[a-z][\w.+-]*:\s|Error:\s|[A-Z]\w*(?:Error|Exception):\s|Traceback \(most recent call last\)|panic:|FAIL(?:ED)?\b|npm ERR!|error\[[A-Z]\d+\]|Segmentation fault)|No such file or directory|Permission denied|command not found|operation not permitted|\b(?:unknown|unrecognized|invalid) (?:option|flag|argument)/im;
 
 // OMP is a pi fork and loads this same file, but its sessions are archived
 // under `omp`; a wrong harness would make `mem prior --session` exclude nothing.
@@ -118,11 +120,11 @@ function worthAsking(text: string): boolean {
  * lookup serves both.
  */
 function signature(text: string): string {
-	const line =
-		text
-			.split("\n")
-			.map((l) => l.trim())
-			.find((l) => l.length > 0 && ERROR_LINE.test(l)) ?? "";
+	const lines = text.split("\n").map((l) => l.trim()).filter((l) => l.length > 0);
+	// The class is the error line. When the output has no banner — a build that
+	// prints `FAIL` and a diff, `make: *** … Error 1` — the last line is the
+	// verdict, while the first is only the command that was run.
+	const line = lines.find((l) => ERROR_LINE.test(l)) ?? lines[lines.length - 1] ?? "";
 	return line
 		.toLowerCase()
 		.replace(/(?:\/[\w.@+-]+){2,}/g, "<path>")
