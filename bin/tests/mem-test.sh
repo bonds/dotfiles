@@ -23,15 +23,16 @@ setup() {
     rm -rf "$T"
     mkdir -p "$T/mem" "$T/repo/docs/learnings" "$T/pi"
     printf '# Learnings\n\nDomain lessons.\n\n## Entries\n\n' > "$T/repo/docs/learnings/README.md"
-    # A two-dimensional semantic space where "mutex" and "flock" share an axis,
-    # so a query can match a passage containing none of its words. Written by
-    # setup() because each section wipes $T.
+    # A three-axis semantic space where "mutex" and "flock" share an axis, so a
+    # query can match a passage containing none of its words; the third axis
+    # dilutes a passage's vector, which is how a one-word query is made to score
+    # under the absolute floor. Written by setup() because each section wipes $T.
     cat > "$T/embed.py" <<'EMBED'
 import json, re, sys
-SYN = {"mutex": 0, "flock": 0, "fcntl": 0, "push": 1, "remote": 1}
+SYN = {"mutex": 0, "flock": 0, "fcntl": 0, "push": 1, "remote": 1, "other": 2}
 out = []
 for text in json.load(sys.stdin):
-    v = [0.0, 0.0]
+    v = [0.0, 0.0, 0.0]
     for word in re.findall(r"[a-z]+", text.lower()):
         if word in SYN:
             v[SYN[word]] += 1.0
@@ -286,6 +287,25 @@ run_sem recall mutex --days 365 --mode semantic --source pi --min-score 0.58 --j
 [ "$(json_len)" = 1 ] && ok "--min-score raises the floor" || bad "expected 1: $(cat "$T/out")"
 run_sem recall mutex --days 365 --mode semantic --source pi --min-score 0 --json > "$T/out" 2>&1
 [ "$(json_len)" = 4 ] && ok "--min-score 0 keeps everything" || bad "expected 4: $(cat "$T/out")"
+
+printf '\n== semantic: a one-word query keeps its own best hit ==\n'
+setup
+mkdir -p "$T/raw/messages/w1" "$T/raw/sessions/pi/2026/11/sess-w"
+# One passage on all three axes: cos with the one-word query "mutex" is 0.5,
+# under the 0.55 absolute floor. The floor is calibrated for a phrase (a good
+# multi-word query tops out at 0.62-0.66); a bare term has no direction to
+# give, so judging it by that floor answered "nothing" for a term the index
+# holds. `mem recall flock --mode semantic` did exactly that on the real index.
+printf '{"role":"user","content":[{"type":"text","text":"mutex push remote other and this sentence is only padding, written to clear the index floor"}]}' \
+    > "$T/raw/messages/w1/w1.json"
+printf '{"i":0,"msg":"w1","role":"user","ts":"%s"}\n' "$(date -u -Iseconds)" \
+    > "$T/raw/sessions/pi/2026/11/sess-w/turns.jsonl"
+run_sem index > "$T/out" 2>&1
+check_rc 0 $? "index builds the diluted passage"
+run_sem recall mutex --days 365 --mode semantic --json > "$T/out" 2>&1
+[ "$(json_len)" = 1 ] && ok "one word keeps the 0.5 hit the floor would drop" || bad "expected 1: $(cat "$T/out")"
+run_sem recall mutex --days 365 --mode semantic --min-score 0.58 --json > "$T/out" 2>&1
+[ "$(json_len)" = 0 ] && ok "an explicit --min-score is still obeyed" || bad "expected 0: $(cat "$T/out")"
 
 printf '\n== recall: a long turn is searchable past its first 1,400 chars ==\n'
 setup

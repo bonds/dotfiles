@@ -964,7 +964,12 @@ def cmd_recall(args) -> int:
             hits = semantic if mode == "semantic" else merge_ranked(hits, semantic)
 
     if not hits:
-        print(f"mem: nothing in the last {args.days}d matching {' '.join(words)}")
+        # `--json` promises records: a caller that parses them must get an empty
+        # list, not a sentence about emptiness.
+        if getattr(args, "json", False):
+            print("[]")
+        else:
+            print(f"mem: nothing in the last {args.days}d matching {' '.join(words)}")
         return 0    # One long session can otherwise answer every question with itself: the
     # conversation you are in mentions everything you are asking about, and 556
     # turns of it will fill any result limit. Cap how much one session may
@@ -3032,10 +3037,18 @@ def semantic_hits(query: str, days: int, limit: int, min_score: float = SEMANTIC
         # that best hit deleted the doc at ~0.60 that was the actual answer.
         # `--min-score 0` means "keep everything", which is what to reach for
         # when a near-exact top match pulls the relative floor up past the rest.
+        # A bare term is the exception: one word has no direction to give, and
+        # its best hit on this index scores 0.42-0.48 — under the 0.55 absolute
+        # floor, so `recall flock --mode semantic` answered "nothing" while the
+        # lexical index had the doc at rank 1. For one word the relative floor
+        # is the whole floor; an explicit --min-score is still obeyed.
+        absolute = 0.0 if (min_score == SEMANTIC_MIN_SCORE
+                           and len(_words(query)) == 1) else min_score
+
         def keep(rows: list) -> list:
             if not rows:
                 return rows
-            floor = max(min_score, min(rows[0][0] - SEMANTIC_MARGIN, SEMANTIC_FLOOR_CAP))
+            floor = max(absolute, min(rows[0][0] - SEMANTIC_MARGIN, SEMANTIC_FLOOR_CAP))
             return [row for row in rows if row[0] >= floor]
 
         docs, turns = keep(docs), keep(turns)
