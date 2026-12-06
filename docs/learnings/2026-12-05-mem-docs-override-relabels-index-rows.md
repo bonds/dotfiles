@@ -12,4 +12,4 @@ DOC_ROOTS is built from MEM_DOCS as a single ("docs", path) pair, while the real
 
 ## Fix
 
-Treat MEM_DOCS as fixture-only: pair it with MEM_INDEX_DIR pointing at a throwaway index. If it was run against the real index, delete the orphans with `sqlite3 ~/.local/share/agents/index/semantic.db "delete from vec where key like 'doc:docs/%'"`. The apply checkout is the documented source for `mem index`, so worktree entries appear after `nr`.
+Treat MEM_DOCS as fixture-only: pair it with MEM_INDEX_DIR pointing at a throwaway index. If it was run against the real index, delete the orphans with `sqlite3 ~/.local/share/agents/index/semantic.db "delete from vec where key like 'doc:docs/%'"`. Since 2026-12-06 `mem index` walks the edit checkout as well, so worktree entries no longer wait for `nr`; the override still relabels rows, so keep it pointed at a throwaway index.

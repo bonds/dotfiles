@@ -1,4 +1,4 @@
-# `mem index` reads the apply checkout, so a new learnings entry is invisible until `nr` runs
+# A commit is applied when the file is there, not when `rev-parse HEAD` moves
 
 **Date:** 2026-11-22
 
