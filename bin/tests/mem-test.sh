@@ -390,6 +390,30 @@ MEMORY_RAW="$T/nothing" MEM_INDEX_DIR="$T/index2" "$MEM" query "select 1" > "$T/
 check_rc 2 $? "a missing index is an error, not a crash"
 grep -q 'mem index' "$T/out" && ok "and it says how to build one" || bad "no hint: $(cat "$T/out")"
 
+printf '\n== show: a whole-session anchor is bounded ==\n'
+setup
+mkdir -p "$T/raw/sessions/pi/2026/11/sess-d" "$T/raw/messages/aa"
+printf '{"role":"user","content":[{"type":"text","text":"a turn of the episode"}]}' \
+    > "$T/raw/messages/aa/aa.json"
+NOW="$(date -u +%Y-%m-%dT%H:%M:%S+00:00)"
+printf '{"harness":"pi","id":"sess-d","started":"%s","turns":25}\n' "$NOW" \
+    > "$T/raw/sessions/pi/2026/11/sess-d/session.json"
+for i in $(seq 0 24); do
+    printf '{"i":%d,"msg":"aa","role":"user","ts":"%s"}\n' "$i" "$NOW" \
+        >> "$T/raw/sessions/pi/2026/11/sess-d/turns.jsonl"
+done
+# A summary's anchor names the session, not a turn, and sessions run to 500+
+# turns — one hop must not be hundreds of KB of context.
+run show "session://pi/sess-d" > "$T/out" 2>&1
+check_rc 0 $? "show resolves a session anchor"
+grep -q '… 5 more turn(s)' "$T/out" && ok "stops at the cap and counts the rest" \
+    || bad "no cap: $(tail -2 "$T/out")"
+run show "session://pi/sess-d" --all > "$T/out" 2>&1
+[ "$(grep -c '^\[' "$T/out")" = 25 ] && ok "--all prints every turn" \
+    || bad "wrong count: $(grep -c '^\[' "$T/out")"
+run show "session://pi/sess-d#turn-7" > "$T/out" 2>&1
+grep -q '^\[7\]' "$T/out" && ok "a turn anchor is exact" || bad "turn not found: $(cat "$T/out")"
+
 printf '\n== recall: pi sessions, filters, and misses ==\n'
 setup
 mkdir -p "$T/pi/proj"

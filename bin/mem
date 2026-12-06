@@ -2435,9 +2435,21 @@ def recall_docs(words, days, limit, include_archive=False) -> list:
     return hits
 
 
-def anchor_text(anchor: str) -> str:
+# How much of a whole-session anchor `mem show` prints before it counts the
+# rest. A turn anchor is always exact; this bound only applies when the anchor
+# names the session (which is what a summary hit's anchor is).
+SESSION_SHOW_TURNS = 20
+
+
+def anchor_text(anchor: str, limit: int = SESSION_SHOW_TURNS) -> str:
     """Resolve an anchor to readable text. Raises ValueError rather than exiting,
-    so the MCP server can return an error to the model instead of dying."""
+    so the MCP server can return an error to the model instead of dying.
+
+    `limit` bounds a whole-session anchor: a summary's anchor has no turn number,
+    and the sessions summaries describe run to 500+ turns, so printing every one
+    is hundreds of KB in a model's context for one hop. The head of the session
+    plus a count is the honest answer; `mem show --all` prints the rest.
+    """
     raw = anchor[len("session://"):] if anchor.startswith("session://") else anchor
     match = re.match(r"^(?P<harness>[\w-]+)/(?P<session>[^#]+)(?:#turn-(?P<turn>\d+))?$", raw)
     if not match:
@@ -2453,6 +2465,10 @@ def anchor_text(anchor: str) -> str:
         if not picked:
             raise ValueError(f"turn {turn_no} not in {harness}/{session} (has {len(turns)})")
         turns = picked
+    omitted = 0
+    if limit and len(turns) > limit:
+        omitted = len(turns) - limit
+        turns = turns[:limit]
 
     # A session.json can be missing when an import stopped between writing the
     # turns and its manifest; showing the turns is still useful, so degrade.
@@ -2469,12 +2485,15 @@ def anchor_text(anchor: str) -> str:
                        f"cost={turn.get('cost_usd')} {('truncated' if turn.get('truncated') else '')}")
         text = message_text(turn["msg"])
         out.append("\n".join("    " + line for line in text.splitlines()[:60]) or "    (empty)")
+    if omitted:
+        out.append(f"\n… {omitted} more turn(s) — `mem show {anchor}` with --all, "
+                   f"or one turn: {anchor}#turn-<N>")
     return "\n".join(out)
 
 
-def show_anchor(anchor: str) -> int:
+def show_anchor(anchor: str, all_turns: bool = False) -> int:
     try:
-        print(anchor_text(anchor))
+        print(anchor_text(anchor, limit=0 if all_turns else SESSION_SHOW_TURNS))
     except ValueError as exc:
         die(str(exc), 1)
     return 0
@@ -4446,6 +4465,13 @@ def cmd_doctor(args) -> int:
             turns = con.execute("select count(*) from turns").fetchone()[0]
             edges = con.execute("select count(*) from edges").fetchone()[0]
             built = dict(con.execute("select k, v from meta")).get("built") or ""
+        except sqlite3.Error as exc:
+            # A corrupt or half-written index is a finding, not a crash: this
+            # check exists so a broken derived view cannot take doctor down.
+            findings.append(("warn", "freshness",
+                             f"archive index unreadable ({exc}) — delete it and run `mem index`"))
+            indexed = turns = edges = None
+            built = ""
         finally:
             con.close()
         archived = sum(1 for _ in RAW_DIR.glob("sessions/*/*/*/*/session.json"))
@@ -4454,7 +4480,9 @@ def cmd_doctor(args) -> int:
         except ValueError:
             built_age = None
         detail = f"{indexed} session(s), {turns} turn(s), {edges} edge(s)"
-        if indexed < archived:
+        if indexed is None:
+            pass
+        elif indexed < archived:
             findings.append(("warn", "freshness",
                              f"archive index behind: {detail} for {archived} archived — "
                              "run `mem index`"))
@@ -5438,7 +5466,8 @@ def main(argv: list[str]) -> int:
                        help="spend cap for summarizing (USD, default 0.25)")
     night.add_argument("--no-ingest", action="store_true")
     night.add_argument("--no-summarize", action="store_true")
-    night.add_argument("--no-index", action="store_true", help="skip the semantic index update")
+    night.add_argument("--no-index", action="store_true",
+                       help="skip the index update (archive.db and the vectors)")
     night.add_argument("--no-distill", action="store_true", help="skip the inbox audit")
     night.add_argument("--no-commit", action="store_true",
                        help="do not commit the curated store (never pushes)")
@@ -5447,7 +5476,8 @@ def main(argv: list[str]) -> int:
 
     catch = sub.add_parser("catchup", help="ingest and index now, without spending")
     catch.add_argument("--harness", choices=NIGHTLY_HARNESSES, help="just one harness")
-    catch.add_argument("--no-index", action="store_true", help="skip the semantic index")
+    catch.add_argument("--no-index", action="store_true",
+                       help="skip the index update (archive.db and the vectors)")
     catch.add_argument("--no-commit", action="store_true",
                        help="do not commit the curated store")
     catch.set_defaults(fn=cmd_catchup)
@@ -5515,7 +5545,9 @@ def main(argv: list[str]) -> int:
 
     show = sub.add_parser("show", help="print a turn from the archive by anchor")
     show.add_argument("anchor", help="session://<harness>/<session-id>[#turn-N]")
-    show.set_defaults(fn=lambda a: show_anchor(a.anchor))
+    show.add_argument("--all", action="store_true",
+                      help=f"print every turn of a session anchor, not the first {SESSION_SHOW_TURNS}")
+    show.set_defaults(fn=lambda a: show_anchor(a.anchor, a.all))
 
     dec = sub.add_parser("decisions", help="print ~/DECISIONS.md")
     dec.set_defaults(fn=cmd_decisions)
