@@ -2517,6 +2517,41 @@ def recall_docs(words, days, limit, include_archive=False) -> list:
     return hits
 
 
+def _idf_coverage(con: sqlite3.Connection, words: list[str]) -> dict[str, float]:
+    """The share of the query's IDF mass each doc matches, keyed by doc id.
+
+    BM25 carries an IDF term, but its tf/length normalisation can outvote it:
+    the screen-recording probe ranked a doc that matched nine words of the
+    question's scaffolding above the doc holding the answer, 13.9 to 13.1,
+    while their IDF mass said the reverse, 8.0 to 6.5. Weighting a partial
+    match by how specific what it covers is keeps the ranker on the answer.
+
+    The multiplier is `1 + share`, not `share`: a bare product reordered every
+    close call and read 14/22 top-1 on the recall eval, while the blend reads
+    16/22 top-1 and 19/22 top-3 against the unweighted 16 and 18, and moves
+    this probe from rank 3 to rank 1.
+    """
+    n = con.execute("select count(*) from docs").fetchone()[0]
+    if not n:
+        return {}
+    weights: list[tuple[float, set[str]]] = []
+    for word in dict.fromkeys(words):
+        matched = {row[0] for row in con.execute(
+            "select doc from docs_fts where docs_fts match ?", (_fts_query([word]),))}
+        df = len(matched)
+        # A word in more than half the corpus has no positive IDF; FTS5 clamps
+        # that to a token weight, and so does this.
+        weights.append((max(math.log((n - df + 0.5) / (df + 0.5)), 1e-6), matched))
+    total = sum(weight for weight, _ in weights)
+    if not total:
+        return {}
+    mass: dict[str, float] = {}
+    for weight, matched in weights:
+        for doc in matched:
+            mass[doc] = mass.get(doc, 0.0) + weight
+    return {doc: share / total for doc, share in mass.items()}
+
+
 def recall_docs_indexed(words, days, limit, include_archive=False) -> list[dict] | None:
     """BM25 over the curated docs; None when there is no index to read.
 
@@ -2543,8 +2578,13 @@ def recall_docs_indexed(words, days, limit, include_archive=False) -> list[dict]
             sql += " and d.label != 'archive'"
         sql += " order by rank limit ?"
         rows = con.execute(sql, (_fts_query(words, "AND"), cutoff, limit)).fetchall()
+        coverage: dict[str, float] = {}
         if len({row["id"] for row in rows}) < limit:
-            rows += con.execute(sql, (_fts_query(words, "OR"), cutoff, limit)).fetchall()
+            # Fetch wide, then rank: an IDF-aware score can promote a doc that
+            # BM25 put below the cut, and a row never fetched cannot be ranked.
+            wide = max(limit * 4, 12)
+            rows += con.execute(sql, (_fts_query(words, "OR"), cutoff, wide)).fetchall()
+            coverage = _idf_coverage(con, words)
     except sqlite3.Error:
         return None
     finally:
@@ -2563,7 +2603,7 @@ def recall_docs_indexed(words, days, limit, include_archive=False) -> list[dict]
             "session": row["slug"],
             "role": "",
             "text": f"{row['heading']}: {frag}" if row["heading"] else frag,
-            "score": -row["rank"],
+            "score": -row["rank"] * (1.0 + coverage.get(row["id"], 1.0)),
             "doc": row["rel"],
         }
         previous = best.get(row["id"])
