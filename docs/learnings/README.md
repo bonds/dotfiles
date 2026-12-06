@@ -101,3 +101,4 @@ lesson that was true once is still a lesson about why it changed.
 - [2026-12-05 — pi exits 0 when the model call fails; the error lives only in the JSONL](2026-12-05-pi-exits-zero-on-model-error.md)
 - [2026-12-05 — Hermes desktop chat runs the agent in the dashboard process, so a plugin loads once at its boot](2026-12-05-hermes-desktop-chat-runs-in-the-dashboard-process.md)
 - [2026-12-05 — Drive a real Hermes session over the /api/ws sidecar to prove a plugin hook fires end to end](2026-12-05-hermes-ws-sidecar-drives-a-real-session.md)
+- [2026-12-05 — nr builds a stale $HOME when a new tracked file already exists there byte-identical](2026-12-05-nr-guard-identical-home-files-read-as-local-edits.md)
