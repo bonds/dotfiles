@@ -6,9 +6,10 @@ hermes offers. (`post_tool_call`'s stdout JSON is parsed and then dropped, and
 `pre_llm_call` only lands on the *next* turn's user message.)
 
 Gated like the pi/omp extension, because recall costs a subprocess and a hint
-costs attention: one lookup per failure class per session, three per session,
-none for a search that found nothing (`rg` exit 1, `| head` exit 141), and a
-miss returns the result untouched.
+costs attention: at most two lookups per failure class per session (a miss is
+retried once — a busy machine can lose the first one to the timeout), three
+hints per session, none for a search that found nothing (`rg` exit 1, `| head`
+exit 141), and a miss returns the result untouched.
 """
 
 from __future__ import annotations
@@ -23,7 +24,12 @@ MEM = os.environ.get("MEM_BIN") or os.path.expanduser("~/bin/mem")
 MAX_PER_SESSION = 3
 MAX_QUERY = 4000
 MAX_CHARS = 1200
-TIMEOUT_SECONDS = 1.5
+# `mem prior` answers in 0.1-0.6 s on an idle machine; the hook runs on the
+# caller's thread, so this is a ceiling, not a budget. 1.5 s lost the lookup
+# while Electron was launching (2026-12-05: three desktop sessions, no hint),
+# and the miss cache then silenced the class for the rest of the session.
+TIMEOUT_SECONDS = 3.0
+MAX_LOOKUP_ATTEMPTS = 2
 
 # A search that found nothing is a result, not a failure.
 SEARCH_TOOLS = {
@@ -206,13 +212,22 @@ def _on_transform_tool_result(
         if not key:
             return None
         state = _state.setdefault(
-            str(session_id or ""), {"count": 0, "seen": set(), "cache": {}}
+            str(session_id or ""),
+            {"count": 0, "seen": set(), "cache": {}, "attempts": {}},
         )
         if state["count"] >= MAX_PER_SESSION or key in state["seen"]:
             return None
-        if key not in state["cache"]:
-            state["cache"][key] = _lookup(line, session_id)
-        prior = state["cache"][key]
+        if key in state["cache"]:
+            prior = state["cache"][key]
+        else:
+            prior = _lookup(line, session_id)
+            attempts = state["attempts"].get(key, 0) + 1
+            state["attempts"][key] = attempts
+            # A miss is final only after the second look: the first one can lose
+            # its timeout to a machine that is busy launching something else, and
+            # a cached miss would silence the class for the rest of the session.
+            if prior or attempts >= MAX_LOOKUP_ATTEMPTS:
+                state["cache"][key] = prior
         if not prior:
             return None
         hint = _format(prior)

@@ -46,8 +46,12 @@ tmp = pathlib.Path(tempfile.mkdtemp(prefix="hermes-hint-test-"))
 prior_file = tmp / "prior.json"
 mem = tmp / "mem"
 argv_file = tmp / "argv.txt"
+calls_file = tmp / "calls.txt"
 # The query is recorded too: "what did the plugin ask about" is half the contract.
-mem.write_text(f'#!/bin/sh\nprintf "%s\\n" "$@" > "{argv_file}"\ncat "{prior_file}"\n')
+# The call count covers the other half: when it asks, and when it stops asking.
+mem.write_text(
+    f'#!/bin/sh\nprintf "%s\\n" "$@" > "{argv_file}"\necho . >> "{calls_file}"\ncat "{prior_file}"\n'
+)
 mem.chmod(mem.stat().st_mode | stat.S_IEXEC)
 os.environ["MEM_BIN"] = str(mem)
 
@@ -150,6 +154,24 @@ ok("ignores a successful command") if transform("ok\n", 0) is None else bad("ask
 reset()
 set_prior(miss())
 ok("injects nothing when the archive is silent") if transform("fatal: something unknown\n") is None else bad("injected a miss")
+
+# A miss is not final: the first lookup can lose its 3 s to a loaded machine
+# (2026-12-05: the Electron app's first turn), so the same class is asked again.
+reset()
+set_prior(miss())
+transform("fatal: something unknown\n")
+set_prior(fix())
+out = transform("fatal: something unknown\n")
+(ok("retries a miss once") if out and "pass `-uall`" in out else bad("miss was final", repr(out)))
+
+reset()
+set_prior(miss())
+transform("fatal: never answered\n")
+transform("fatal: never answered\n")
+before = len(calls_file.read_text().splitlines())
+transform("fatal: never answered\n")
+after = len(calls_file.read_text().splitlines())
+(ok("stops asking after the second miss") if after == before else bad("kept asking", f"{before}->{after}"))
 
 reset()
 set_prior(fix())

@@ -76,6 +76,23 @@ in
   pkgs.lib.throwIf headersMissing ''
     hermes-desktop-fixed.nix: nixpkgs-unstable's electron ${unstablePkgs.electron.version} has no `headers` output;
     the BUG-001 shim needs pkgs.electron.headers (nixpkgs maintains its hash in binary/info.json).
-  '' (agent.hermesDesktop.override {
-    pkgs = pkgsWithHeaders;
-  })
+  '' ((agent.hermesDesktop.override {
+      pkgs = pkgsWithHeaders;
+    })
+  .overrideAttrs (old: {
+      # The terminal tool reports its text in `output`; the card's split-stream
+      # view reads only `stdout`/`stderr` (apps/desktop/src/components/assistant-ui/
+      # tool/fallback-model/index.ts), so every command rendered as a bare
+      # `$ cmd` + `exit N` and the memory hint appended to `output` never showed.
+      # Fall back to `output` only when neither stream field is set, so stderr is
+      # not rendered twice. `--replace-fail` turns a bundle change into a build
+      # failure instead of a silently dropped patch; the renderer is a separate
+      # derivation with no override hook, hence patching the installed bundle.
+      postFixup =
+        (old.postFixup or "")
+        + ''
+          substituteInPlace $out/share/hermes-desktop/dist/assets/index-*.js \
+            --replace-fail 'S=x?Ye(r,[`stdout`]):``,C=x?Ye(r,[`stderr`]):``,w=x&&(!!S||!!C)' \
+                           'C=x?Ye(r,[`stderr`]):``,S=x?(Ye(r,[`stdout`])||(!C&&Ye(r,[`output`]))||``):``,w=x&&(!!S||!!C)'
+        '';
+    }))
