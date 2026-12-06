@@ -1696,6 +1696,39 @@ printf '{}\n' > "$T/raw/sessions/pi/2026/12/sess-n/extra.json"
 run nightly --no-ingest --no-summarize --no-index --no-distill --no-commit > /dev/null 2>&1
 [ -n "$(cd "$T/raw" && git status --porcelain)" ] && ok "--no-commit leaves the archive alone" \
     || bad "committed anyway"
+# An uncommitted archive is a backup that does not exist, and a commit that
+# never reached the remote is still one machine: doctor must say both.
+archive_finding() { # archive_finding <field>: print the archive finding matching it
+    python3 - "$T/out" "$1" <<'PY'
+import json, sys
+d = json.load(open(sys.argv[1]))
+for f in d["findings"]:
+    if f["section"] == "archive" and sys.argv[2] in f["text"]:
+        print(f["level"], f["text"])
+PY
+}
+run doctor --json > "$T/out" 2>&1
+[ -n "$(archive_finding uncommitted)" ] && ok "doctor flags a dirty archive" \
+    || bad "no archive drift: $(cat "$T/out")"
+grep -q '^warn' <<<"$(archive_finding uncommitted)" && ok "as a warning" || bad "not a warning"
+( cd "$T/raw" && $GIT add -A && $GIT commit -qm clean ) > /dev/null 2>&1
+run doctor --json > "$T/out" 2>&1
+grep -q '^ok clean' <<<"$(archive_finding clean)" && ok "a committed archive is clean" \
+    || bad "archive not clean: $(cat "$T/out")"
+grep -q '^info no upstream' <<<"$(archive_finding no upstream)" && ok "and says when it was never pushed" \
+    || bad "no upstream note: $(cat "$T/out")"
+git init -q --bare "$T/raw-remote.git"
+( cd "$T/raw" && git remote add sophrosyne "$T/raw-remote.git" && $GIT push -qu sophrosyne HEAD ) > /dev/null 2>&1
+printf '{}\n' > "$T/raw/sessions/pi/2026/12/sess-n/extra2.json"
+( cd "$T/raw" && $GIT add -A && $GIT commit -qm ahead ) > /dev/null 2>&1
+run doctor --json > "$T/out" 2>&1
+grep -q '^warn 1 commit(s) not pushed' <<<"$(archive_finding not pushed)" \
+    && ok "doctor flags an unpushed archive" || bad "no unpushed: $(cat "$T/out")"
+( cd "$T/raw" && $GIT push -q sophrosyne HEAD ) > /dev/null 2>&1
+run doctor --json > "$T/out" 2>&1
+grep -q '^ok clean' <<<"$(archive_finding clean)" && ok "in step after the push" \
+    || bad "still behind: $(cat "$T/out")"
+grep -q 'not pushed' <<<"$(archive_finding not pushed)" && bad "stale warning" || ok "and no warning"
 # A clean tree is not the interesting case for --push: the one that matters is a
 # commit made earlier and never published, which is how the store sat 40 days
 # behind while every command reported success.

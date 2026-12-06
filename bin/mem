@@ -6118,6 +6118,29 @@ def cmd_doctor(args) -> int:
     else:
         findings.append(("info", "store", f"no git repository at {MEMORY_DIR}"))
 
+    # --- archive --------------------------------------------------------
+    # The raw archive is the only copy of what the harnesses rotate away, so
+    # drift there matters more than in the store: an uncommitted archive is a
+    # backup that does not exist, and a commit that never reached the remote
+    # is still one machine. The night job commits it (after this report), so
+    # `warn` here means either the loop stopped or nobody pushed.
+    if archive_is_repo():
+        dirty = archive_dirty_paths()
+        age = archive_last_commit_age()
+        aged = f", last commit {age}d ago" if age is not None else ""
+        findings.append(("warn" if dirty else "ok", "archive",
+                         f"{dirty} uncommitted path(s){aged}" if dirty
+                         else f"clean{aged}"))
+        ahead = archive_unpushed()
+        if ahead:
+            findings.append(("warn", "archive",
+                             f"{ahead} commit(s) not pushed — the archive is backed up "
+                             "only on this machine"))
+        elif ahead is None:
+            findings.append(("info", "archive", "no upstream ref — never pushed"))
+    else:
+        findings.append(("info", "archive", f"no git repository at {RAW_DIR}"))
+
     # --- principles -----------------------------------------------------
     # A proposal file nobody closes out is a wall of text pretending to be a
     # worklist. Nothing here promotes anything; it counts what is waiting.
@@ -6198,13 +6221,13 @@ def store_is_repo() -> bool:
     return (MEMORY_DIR / ".git").exists()
 
 
-def store_dirty_paths() -> int:
-    rc, out = _git_store("status", "--porcelain")
+def _dirty_paths(git) -> int:
+    rc, out = git("status", "--porcelain")
     return len([ln for ln in out.splitlines() if ln.strip()]) if rc == 0 else 0
 
 
-def store_last_commit_age() -> int | None:
-    rc, out = _git_store("log", "-1", "--format=%cI")
+def _last_commit_age(git) -> int | None:
+    rc, out = git("log", "-1", "--format=%cI")
     if rc != 0 or not out.strip():
         return None
     try:
@@ -6214,22 +6237,51 @@ def store_last_commit_age() -> int | None:
     return (dt.datetime.now(when.tzinfo) - when).days
 
 
-def store_unpushed() -> int | None:
-    """Commits ahead of the remote-tracking ref, without touching the network."""
-    rc, branch = _git_store("rev-parse", "--abbrev-ref", "HEAD")
-    branch = branch.strip()
-    if rc != 0 or not branch:
+def _unpushed(git, ref: str) -> int | None:
+    """Commits ahead of `ref`, without touching the network."""
+    if git("rev-parse", "--verify", "--quiet", ref)[0] != 0:
         return None
-    ref = f"refs/remotes/{STORE_REMOTE}/{branch}"
-    if _git_store("rev-parse", "--verify", "--quiet", ref)[0] != 0:
-        return None
-    rc, out = _git_store("rev-list", "--count", f"{ref}..HEAD")
+    rc, out = git("rev-list", "--count", f"{ref}..HEAD")
     if rc != 0:
         return None
     try:
         return int(out.strip() or 0)
     except ValueError:
         return None
+
+
+def store_dirty_paths() -> int:
+    return _dirty_paths(_git_store)
+
+
+def store_last_commit_age() -> int | None:
+    return _last_commit_age(_git_store)
+
+
+def store_unpushed() -> int | None:
+    """Commits ahead of the store's remote-tracking ref."""
+    rc, branch = _git_store("rev-parse", "--abbrev-ref", "HEAD")
+    branch = branch.strip()
+    if rc != 0 or not branch:
+        return None
+    return _unpushed(_git_store, f"refs/remotes/{STORE_REMOTE}/{branch}")
+
+
+def archive_dirty_paths() -> int:
+    return _dirty_paths(_git_archive)
+
+
+def archive_last_commit_age() -> int | None:
+    return _last_commit_age(_git_archive)
+
+
+def archive_unpushed() -> int | None:
+    """Commits ahead of the archive's configured upstream."""
+    rc, upstream = _git_archive("rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{u}")
+    upstream = upstream.strip()
+    if rc != 0 or not upstream:
+        return None
+    return _unpushed(_git_archive, upstream)
 
 
 def commit_store(message: str, push: bool = False) -> tuple:
