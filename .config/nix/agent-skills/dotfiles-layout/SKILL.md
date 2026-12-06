@@ -150,6 +150,14 @@ reads the ref instead of trusting a pipeline.
 - `.config/starship/` — prompt configs: `darwin.toml`, `linux.toml`, `openbsd.toml`, `plain.toml` (fallback when no UTF-8)
 - `.config/atuin/config.toml` — shell history database config
 
+`$EDITOR` is helix (`hx`). Fish gotchas that have bitten:
+- `if count $argv ...` mis-evaluates — `count` consumes the operator and bound as
+  extra argv. Assign first: `set -l argc (count $argv)`, then
+  `if test $argc -lt 1`.
+- A `$VAR` used as a command must be a single token: `$EDITOR file` fails when
+  the value is not an atomic command name.
+- Use `date`, not `strftime` (not a fish builtin): `(date "+%Y-%m-%d")`.
+
 ### Terminal
 - `.config/alacritty/alacritty.toml` — Alacritty terminal emulator (font, window size, clipboard)
 - `.config/ghostty/config` — Ghostty terminal emulator (font, window size)
