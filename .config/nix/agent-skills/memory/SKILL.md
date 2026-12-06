@@ -413,7 +413,7 @@ so the guard is the fix and a regeneration is honestly a fresh pass.
 | pi | AGENTS.md + skills | `learnings-capture.ts`, `corrections-capture.ts` (both write the shared inbox) | `failure-hint.ts` at `turn_end` |
 | omp | AGENTS.md + skills (same files as pi) | the same capture extensions, linked into `~/.config/omp/agent/extensions` by `omp.nix` (OMP's config root is `PI_CONFIG_DIR=.config/omp`, not `~/.omp`); `mem brief` is injected and its sessions are ingested as source `omp` | `failure-hint.ts` as `additionalContext`, before the next request |
 | opencode | AGENTS.md from the working directory upward, `instructions:` in `opencode.jsonc`, skills | `~/.config/opencode/plugins/memory-capture.js` | `~/.config/opencode/plugins/failure-hint.js`: `tool.execute.after` sees the failure, `session.hook("context")` pushes the hint onto the next request's system parts |
-| hermes | skills (`~/.hermes/skills/dotfiles/`); it does **not** read AGENTS.md — `SOUL.md` and `~/.hermes/memories/` are its own | shell hook in `~/.hermes/config.yaml` (`post_tool_call`) | the `memory-hint` plugin (`transform_tool_result`), installed by `modules/home/hermes.nix` and enabled in `~/.hermes/config.yaml` |
+| hermes | skills (`~/.hermes/skills/dotfiles/`); it does **not** read AGENTS.md — `SOUL.md` and `~/.hermes/memories/` are its own | shell hook in `~/.hermes/config.yaml` (`post_tool_call`) | the `memory-hint` plugin (`transform_tool_result`), linked in by `modules/home/hermes.nix` and enabled by `services.hermes-agent.settings.plugins.enabled` in `hosts/accismus/configuration.nix` |
 | osaurus | `~/AGENTS.md` | no hooks; a custom agent can run `mem` in its sandbox | no hook; a custom agent can run `mem prior` |
 
 Two of those answer through a different mechanism than pi and omp, and the
@@ -431,9 +431,12 @@ mechanism is the whole reason the code differs:
   stdout JSON is parsed and then dropped, and `transform_tool_result` takes only
   a `str` return. So the plugin (`pkgs/hermes/plugins/memory-hint`, symlinked
   into `~/.hermes/plugins/` by `modules/home/hermes.nix`) appends the hint to
-  the result itself, and hermes needs `memory-hint` under `plugins.enabled` in
-  `~/.hermes/config.yaml` — that file is machine-local and hermes refuses to
-  write it on a nix-managed install, so the line is added by hand once.
+  the result itself. Enablement is nix-owned: activation deep-merges
+  `services.hermes-agent.settings` into `~/.hermes/config.yaml` and a list
+  **replaces** the list on disk, so `settings.plugins.enabled` in
+  `hosts/accismus/configuration.nix` is the only place to add a plugin — a
+  hand-edited entry is dropped at the next switch (and `hermes plugins enable`
+  refuses outright: the install carries the `.managed` marker).
 
 The hermes hook lives in hermes' own (untracked) config, so it is machine-local
 and has to be re-added elsewhere:

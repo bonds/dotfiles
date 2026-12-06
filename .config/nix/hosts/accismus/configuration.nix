@@ -341,9 +341,13 @@ in {
         # top-level `reasoning_effort` field). DeepSeek-V4.x leaves reasoning
         # OFF when the field is absent, so this is what switches it on.
         settings.agent.reasoning_effort = "high";
-        # Enable the "session-cost" user plugin backend (sums state.db) so the
-        # desktop status-bar chip can read per-session spend.
-        settings.plugins.enabled = ["session-cost"];
+        # The plugin allow-list. Activation deep-merges `settings` into
+        # $HERMES_HOME/config.yaml and a list REPLACES the list on disk, so this
+        # line is the single source of truth: a hand-added entry is dropped at
+        # the next switch. "session-cost" feeds the desktop status-bar chip;
+        # "memory-hint" answers a failed tool call from the archive
+        # (modules/home/hermes.nix links the plugin in).
+        settings.plugins.enabled = ["session-cost" "memory-hint"];
       };
 
       home.file.".stignore".text = ''
