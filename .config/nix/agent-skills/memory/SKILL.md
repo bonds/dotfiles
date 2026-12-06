@@ -145,19 +145,18 @@ zero curated documents came back for 22 of 22 realistic questions — the
 distilled answer was in the index and never in the result — so `semantic_hits`
 now keeps `docs[:limit]` and `turns[:limit*4]` apart and emits docs first.
 
-That number exists now: `pkgs/pi/evals/recall.sh` asks 22 questions the way a
-person would (not the way the title reads) and reports top-1, top-3 and
-anywhere-in-the-top-6, gating at 60% top-1 and 90% top-3. Measured: **18/22
-top-1, 22/22 top-3**. It queries `--source docs`, because the session that runs
-an eval gets ingested and its own output quotes every question — unscoped, the
-cases would be graded against the transcript of the last time they were graded.
-The first run of the same cases read 13/22 and 17/22 — 11 documents were on disk
-and not yet in the index, so the four "misses" were unindexed entries rather
-than ranking failures. Run `mem index --docs-only` first; an unembedded doc is
-indistinguishable from a retrieval bug. Then run it after touching the embedder,
-the thresholds or `mem index` — and add a case whenever a lesson turns out to be
-one a future session will ask about. A failing case is the measurement, not a
-prompt to reword the question.
+That number exists now: `bin/tests/recall-test.sh` asks 8 known-item questions
+the way a person would (not the way the title reads) and grades each one at
+rank 1–3 over the real corpus. Measured after the docs FTS: **8/8 at rank 1**
+(the keyword path before it: 6/8 — `pipe masks exit code` at rank 5,
+`showuntrackedfiles hides untracked` at rank 3). It runs unscoped
+(`--source all`), so it also proves the curated answer still outranks the
+transcript that produced it. Run `mem index` first: an unindexed doc is
+indistinguishable from a retrieval bug, and that is how a previous run of the
+same kind of suite read 13/22 when 11 documents were on disk and not in the
+index. Then run it after touching the splitter, the ranker or `mem index` — and
+add a case whenever a lesson turns out to be one a future session will ask
+about. A failing case is the measurement, not a prompt to reword the question.
 
 `mem index` builds both views: `archive.db` (above, local, no key needed) and the
 vector index — one row per archived turn plus one per curated doc, in
