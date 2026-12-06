@@ -3109,8 +3109,8 @@ def semantic_hits(query: str, days: int, limit: int, min_score: float = SEMANTIC
         # floor, so `recall flock --mode semantic` answered "nothing" while the
         # lexical index had the doc at rank 1. For one word the relative floor
         # is the whole floor; an explicit --min-score is still obeyed.
-        absolute = 0.0 if (min_score == SEMANTIC_MIN_SCORE
-                           and len(_words(query)) == 1) else min_score
+        one_word = min_score == SEMANTIC_MIN_SCORE and len(_words(query)) == 1
+        absolute = 0.0 if one_word else min_score
 
         def keep(rows: list) -> list:
             if not rows:
@@ -3118,7 +3118,14 @@ def semantic_hits(query: str, days: int, limit: int, min_score: float = SEMANTIC
             floor = max(absolute, min(rows[0][0] - SEMANTIC_MARGIN, SEMANTIC_FLOOR_CAP))
             return [row for row in rows if row[0] >= floor]
 
-        docs, turns = keep(docs), keep(turns)
+        docs = keep(docs)
+        # Every remaining turn is a session's best hit. The margin exists to
+        # stop one verbatim-quoting turn from hiding the rest of the class, but
+        # a session's own best passage is that session's evidence: a strong
+        # neighbour two sessions away must not delete it, or the answer is
+        # missing while the index holds it. Reserved hits get the absolute
+        # floor alone — and `--min-score 0` still means "keep everything".
+        turns = keep(turns) if one_word else [row for row in turns if row[0] >= absolute]
     docs = docs[:limit]
     turns = turns[: max(limit * 4, 12)]
     hits = []
