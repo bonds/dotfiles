@@ -6266,6 +6266,45 @@ def _push_store(detail: str) -> str:
     return f"{detail}; pushed to {STORE_REMOTE}"
 
 
+def archive_is_repo() -> bool:
+    return (RAW_DIR / ".git").exists()
+
+
+def _git_archive(*argv, timeout: int = 600) -> tuple:
+    """Run git inside the raw archive. Returns (rc, combined output)."""
+    try:
+        proc = subprocess.run(["git", "-C", str(RAW_DIR), *argv],
+                              capture_output=True, text=True, timeout=timeout)
+    except (OSError, subprocess.SubprocessError) as exc:
+        return 1, str(exc)
+    return proc.returncode, (proc.stdout or "") + (proc.stderr or "")
+
+
+def commit_archive(message: str) -> tuple:
+    """Commit the raw archive when it is a repository. Never pushes.
+
+    The archive is the only copy of what the harnesses rotate away, so the
+    night job keeps it committed; the push needs TouchID over ssh and is a
+    session's job, as it is for the store. `add -A` is safe here for the same
+    reason as in the store: every path under the archive is written by ingest.
+    """
+    if not archive_is_repo():
+        return 0, "no archive repository"
+    rc, out = _git_archive("status", "--porcelain")
+    if rc != 0:
+        return 1, out.strip()[:400]
+    if not out.strip():
+        return 0, "archive clean"
+    rc, out = _git_archive("add", "-A")
+    if rc != 0:
+        return 1, f"git add failed: {out.strip()[:300]}"
+    rc, out = _git_archive("commit", "-m", message)
+    if rc != 0:
+        return 1, f"git commit failed: {out.strip()[:300]}"
+    first = (out.strip().splitlines() or ["committed"])[0][:120]
+    return 0, f"committed: {first}"
+
+
 def cmd_store_commit(args) -> int:
     if not store_is_repo():
         die(f"no git repository at {MEMORY_DIR}", 2)
@@ -6374,6 +6413,12 @@ def cmd_nightly(args) -> int:
     if not getattr(args, "no_commit", False):
         rc, out = commit_store(f"nightly: {stamps[:10]}")
         stages.append(("store-commit", rc, out))
+        # The archive is the only copy of sessions the harnesses rotate away,
+        # so the night job keeps it committed too. It is not pushed here for
+        # the same reason as the store: the push needs TouchID.
+        if archive_is_repo():
+            rc, out = commit_archive(f"ingest: {stamps[:10]}")
+            stages.append(("archive-commit", rc, out))
     print(f"mem: nightly report {target}")
     for name, rc, out in stages:
         first = (out.splitlines() or [""])[0][:100]

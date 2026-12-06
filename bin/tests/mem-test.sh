@@ -1677,6 +1677,25 @@ run nightly --no-ingest --no-summarize --no-index --no-distill --no-commit > /de
 printf 'x\n' >> "$T/mem/inbox.md"
 run nightly --no-ingest --no-summarize --no-index --no-distill --no-commit > /dev/null 2>&1
 [ -n "$(cd "$T/mem" && git status --porcelain)" ] && ok "--no-commit leaves it alone" || bad "committed anyway"
+# The archive is the only copy of sessions the harnesses rotate away, so the
+# night job commits it too — locally, like the store: the push needs TouchID.
+( mkdir -p "$T/raw" && cd "$T/raw" && git init -q . && $GIT commit -qm init --allow-empty ) > /dev/null 2>&1
+mkdir -p "$T/raw/sessions/pi/2026/12/sess-n"
+printf '{"harness":"pi","id":"sess-n","turns":0}\n' \
+    > "$T/raw/sessions/pi/2026/12/sess-n/session.json"
+GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@example.invalid \
+GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@example.invalid \
+    run nightly --no-ingest --no-summarize --no-index --no-distill > "$T/out" 2>&1
+check_rc 0 $? "nightly runs with an archive"
+grep -q 'archive-commit' "$T/out" && ok "the night job commits the archive" \
+    || bad "no archive stage: $(cat "$T/out")"
+[ -z "$(cd "$T/raw" && git status --porcelain)" ] && ok "archive clean afterwards" || bad "archive still dirty"
+(cd "$T/raw" && git log -1 --format=%s) | grep -q '^ingest: ' \
+    && ok "the archive commit reads as an ingest" || bad "wrong message: $(cd "$T/raw" && git log -1 --format=%s)"
+printf '{}\n' > "$T/raw/sessions/pi/2026/12/sess-n/extra.json"
+run nightly --no-ingest --no-summarize --no-index --no-distill --no-commit > /dev/null 2>&1
+[ -n "$(cd "$T/raw" && git status --porcelain)" ] && ok "--no-commit leaves the archive alone" \
+    || bad "committed anyway"
 # A clean tree is not the interesting case for --push: the one that matters is a
 # commit made earlier and never published, which is how the store sat 40 days
 # behind while every command reported success.
