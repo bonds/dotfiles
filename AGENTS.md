@@ -36,7 +36,9 @@ directly. Detail belongs in skills, not here.
 ## Compounding
 
 Agent conduct goes to the inbox (`mem inbox add`, drained by `mem distill`);
-domain knowledge goes to `<repo>/docs/learnings/`. The rung ladder
+domain knowledge goes to `<repo>/docs/learnings/` — one entry per lesson with
+Symptom, Cause and Fix (`mem learn <slug> --title … --symptom … --cause …
+--fix …`). The rung ladder
 (AGENTS.md -> skill -> hook -> automation), `mem recall` across every harness,
 and the rest of the shared store are in the `memory` skill.
 
