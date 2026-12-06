@@ -63,6 +63,20 @@ run_sem() { # run_sem <args...> — same, with the fixture embedder
     MEM_EMBED_CMD="python3 $T/embed.py" run "$@"
 }
 
+printf '\n== help: one curated page, and per-command flags ==\n'
+run --help > "$T/out" 2>&1
+check_rc 0 $? "mem --help exits 0"
+grep -q '^Ask — the closed loop' "$T/out" && ok "grouped by intent" || bad "no groups: $(head -3 "$T/out")"
+grep -q '^Exit status:' "$T/out" && ok "documents exit status" || bad "no exit status"
+grep -q '^usage: mem <command>' "$T/out" && ok "a short usage line" || bad "usage: $(head -1 "$T/out")"
+run help > "$T/out2" 2>&1
+cmp -s "$T/out" "$T/out2" && ok "mem help is the same page" || bad "help differs"
+run help recall > "$T/out" 2>&1
+grep -q '^usage: mem recall' "$T/out" && ok "mem help <command> is the command's flags" \
+    || bad "no recall usage: $(head -2 "$T/out")"
+run > "$T/out" 2>&1
+check_rc 2 $? "bare mem is a usage error"
+
 printf '\n== learn: writes the entry and indexes it ==\n'
 setup
 run learn flock-gap --repo "$T/repo" --title "flock is not on macOS" \

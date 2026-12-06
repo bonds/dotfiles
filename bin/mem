@@ -6839,7 +6839,91 @@ def cmd_brief(args) -> int:
 # --------------------------------------------------------------------- main --
 
 
+HELP_PAGE = """\
+mem — one memory store for every agent harness (pi, omp, opencode, hermes, osaurus)
+
+usage: mem <command> [args]          mem <command> --help          man mem
+
+The store is files, so every harness reads the same ones; this CLI is the
+neutral interface to them. Ask the past before asking the user: a search costs
+milliseconds, and the answer is already written down.
+
+  inbox      ~/.local/share/agents/memory/inbox.md   conduct: what a tool or the user taught
+  learnings  <repo>/docs/learnings/                  domain facts, one per file
+  decisions  ~/DECISIONS.md                          settled choices and why
+  archive    ~/.local/share/agents/raw/              every session, immutable
+  index      ~/.local/share/agents/index/            FTS5 + vectors over the docs and the archive
+
+Ask — the closed loop; a new question starts here
+  recall <words>       docs and every past session; --mode hybrid fuses both
+                       --days N  --source all|archive|docs|pi|…  --json
+  query "<SQL>"        read-only SQL over the archive: turns, edges, scent, docs
+                       no SQL prints the schema
+  show <anchor>        one turn, verbatim: session://omp/<id>#turn-3
+  why <slug|anchor>    the evidence behind a learning, or who used an anchor
+  prior <failure>      what the archive knows about this failure (the hooks call it)
+  hot                  the questions asked more than once, with their anchors
+  recheck              is the archive actually used? per harness, saved per run
+
+Capture — at the moment it is learned
+  learn <slug> --title … --symptom … --cause … --fix … [--repo DIR]
+                       one docs/learnings entry, indexed immediately
+  inbox add <kind> …   one conduct line; the hooks do this for you
+  inbox show           print the inbox
+  distill              audit the inbox; promote to learnings/ or DECISIONS.md
+  decisions            print ~/DECISIONS.md
+
+Keep it fresh — local first, network last
+  index                archive.db + scent FTS + vectors, incremental
+                       --days N  --docs-only  --rebuild  --dry-run
+  ingest [harness]     pull new sessions from the harness stores
+  nightly | catchup    the scheduled pass: ingest, summarize, index, distill, commit
+  summarize            session summaries (network, budgeted)
+  principles           cluster summaries into principle proposals
+  backfill-evidence    add Evidence anchors to learnings entries
+
+Operate
+  brief [--json]       the block a session starts with
+  doctor               budget, skills, and reference audit
+  store-commit         commit the curated store; --push also pushes
+  mcp                  serve the store over MCP on stdio
+
+Examples
+  mem recall "flock across processes" --days 90 --mode hybrid
+  mem query "select session, ts, dst from edges where kind='error' and dst like '%EACCES%'"
+  mem show session://omp/01a2…-…#turn-7
+  mem learn nr-stale-home --repo ~/src/foo --title "…" --symptom "…" --cause "…" --fix "…"
+
+Environment
+  MEMORY_RAW      archive root        (default ~/.local/share/agents/raw)
+  MEM_INDEX_DIR   index directory     (default ~/.local/share/agents/index)
+  MEM_DOCS        curated docs root   (fixture override; pair with MEM_INDEX_DIR)
+  MEM_EMBED_CMD   local embedder      (otherwise MEM_EMBED_KEY_FILE, a key file)
+  MEM_BIN         what the hooks call (default: mem)
+
+Exit status: 0 ok · 1 nothing found or refused · 2 usage or a broken store
+  A recall miss prints "nothing in the last Nd matching …" and still exits 0.
+
+Capture refuses credential-shaped text; --allow-secret only when it is a pattern.
+See also: man mem · skill://memory · docs/learnings/README.md
+"""
+
+
 def main(argv: list[str]) -> int:
+    # One curated page, not argparse's: the command set is large enough that
+    # the flat usage line, the positional list and the epilog each repeated it.
+    # `mem help <command>` keeps the per-command flags, which are argparse's.
+    if argv and argv[0] == "help":
+        if len(argv) == 1:
+            sys.stdout.write(HELP_PAGE)
+            return 0
+        argv = [argv[1], "--help"]
+    if argv and argv[0] in ("-h", "--help"):
+        sys.stdout.write(HELP_PAGE)
+        return 0
+    if not argv:
+        sys.stderr.write(HELP_PAGE)
+        return 2
     p = argparse.ArgumentParser(prog="mem", add_help=True, description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = p.add_subparsers(dest="cmd", required=True)
 

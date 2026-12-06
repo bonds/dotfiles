@@ -1,0 +1,266 @@
+.TH MEM 1 "2026-12-06" "mem" "User Commands"
+.SH NAME
+mem \- one memory store for every agent harness
+.SH SYNOPSIS
+.B mem
+.I command
+.RI [ args ]
+.br
+.B mem help
+.RI [ command ]
+.br
+.B man mem
+.SH DESCRIPTION
+.B mem
+is the neutral interface to a store that is itself made of files, so every
+harness (pi, omp, opencode, hermes, osaurus) reads and writes the same memory
+and no harness needs its own copy of the logic.
+.PP
+The design premise is that memory is a search problem, not a compression
+problem. The archive keeps every session verbatim; the index makes it cheap to
+search; the curated stores cache the answers worth not searching for again.
+A session that asks the past first costs milliseconds; a session that asks the
+user again costs their patience.
+.PP
+Search is closed loop: the agent queries the archive at the moment it is
+uncertain, not only when a hook injects context. The failure hook
+(\fBmem prior\fR) is the automatic case: it runs on a failed tool call,
+returns the fix a past session recorded, and stays silent when there is
+nothing to say.
+.SH THE STORES
+.TP
+.B ~/.local/share/agents/memory/inbox.md
+Agent conduct: a tool failed, the user corrected you, a rule was stated.
+One file, appended under a lock. Written by the hooks and by
+.BR "mem inbox add" .
+.TP
+.B "<repo>/docs/learnings/"
+Domain facts, one file per lesson, symptom / cause / fix. Written by
+.BR "mem learn" ;
+indexed at once, so the next session finds it without waiting for a rebuild.
+.TP
+.B ~/DECISIONS.md
+Settled choices and the alternatives they beat. Read by
+.BR "mem decisions" .
+.TP
+.B ~/.local/share/agents/raw/
+Every archived session, verbatim: one JSONL per session, one JSON per
+message. Immutable: the index is derived from it, never the reverse.
+.TP
+.B ~/.local/share/agents/index/
+The derived layer: \fIarchive.db\fR (turns, edges, session summaries, the
+\fIscent\fR FTS5 index over turn text and summaries), \fIsemantic.db\fR
+(quantised embeddings of turns and docs), and the hot-question cache.
+.PP
+The curated stores are harness-neutral. They are committed by
+.BR "mem store-commit" ;
+the archive is not part of it.
+.SH COMMANDS
+Commands are grouped by what a session is doing when it reaches for one.
+.SS Ask
+The closed loop. Start a new question here.
+.TP
+.B recall \fIwords\fR [\-\-days N] [\-\-limit N] [\-\-source S] [\-\-mode M] [\-\-json] [\-\-tokens N] [\-\-snippet N] [\-\-min\-score F] [\-\-include\-archive]
+Search the curated docs and every past session. Ranked FTS5 over the archive
+first, then the curated docs; the raw harness stores are the fallback for a
+session newer than the last ingest, and only those sessions are read.
+.B \-\-mode
+is \fIkeyword\fR (default), \fIsemantic\fR (vectors) or \fIhybrid\fR (fusion).
+.B \-\-source
+narrows to \fIall\fR, \fIarchive\fR, \fIdocs\fR, \fIpi\fR, \fIomp\fR,
+\fIopencode\fR or \fIhermes\fR.
+.B \-\-min\-score
+is the cosine floor for semantic hits (default 0.55; 0 keeps all).
+A miss prints \fInothing in the last Nd matching ...\fR.
+.TP
+.B query [\fIsql\fR] [\-\-limit N] [\-\-tokens N] [\-\-json]
+Read-only SQL over the archive index: \fIturns\fR, \fIsessions\fR,
+\fIedges\fR, \fIscent\fR, \fIdocs\fR, \fIdoc_sections\fR. One SELECT or WITH
+statement. With no SQL it prints the schema and examples. This answers what
+text search cannot: which sessions touched a path, where a command failed.
+.TP
+.B show \fIanchor\fR [\-\-all]
+Print one archived turn verbatim. The anchor is
+.IR "session://<harness>/<id>[#turn\-N]" .
+Without \fB#turn\-\fR it prints the first turns; \-\-all prints every turn.
+.TP
+.B why \fItarget\fR
+Trace a learning to its evidence, or a session anchor to the learnings that
+cite it.
+.TP
+.B prior [\fIfailure text\fR] [\-\-session S] [\-\-harness H] [\-\-json]
+What the archive already knows about a failure class: the fix a curated entry
+records, or the session that hit it. Exits 0 with no output when it knows
+nothing, so the hooks pay nothing for a miss.
+.TP
+.B hot [\-\-refresh] [\-\-json]
+The questions asked more than once, with their archive anchors. \-\-refresh
+rebuilds from the command edges first.
+.TP
+.B recheck [\-\-json] [\-\-notify] [\-\-no\-save]
+Is the archive actually used? A per-harness ratio, saved per run.
+.SS Capture
+At the moment it is learned, not at the end of the session.
+.TP
+.B learn \fIslug\fR \-\-title T \-\-symptom S \-\-cause C \-\-fix F [\-\-repo DIR] [\-\-see REF] [\-\-evidence ANCHOR] [\-\-force] [\-\-allow\-secret]
+Write one \fIdocs/learnings/\fR entry, add it to the index file, and index it
+immediately. \-\-evidence takes a session anchor and is repeatable.
+.TP
+.B inbox add \fIkind\fR \fItext\fR... [\-\-session S] [\-\-harness H] [\-\-allow\-secret] [\-\-allow\-dup]
+Append one candidate line. \fIkind\fR is a word such as \fIbash\fR,
+\fIcorrection\fR, \fIlearning\fR or \fInote\fR. With \-\-harness and
+\-\-session the line carries a resolvable anchor.
+.TP
+.B inbox show
+Print the inbox.
+.TP
+.B distill [\-\-stale\-days N] [\-\-no\-check] [\-\-json] [\-\-summary]
+Audit the inbox against AGENTS.md, DECISIONS.md and the skills; promote what
+is settled, flag what contradicts, drop what is already covered.
+.TP
+.B decisions
+Print \fI~/DECISIONS.md\fR.
+.SS Keep it fresh
+Local first, network last.
+.TP
+.B index [\-\-days N] [\-\-limit N] [\-\-docs\-only] [\-\-rebuild] [\-\-jobs N] [\-\-dry\-run]
+Build the archive database, the scent FTS5 index and the vectors,
+incrementally. \-\-rebuild is required to change embedding models.
+\-\-docs\-only embeds only the curated docs; the archive index is still built.
+.TP
+.B ingest [\fIharness\fR] [\-\-dry\-run]
+Pull new sessions from the harness stores into the archive. The harness is
+one of \fIpi\fR, \fIomp\fR, \fIopencode\fR, \fIhermes\fR, \fIosaurus\fR;
+without it, all of them.
+.TP
+.B nightly [\-\-budget USD] [\-\-no\-ingest] [\-\-no\-summarize] [\-\-no\-index] [\-\-no\-distill] [\-\-no\-commit] [\-\-dry\-run]
+The scheduled pass. Each stage can be skipped; the commit never pushes.
+.TP
+.B catchup [\-\-harness H] [\-\-no\-index] [\-\-no\-commit]
+Run the same pass for one harness, now.
+.TP
+.B summarize [\-\-harness H] [\-\-session S] [\-\-min\-age\-hours N] [\-\-limit N] [\-\-budget USD] [\-\-force] [\-\-jobs N] [\-\-dry\-run]
+Session summaries, budgeted, over the network. The summaries are indexed as
+their own class in the scent FTS, so a long session can outrank short turns.
+.TP
+.B principles [\-\-cluster\-only] [\-\-generate] [\-\-audit] [\-\-mark SLUG] [\-\-status S] [\-\-file F] ...
+Cluster summaries into principle proposals, and record a decision on one.
+.TP
+.B backfill\-evidence [\-\-dry\-run] [\-\-verbose] [\-\-window\-days N]
+Add Evidence anchors to learnings entries written before the write path
+recorded them.
+.SS Operate
+.TP
+.B brief [\-\-cwd DIR] [\-\-json]
+The block a session starts with: repo, the newest learnings, inbox and nightly
+state, and how to search the archive.
+.TP
+.B doctor [\-\-budget N] [\-\-json]
+Audit the always-loaded budget, the skills, and the references between them.
+.TP
+.B store\-commit [\-\-push] [\-\-message M]
+Commit the curated store. \-\-push pushes to the remote (TouchID).
+.TP
+.B mcp
+Serve the store over MCP on stdio, for a harness that speaks MCP.
+.TP
+.B help [\fIcommand\fR]
+The grouped help page, or one command's flags.
+.SH ENVIRONMENT
+.TP
+.B MEMORY_RAW
+Archive root. Default \fI~/.local/share/agents/raw\fR.
+.TP
+.B MEM_INDEX_DIR
+Index directory. Default \fI~/.local/share/agents/index\fR.
+.TP
+.B MEM_DOCS
+Curated docs root. A fixture override: pair it with MEM_INDEX_DIR, or the
+relabelled rows land in the real index.
+.TP
+.B MEM_EMBED_CMD
+A local embedder command. Otherwise the key in MEM_EMBED_KEY_FILE is used.
+.TP
+.B MEM_BIN
+The binary the hooks call. Default \fImem\fR.
+.PP
+The harness stores are found under \fI~/.local/share/{pi,omp,opencode,hermes,osaurus}\fR
+and can be redirected with \fIMEM_PI_SESSIONS\fR, \fIMEM_OMP_SESSIONS\fR,
+\fIMEM_OPENCODE_DB\fR, \fIMEM_HERMES_DB\fR and \fIMEM_OSAURUS_DB\fR.
+.SH FILES
+.TP
+.I ~/.local/share/agents/memory/inbox.md
+The inbox.
+.TP
+.I ~/DECISIONS.md
+Settled choices.
+.TP
+.I <repo>/docs/learnings/
+Domain lessons and their README index.
+.TP
+.I ~/.local/share/agents/state/
+The last nightly report, the recheck history, the distillation state.
+.SH EXIT STATUS
+.TP
+.B 0
+Success, including a search that found nothing.
+.TP
+.B 1
+Nothing to do, or a capture refused (a credential-shaped value, a duplicate).
+.TP
+.B 2
+Usage error, or a store that is missing or older than this program.
+.PP
+A recall miss is not an error: it prints \fInothing in the last Nd matching
+...\fR and exits 0.
+.SH EXAMPLES
+Search every past session, fusing text and vectors:
+.PP
+.nf
+.RS
+mem recall "flock across processes" --days 90 --mode hybrid
+.RE
+.fi
+.PP
+Ask a structural question text search cannot answer:
+.PP
+.nf
+.RS
+mem query "select session, ts, dst from edges where kind='error' and dst like '%EACCES%'"
+.RE
+.fi
+.PP
+Open the turn behind a hit:
+.PP
+.nf
+.RS
+mem show session://omp/01a2c9f4-7b1e-7c33-9a55-6d0f0e1b2c3d#turn-7
+.RE
+.fi
+.PP
+Record a lesson from the session that learned it:
+.PP
+.nf
+.RS
+mem learn nr-stale-home --repo ~/src/foo \\
+  --title "nr builds a stale HOME when a new tracked file already exists" \\
+  --symptom "the new file is missing under $HOME after nr" \\
+  --cause "the guard compares HEAD, not the files" \\
+  --fix "apply, then check the file exists under $HOME"
+.RE
+.fi
+.SH NOTES
+The inbox is plain text in a public repository, so capture refuses text that
+looks like a credential. \-\-allow\-secret is for a pattern, never a key.
+.PP
+Several harnesses write the inbox at once; every append takes an exclusive
+lock. Write it through
+.BR "mem inbox add" ,
+not with a shell redirect.
+.PP
+The archive is immutable. If the index is wrong, delete it and rebuild; never
+edit the log to make a query come out right.
+.SH SEE ALSO
+.BR man (1),
+the memory skill (\fIagent-skills/memory/SKILL.md\fR),
+and the learnings index (\fIdocs/learnings/README.md\fR).
