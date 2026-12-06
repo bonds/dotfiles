@@ -45,7 +45,9 @@ def bad(label: str, extra: str = "") -> None:
 tmp = pathlib.Path(tempfile.mkdtemp(prefix="hermes-hint-test-"))
 prior_file = tmp / "prior.json"
 mem = tmp / "mem"
-mem.write_text(f'#!/bin/sh\ncat "{prior_file}"\n')
+argv_file = tmp / "argv.txt"
+# The query is recorded too: "what did the plugin ask about" is half the contract.
+mem.write_text(f'#!/bin/sh\nprintf "%s\\n" "$@" > "{argv_file}"\ncat "{prior_file}"\n')
 mem.chmod(mem.stat().st_mode | stat.S_IEXEC)
 os.environ["MEM_BIN"] = str(mem)
 
@@ -122,10 +124,11 @@ out = transform('{"output": "fatal: unrecognized argument: --showuntrackedfiles"
 try:
     payload = json.loads(out)
     (ok("reads a JSON-string result") if "pass `-uall`" in payload["output"] else bad("no fix", payload["output"]))
+    asked = argv_file.read_text().splitlines()[1] if argv_file.exists() else ""
     (
-        ok("names the failure, not the envelope")
-        if '{"output"' not in payload["output"].split("A prior session")[0]
-        else bad("matched the JSON envelope", payload["output"][:120])
+        ok("asks about the failure line, not the envelope")
+        if "fatal: unrecognized argument" in asked and not asked.startswith("{")
+        else bad("asked with the JSON envelope", asked[:120])
     )
 except (TypeError, ValueError):
     bad("returns a JSON string for a JSON-string result", repr(out))
@@ -140,23 +143,24 @@ body = json.loads(out)["output"] if out else ""
 # --- gates ---------------------------------------------------------------
 reset()
 set_prior(fix())
-(transform("exit code 1", 1, tool="rg") is None and ok("skips a search tool's exit 1") or bad("asked about a search"))
-(transform("exit code 141", 141) is None and ok("skips a silent negative exit") or bad("asked about exit 141"))
-(transform("ok\n", 0) is None and ok("ignores a successful command") or bad("asked about a success"))
+ok("skips a search tool's exit 1") if transform("exit code 1", 1, tool="rg") is None else bad("asked about a search")
+ok("skips a silent negative exit") if transform("exit code 141", 141) is None else bad("asked about exit 141")
+ok("ignores a successful command") if transform("ok\n", 0) is None else bad("asked about a success")
 
 reset()
 set_prior(miss())
-(transform("fatal: something unknown\n") is None and ok("injects nothing when the archive is silent") or bad("injected a miss"))
+ok("injects nothing when the archive is silent") if transform("fatal: something unknown\n") is None else bad("injected a miss")
 
 reset()
 set_prior(fix())
 transform("fatal: unrecognized argument: --showuntrackedfiles\n")
-(transform("fatal: unrecognized argument: --showuntrackedfiles\n") is None and ok("one lookup per failure class") or bad("repeated the same hint"))
+ok("one lookup per failure class") if transform("fatal: unrecognized argument: --showuntrackedfiles\n") is None else bad("repeated the same hint")
 
 reset()
 set_prior(fix())
 answers = [transform(f"rg: unrecognized flag --nope{i}\n") for i in range(4)]
-(ok("caps injections per session", str(sum(1 for a in answers if a))) if sum(1 for a in answers if a) == 3 else bad("cap did not hold", str(answers)))
+injected = sum(1 for a in answers if a)
+(ok(f"caps injections per session ({injected})") if injected == 3 else bad("cap did not hold", str(injected)))
 
 reset()
 set_prior(fix())

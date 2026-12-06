@@ -46,8 +46,8 @@ function textOf(result) {
 		return result;
 	}
 	// A shell result nests its text twice: `{output: {exitCode, output}, content: [...]}`.
-	if (typeof result.output === "string") return result.output;
-	if (result.output && typeof result.output.output === "string") return result.output.output;
+	if (typeof result.output === "string") return textOf(result.output);
+	if (result.output && typeof result.output.output === "string") return textOf(result.output.output);
 	if (Array.isArray(result.content)) {
 		return result.content
 			.map((block) => (block && block.type === "text" && typeof block.text === "string" ? block.text : ""))

@@ -59,11 +59,12 @@ def _text(result: Any) -> str:
         for key in ("output", "stdout", "content", "text"):
             value = result.get(key)
             if isinstance(value, str):
-                return value
+                # A field can itself hold the JSON envelope (`{"output": "{\"output\": …}"}`).
+                return _text(value)
             if isinstance(value, dict):
                 inner = value.get("output") or value.get("stdout")
                 if isinstance(inner, str):
-                    return inner
+                    return _text(inner)
     return ""
 
 
