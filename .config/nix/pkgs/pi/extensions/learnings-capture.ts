@@ -41,6 +41,11 @@ const MEMORY_DIR = process.env.MEMORY_DIR ?? join(DATA_HOME, "agents", "memory")
 const INBOX = join(MEMORY_DIR, "inbox.md");
 const ROTATE_BYTES = 64 * 1024;
 const MAX_SIGNATURE = 140;
+// OMP is a pi fork and loads this same file, but its sessions are archived under
+// `omp`; PI_CONFIG_DIR is the one thing the two wrappers differ on (omp.nix sets
+// `.config/omp`, pi sets nothing). A wrong harness in an anchor is worse than
+// none: `mem show` would look in a directory the session is not in.
+const HARNESS = (process.env.PI_CONFIG_DIR ?? "").includes("omp") ? "omp" : "pi";
 
 const HEADER = `# Learnings inbox
 
@@ -199,9 +204,12 @@ async function record(
 
 	await mkdir(MEMORY_DIR, { recursive: true });
 	const sessionId = ctx.sessionManager.getSessionId();
-	const session = sessionId ? sessionId.slice(0, 8) : "unknown";
+	// The full id and the harness: this line is a pointer, and `mem why` follows
+	// it into the archive. The old eight-character prefix matched nothing, so a
+	// candidate could only be re-found by searching for its words again.
+	const anchor = sessionId ? ` — session://${HARNESS}/${sessionId}` : "";
 	const times = count > 1 ? ` x${count}` : "";
-	const line = `- [${stamp()}] \`${toolName}\`${times} — ${failure.display} — ${shortPath(ctx.cwd)} — session ${session} ${tag}\n`;
+	const line = `- [${stamp()}] \`${toolName}\`${times} — ${failure.display} — ${shortPath(ctx.cwd)}${anchor} ${tag}\n`;
 
 	// Append only the new line: `existing` is read to dedupe, not to rewrite.
 	const separator = existing.length > 0 ? (existing.endsWith("\n") ? "" : "\n") : `${HEADER}\n`;

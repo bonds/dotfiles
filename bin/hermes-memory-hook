@@ -98,7 +98,9 @@ def main() -> int:
     args = [str(MEM), "inbox", "add", inbox_kind(tool), text]
     session = payload.get("session_id")
     if session:
-        args += ["--session", str(session)[:8]]
+        # Full id plus the harness: the anchor resolves through `mem why` and
+        # `mem show`. Eight characters resolved nothing.
+        args += ["--harness", "hermes", "--session", str(session)]
     try:
         subprocess.run(args, timeout=5, capture_output=True, check=False)
     except Exception:

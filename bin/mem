@@ -12,12 +12,19 @@ and recallable from any other:
 
 Subcommands:
   mem learn <slug> --title T --symptom S --cause C --fix F [--repo DIR] [--allow-secret]
-  mem inbox add <kind> <text> [--session S] [--allow-secret]
+  mem inbox add <kind> <text> [--harness H --session S] [--allow-secret]
   mem inbox show
   mem distill [--json] [--stale-days N] [--no-check]
   mem recall <query> [--days N] [--limit N] [--tokens N] [--source pi|omp|opencode|hermes]
+  mem query [SQL] [--limit N]     read-only SQL over the archive index; no SQL prints the schema
+  mem index [--days N] [--docs-only] [--rebuild]
+  mem show session://<harness>/<id>[#turn-N]
   mem decisions
   mem help
+
+`recall` ranks through the archive index (FTS5 over turn text and session
+summaries); `query` answers what text search cannot — which sessions touched a
+path, where a command failed — and `show` opens the verbatim turn behind either.
 
 Capture refuses text that looks like a credential: the inbox is plain text in a
 public repo. Pass --allow-secret only when the value is a pattern, not a key.
@@ -151,7 +158,12 @@ def append_locked(line: str) -> bool:
 
 
 _STAMP_RE = re.compile(r"^- \[\d{4}-\d{2}-\d{2} \d{2}:\d{2}\]\s*")
-_SESSION_RE = re.compile(r"\s*—\s*~\s*—\s*session\s+\S+\s*$")
+# Session metadata, in either shape: `— ~ — session <id>` (a harness that could
+# not name itself) or the anchor `— session://<harness>/<id>`. Both are metadata,
+# and both must go or the same lesson captured twice never dedupes. Not anchored
+# to `$`: a capture hook appends its dedupe tag *after* the session, and the old
+# `$` meant hook lines never deduped across sessions at all.
+_SESSION_RE = re.compile(r"\s*—\s*(?:~\s*—\s*session\s+\S+|session://\S+|session\s+\S+)")
 _KIND_RE = re.compile(r"^[a-z-]+(?:\s+x\d+)?\s+—\s*", re.IGNORECASE)
 _WORD_RE = re.compile(r"[a-z0-9][a-z0-9.+-]*")
 
@@ -266,7 +278,14 @@ def cmd_inbox_add(args) -> int:
     refuse_secrets(text, getattr(args, "allow_secret", False), "this candidate")
     line = f"- [{now_stamp()}] {args.kind} — {text}"
     if args.session:
-        line += f" — ~ — session {args.session}"
+        harness = (getattr(args, "harness", None) or "").strip()
+        if harness:
+            # A resolvable pointer, not a dead end: `mem why session://…` opens
+            # the session and `mem show` the turn. The old form truncated the id
+            # to eight characters, which nothing could look up.
+            line += f" — session://{harness}/{args.session}"
+        else:
+            line += f" — ~ — session {args.session}"
     if not getattr(args, "allow_dup", False):
         signature = candidate_signature(line)
         for existing in inbox_candidates():
@@ -923,9 +942,17 @@ def cmd_recall(args) -> int:
     grouped: dict = {}
     for hit in hits:
         grouped.setdefault((hit["source"], hit["session"]), []).append(hit)
+
+    def rank_key(hit: dict) -> tuple:
+        # A session's summary leads: it is the episode's index entry, and with a
+        # plain score sort the turns it summarises (newer, so the recency
+        # tiebreak wins) crowded it out of the two-hit cap — the stage paid for
+        # a summary that recall then never showed.
+        return (hit.get("role") == "summary", hit.get("score", 0), hit["when"])
+
     hits = []
     for group in grouped.values():
-        group.sort(key=lambda h: (h.get("score", 0), h["when"]), reverse=True)
+        group.sort(key=rank_key, reverse=True)
         hits.extend(group[:2])
 
     # Curated first, transcripts second. Sorting the two together by date would
@@ -933,9 +960,9 @@ def cmd_recall(args) -> int:
     # which inverts the point: the distilled answer is the answer, the session is
     # its evidence.
     curated = sorted((h for h in hits if h["source"].startswith("docs/")),
-                     key=lambda h: (h.get("score", 0), h["when"]), reverse=True)
+                     key=rank_key, reverse=True)
     evidence = sorted((h for h in hits if not h["source"].startswith("docs/")),
-                      key=lambda h: (h.get("score", 0), h["when"]), reverse=True)
+                      key=rank_key, reverse=True)
 
     ordered = curated + evidence
     if args.json:
@@ -958,6 +985,11 @@ def cmd_recall(args) -> int:
         for h in group[:cap]:
             role = f" ({h['role']})" if h.get("role") else ""
             head = f"{h['when'][:16]:16}  {h['source']:16}  {str(h['session'])[:38]:38}{role}"
+            # The anchor is what makes a hit checkable: `mem show <anchor>` prints
+            # the verbatim turn, so a summary or a snippet is one hop from its
+            # evidence instead of a session id to search again.
+            if h.get("anchor"):
+                head += f"  {h['anchor']}"
             body = f"    {h['text']}"
             cost = (len(head) + len(body)) // 4 + 1
             if budget and spent + cost > budget and spent:
@@ -2286,8 +2318,16 @@ def archive_session_ids() -> list:
     return sorted(p.parent.name for p in RAW_DIR.glob("sessions/*/*/*/*/session.json"))
 
 
-def recall_archive(words, days, limit) -> list:
-    """Search the archived messages, then resolve them to sessions and turns."""
+def recall_archive(words, days, limit) -> list[dict]:
+    """Search the archived messages, then resolve them to sessions and turns.
+
+    Ranked FTS5 first (archive.db); the rg scan below is the fallback for a
+    machine that has ingested but not indexed, and it is the old contract —
+    every word, in message order, no ranking.
+    """
+    ranked = scent_hits(words, days, limit)
+    if ranked is not None:
+        return ranked
     if not _MESSAGES.is_dir():
         return []
     pattern = "|".join(re.escape(w) for w in words)
@@ -2458,6 +2498,10 @@ def show_anchor(anchor: str) -> int:
 
 INDEX_DIR = pathlib.Path(os.environ.get("MEM_INDEX_DIR") or RAW_DIR.parent / "index")
 INDEX_DB = INDEX_DIR / "semantic.db"
+# The structural half of the same derived layer: sessions, turns, edges and an
+# FTS5 table over the turn text. Local and rebuildable, so it lives next to the
+# vectors rather than inside the archive's git repo.
+ARCHIVE_DB = INDEX_DIR / "archive.db"
 EMBED_MODEL = os.environ.get("MEM_EMBED_MODEL", "BAAI/bge-m3")
 EMBED_URL = os.environ.get("MEM_EMBED_URL", "https://api.deepinfra.com/v1/openai/embeddings")
 EMBED_BATCH = 64
@@ -2690,6 +2734,12 @@ def index_units(days: int = INDEX_DAYS):
 
 
 def cmd_index(args) -> int:
+    # The structural view first: it is local, needs no embedder, and is what
+    # `mem query` and the ranked recall path read. A machine with no key still
+    # gets the whole L1 layer.
+    archive = index_archive(dry_run=getattr(args, "dry_run", False))
+    print(f"mem: archive.db {archive['sessions']} session(s), {archive['turns']} turn(s), "
+          f"{archive['summaries']} summary(ies), {archive['skipped']} unchanged", flush=True)
     units = list(index_units(getattr(args, "days", INDEX_DAYS)))
     if getattr(args, "docs_only", False):
         units = [u for u in units if u["kind"] == "doc"]
@@ -2792,8 +2842,8 @@ def semantic_hits(query: str, days: int, limit: int, min_score: float = SEMANTIC
     query_vec = unpack_vector(pack_vector(vectors[0]))
     cutoff = (dt.datetime.now() - dt.timedelta(days=days)).isoformat()[:19]
     scored = []
-    for kind, ref, harness, when, role, text, blob in con.execute(
-        "select kind, ref, harness, when_, role, text, vec from vec"
+    for key, kind, ref, harness, when, role, text, blob in con.execute(
+        "select key, kind, ref, harness, when_, role, text, vec from vec"
     ):
         if when and when[:19] < cutoff:
             continue
@@ -2801,7 +2851,7 @@ def semantic_hits(query: str, days: int, limit: int, min_score: float = SEMANTIC
         if len(vec) != len(query_vec):
             continue
         score = dot(query_vec, vec)
-        scored.append((score, kind, ref, harness, when, role, text))
+        scored.append((score, kind, ref, harness, when, role, text, key))
     scored.sort(reverse=True)
     # Curated docs and transcripts share a score scale but not a distribution: a
     # 3 KB learnings entry is a long, diffuse vector, so its best match sits
@@ -2828,15 +2878,21 @@ def semantic_hits(query: str, days: int, limit: int, min_score: float = SEMANTIC
     docs = docs[:limit]
     turns = turns[: max(limit * 4, 12)]
     hits = []
-    for score, kind, ref, harness, when, role, text in docs + turns:
+    for score, kind, ref, harness, when, role, text, key in docs + turns:
         if not text:
             continue
         if kind == "doc":
             source = f"docs/{harness}"
             session = ref
+            anchor = ""
         else:
             source = f"archive/{harness}"
             session = ref
+            # The vector key is `turn:<harness>/<session>/<i>`, so the anchor
+            # costs no extra column and every hit is one hop from its verbatim
+            # turn instead of a session id the reader has to search again.
+            turn = key.rsplit("/", 1)[-1] if key.startswith("turn:") else ""
+            anchor = f"session://{harness}/{ref}" + (f"#turn-{turn}" if turn else "")
         hits.append(
             {
                 "when": when or "",
@@ -2845,6 +2901,7 @@ def semantic_hits(query: str, days: int, limit: int, min_score: float = SEMANTIC
                 "role": role or "",
                 "text": " ".join(text.split())[:snippet],
                 "score": round(score, 4),
+                "anchor": anchor,
             }
         )
     return hits
@@ -2920,6 +2977,26 @@ MCP_TOOLS = [
         "description": "List the curated domain lessons in ~/docs/learnings: date, slug and title.",
         "inputSchema": {"type": "object", "properties": {}},
     },
+    {
+        "name": "query",
+        "description": (
+            "Run one read-only SELECT/WITH statement over the archive index: "
+            "sessions(harness, session, started, ended, cwd, turns, models, summary), "
+            "turns(harness, session, i, ts, role, digest, text), "
+            "edges(harness, session, i, ts, kind, dst) with kind file|command|error, "
+            "scent (FTS5: where scent match 'words'). Use it for what text search cannot "
+            "answer — which sessions touched a path, where a command failed, which repos "
+            "were active in a date range. Then `show` an anchor for the verbatim turn."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "sql": {"type": "string", "description": "one SELECT or WITH statement"},
+                "limit": {"type": "integer", "description": "rows (default 50)"},
+            },
+            "required": ["sql"],
+        },
+    },
 ]
 
 
@@ -2943,7 +3020,8 @@ def mcp_recall(arguments: dict) -> str:
     for group, cap in ((curated, limit), (evidence, limit * 2)):
         for h in group[:cap]:
             role = f" ({h['role']})" if h.get("role") else ""
-            lines.append(f"{h['when'][:16]}  {h['source']}  {h['session']}{role}")
+            anchor = f"  {h['anchor']}" if h.get("anchor") else ""
+            lines.append(f"{h['when'][:16]}  {h['source']}  {h['session']}{role}{anchor}")
             lines.append(f"    {h['text']}")
     if not lines:
         return f"Nothing matching {' '.join(words)}."
@@ -2965,7 +3043,7 @@ def mcp_learnings(_arguments: dict) -> str:
 
 
 def mcp_call(name: str, arguments: dict) -> dict:
-    handler = {"recall": mcp_recall, "learnings": mcp_learnings}.get(name)
+    handler = {"recall": mcp_recall, "learnings": mcp_learnings, "query": mcp_query}.get(name)
     try:
         if name == "show":
             text = anchor_text(str(arguments.get("anchor") or ""))
@@ -3365,6 +3443,347 @@ def cmd_summarize(args) -> int:
     print(f"mem: summarized {done} session(s), {skipped} up to date, {declined} declined, "
           f"spent ${spent:.4f}" + (f", {failed} failed" if failed else ""), flush=True)
     return 1 if failed else 0
+
+
+# ------------------------------------------------------------ archive.db --
+#
+# The event log (raw/) is the system of record and it was unindexed: `recall` had
+# to rg every message file and then require every query word, so it could not
+# rank and could not tell "nothing here" from "something close". This is the L1
+# view over that log — one derived SQLite database, rebuildable from raw/ at any
+# time:
+#
+#   sessions  one row per session, with the digest that decides staleness
+#   turns     one row per turn, its text capped at SCENT_CHARS
+#   edges     the file/command/error entities extract_edges already derives
+#   scent     FTS5 over turn text and session summaries, BM25-ranked
+#
+# Verbatim stays in raw/, one hop away with `mem show session://…`. That split is
+# the design: the index holds what a search needs and no more, so it rebuilds
+# every night and answers in one statement, and it never becomes the only copy
+# of anything. A session summary is indexed as the episode's scent — the thing
+# the summarize stage was paying for and nothing was reading.
+
+SCENT_CHARS = MESSAGE_CHARS
+SCHEMA = """
+create table if not exists sessions (
+  harness text not null, session text not null, started text, ended text,
+  cwd text, turns integer, models text, summary text, summary_digest text,
+  built text, primary key (harness, session));
+create table if not exists turns (
+  harness text not null, session text not null, i integer, ts text, role text,
+  digest text, text text, primary key (harness, session, i));
+create table if not exists edges (
+  harness text, session text, i integer, ts text, kind text, dst text);
+create index if not exists edges_dst on edges (dst);
+create index if not exists edges_kind on edges (kind);
+create virtual table if not exists scent using fts5(
+  harness unindexed, session unindexed, kind unindexed, i unindexed, ts unindexed,
+  text, tokenize='porter unicode61');
+create table if not exists meta (k text primary key, v text);
+"""
+
+
+def open_archive(create: bool = False) -> sqlite3.Connection | None:
+    if not ARCHIVE_DB.exists():
+        if not create:
+            return None
+        ARCHIVE_DB.parent.mkdir(parents=True, exist_ok=True)
+    con = sqlite3.connect(ARCHIVE_DB, timeout=30)
+    con.row_factory = sqlite3.Row
+    if create:
+        # WAL so a recall during the nightly rebuild reads the last committed
+        # state instead of blocking behind it.
+        con.execute("pragma journal_mode=wal")
+        con.executescript(SCHEMA)
+        con.commit()
+    return con
+
+
+def session_summary(harness: str, session: str) -> tuple[str, str]:
+    """(body, source digest) of a session's summary. A decline is an absence."""
+    path = SUMMARIES / harness / f"{session}.md"
+    if not path.exists():
+        return "", ""
+    try:
+        text = path.read_text(errors="replace")
+    except OSError:
+        return "", ""
+    rest = text[3:] if text.startswith("---") else text
+    meta, _, body = rest.partition("---")
+    if "declined: true" in meta:
+        return "", ""
+    return body.strip(), stored_digest(path)
+
+
+def index_archive(dry_run: bool = False) -> dict:
+    """Rebuild archive.db from raw/, skipping sessions that have not changed.
+
+    Incremental by session, not by turn: turns are append-only, so a session
+    whose turns.jsonl and summary are byte-identical to the last build needs no
+    work, and the nightly pass stays proportional to what was actually used.
+    """
+    stats = {"sessions": 0, "turns": 0, "skipped": 0, "summaries": 0}
+    con = None if dry_run else open_archive(create=True)
+    for manifest_file in sorted(RAW_DIR.glob("sessions/*/*/*/*/session.json")):
+        folder = manifest_file.parent
+        turns_file = folder / "turns.jsonl"
+        if not turns_file.exists():
+            continue
+        harness = manifest_file.parts[-5]
+        session = folder.name
+        try:
+            manifest = json.loads(manifest_file.read_text())
+            raw_turns = turns_file.read_bytes()
+        except (OSError, ValueError):
+            continue
+        summary, summary_digest = session_summary(harness, session)
+        stamp = f"{hashlib.sha256(raw_turns).hexdigest()}:{summary_digest}"
+        if con is not None:
+            row = con.execute("select built from sessions where harness=? and session=?",
+                              (harness, session)).fetchone()
+            if row and row["built"] == stamp:
+                stats["skipped"] += 1
+                continue
+        if dry_run:
+            stats["sessions"] += 1
+            continue
+        # Keyed by turn number, not appended: two osaurus sessions re-ingested
+        # turn 0, and the archive's contract is one row per (session, i). Last
+        # occurrence wins, because a later line is the re-ingested truth.
+        rows = {}
+        for line in raw_turns.decode("utf-8", "replace").splitlines():
+            if not line.strip():
+                continue
+            try:
+                turn = json.loads(line)
+            except ValueError:
+                continue
+            digest = turn.get("msg") or ""
+            rows[turn.get("i")] = (harness, session, turn.get("i"), turn.get("ts") or "",
+                                   turn.get("role") or "", digest,
+                                   turn_text(digest)[:SCENT_CHARS])
+        rows = list(rows.values())
+        edges = []
+        try:
+            for line in (folder / "edges.jsonl").read_text().splitlines():
+                if not line.strip():
+                    continue
+                edge = json.loads(line)
+                edges.append((harness, session, edge.get("turn"), edge.get("ts") or "",
+                              edge.get("kind") or "", edge.get("dst") or ""))
+        except (OSError, ValueError):
+            pass
+        con.execute("delete from turns where harness=? and session=?", (harness, session))
+        con.execute("delete from edges where harness=? and session=?", (harness, session))
+        con.execute("delete from scent where harness=? and session=?", (harness, session))
+        con.executemany("insert into turns (harness, session, i, ts, role, digest, text) "
+                        "values (?,?,?,?,?,?,?)", rows)
+        con.executemany("insert into edges (harness, session, i, ts, kind, dst) "
+                        "values (?,?,?,?,?,?)", edges)
+        con.executemany(
+            "insert into scent (harness, session, kind, i, ts, text) values (?,?,?,?,?,?)",
+            [(h, s, "turn", i, ts, text) for h, s, i, ts, _role, _digest, text in rows
+             if text.strip()])
+        if summary:
+            con.execute("insert into scent (harness, session, kind, i, ts, text) "
+                        "values (?,?,?,?,?,?)",
+                        (harness, session, "summary", -1,
+                         (rows[0][3] if rows else str(manifest.get("started") or "")), summary))
+            stats["summaries"] += 1
+        con.execute(
+            "insert or replace into sessions (harness, session, started, ended, cwd, turns, "
+            "models, summary, summary_digest, built) values (?,?,?,?,?,?,?,?,?,?)",
+            (harness, session, str(manifest.get("started") or ""),
+             str(manifest.get("ended") or ""), str(manifest.get("cwd") or ""), len(rows),
+             ",".join(manifest.get("models") or []), summary, summary_digest, stamp))
+        con.commit()
+        stats["sessions"] += 1
+        stats["turns"] += len(rows)
+    if con is not None:
+        con.execute("insert or replace into meta (k, v) values ('built', ?)",
+                    (dt.datetime.now().isoformat(timespec="seconds"),))
+        con.commit()
+        con.close()
+    return stats
+
+
+def _fts_query(words: list[str]) -> str:
+    """OR of the quoted words, because BM25 is the ranker.
+
+    The old archive path required every word (`_matches`), so a query a person
+    would actually type returned nothing while a near-miss returned plausible
+    neighbours with no way to tell which had happened. Scent is a partial match
+    that leads somewhere; exactness belongs in `mem show`.
+    """
+    return " OR ".join('"' + w.replace('"', '""') + '"' for w in words)
+
+
+def scent_hits(words: list[str], days: int, limit: int) -> list[dict] | None:
+    """Ranked FTS5 hits over the archive, or None when there is no index.
+
+    Summaries are budgeted separately from turns and emitted first, for the same
+    reason the vector index separates docs from turns: 61k short turns outrank
+    1k long summaries on any BM25 scale, so a global top-N returned no summary
+    at all — the episode index the summarize stage exists to produce. Measured
+    on "minecraft server": 10 summaries mention it and none reached the top 60
+    rows until the classes were split.
+    """
+    con = open_archive()
+    if con is None:
+        return None
+
+    def rank(kind: str, cap: int) -> list:
+        try:
+            return con.execute(
+                "select harness, session, kind, i, ts, "
+                "snippet(scent, 5, '…', '…', '…', 18) as snip, bm25(scent) as rank "
+                "from scent where scent match ? and kind = ? order by rank limit ?",
+                (_fts_query(words), kind, cap)).fetchall()
+        except sqlite3.OperationalError:
+            return []
+
+    try:
+        rows = rank("summary", max(limit, 3)) + rank("turn", max(limit * 4, 12))
+    finally:
+        con.close()
+    cutoff = (dt.datetime.now() - dt.timedelta(days=days)).isoformat()[:19]
+    hits = []
+    for row in rows:
+        when = row["ts"] or ""
+        if days and when and when[:19] < cutoff:
+            continue
+        anchor = f"session://{row['harness']}/{row['session']}"
+        episode = row["kind"] == "summary"
+        if not episode and row["i"] is not None:
+            anchor += f"#turn-{row['i']}"
+        hits.append({
+            "when": when,
+            "source": f"archive/{row['harness']}",
+            "session": row["session"],
+            "role": "summary" if episode else "",
+            "text": " ".join((row["snip"] or "").split())[:SNIPPET_CHARS],
+            # bm25() is negative and lower-is-better; flip it so every hit in
+            # `recall` sorts the same way (higher score first). Not rounded to
+            # 4 places: on a small corpus bm25 differences are ~1e-6, and
+            # collapsing them would let the display's recency tiebreak
+            # overrule the ranking.
+            "score": -row["rank"],
+            "anchor": anchor,
+        })
+    return hits
+
+
+QUERY_SCHEMA = """\
+mem query — read-only SQL over the archive index (`mem index` builds it).
+
+  sessions(harness, session, started, ended, cwd, turns, models, summary)
+  turns(harness, session, i, ts, role, digest, text)
+  edges(harness, session, i, ts, kind, dst)     kind: file | command | error
+  scent(harness, session, kind, i, ts, text)    FTS5; query with `where scent match '…'`
+
+Answers that `recall` cannot:
+
+  -- every session where a build failed, newest first
+  select session, ts, dst from edges where kind='error' and dst like '%xcodebuild%'
+   order by ts desc limit 20;
+
+  -- which repos did I actually work in last month
+  select cwd, count(*) from sessions where started > date('now','-30 day')
+   group by cwd order by 2 desc;
+
+  -- the episode summaries for one harness
+  select session, summary from sessions where harness='pi' and summary != '' limit 5;
+
+Verbatim turns are one hop away: `mem show session://<harness>/<session>#turn-N`.
+"""
+
+
+def check_sql(sql: str) -> str:
+    """The statement, judged with literals and comments removed.
+
+    `where dst like '%delete%'` is a SELECT, and a naive keyword scan would
+    refuse it; conversely the scrub is what makes "one statement" decidable.
+    Raises ValueError so the MCP server can answer the model with an error
+    instead of exiting.
+    """
+    sql = " ".join(sql.split()).strip().rstrip(";").strip()
+    if not sql:
+        raise ValueError("query needs a SELECT statement")
+    scrub = re.sub(r"'(?:[^']|'')*'|\"[^\"]*\"|`[^`]*`|--[^\n]*|/\*.*?\*/", " ",
+                   sql, flags=re.S)
+    if ";" in scrub:
+        raise ValueError("query takes one statement")
+    if not re.match(r"(?is)^\s*(select|with)\b", scrub):
+        raise ValueError("query is read-only: SELECT or WITH only")
+    if re.search(r"(?is)\b(attach|detach|pragma|insert|update|delete|drop|create|"
+                 r"replace|vacuum|reindex|alter)\b", scrub):
+        raise ValueError("query is read-only: that keyword is not allowed")
+    if not ARCHIVE_DB.exists():
+        raise ValueError("no archive index yet — run `mem index` (or `mem catchup`)")
+    return sql
+
+
+def archive_sql(sql: str, limit: int) -> list[dict]:
+    """Rows as dicts, from a read-only connection that cannot write at all."""
+    sql = check_sql(sql)
+    con = sqlite3.connect(f"file:{ARCHIVE_DB}?mode=ro", uri=True, timeout=30)
+    con.row_factory = sqlite3.Row
+    con.execute("pragma query_only=1")
+    try:
+        return [dict(row) for row in con.execute(sql).fetchmany(limit)]
+    except sqlite3.Error as exc:
+        raise ValueError(f"query failed: {exc}") from exc
+    finally:
+        con.close()
+
+
+def mcp_query(arguments: dict) -> str:
+    sql = str(arguments.get("sql") or "")
+    limit = int(arguments.get("limit") or 50)
+    rows = archive_sql(sql, limit)
+    if not rows:
+        return "No rows."
+    head = "\t".join(rows[0])
+    body = "\n".join("\t".join("" if v is None else str(v) for v in row.values())
+                     for row in rows)
+    return f"{head}\n{body}\n\n({len(rows)} row(s); verbatim turns: mem show session://…)"[:8000]
+
+
+def cmd_query(args) -> int:
+    if not (args.sql or []):
+        print(QUERY_SCHEMA)
+        return 0
+    try:
+        sql = check_sql(" ".join(args.sql))
+        rows = archive_sql(sql, args.limit + 1)
+    except ValueError as exc:
+        die(str(exc), 2)
+    more = len(rows) > args.limit
+    rows = rows[: args.limit]
+    if args.json:
+        print(json.dumps(rows, indent=2))
+        return 0
+    if not rows:
+        print("mem: no rows")
+        return 0
+    print("\t".join(rows[0].keys()))
+    budget = getattr(args, "tokens", 2000)
+    spent = 0
+    for number, row in enumerate(rows):
+        line = "\t".join("" if value is None else
+                         str(value).replace("\t", " ").replace("\n", " ")
+                         for value in row.values())
+        cost = len(line) // 4 + 1
+        if budget and spent + cost > budget and spent:
+            print(f"… {len(rows) - number} row(s) over the {budget}-token budget "
+                  f"(raise with --tokens)")
+            break
+        spent += cost
+        print(line)
+    if more:
+        print(f"… more rows (raise --limit, currently {args.limit})")
+    return 0
 
 
 # ------------------------------------------------------------- principles --
@@ -4015,6 +4434,39 @@ def cmd_doctor(args) -> int:
     findings.append(("warn" if drifted else "ok", "freshness",
                      f"{drifted} summary(ies) behind their session" if drifted
                      else "summaries match their sessions"))
+
+    # The derived views are only as good as their last build: recall ranks from
+    # archive.db, so an index behind the archive answers yesterday's question
+    # today. Judge it by coverage of the archive and by the build stamp, not by
+    # the clock alone — a quiet week rebuilds nothing and is still healthy.
+    if ARCHIVE_DB.exists():
+        con = open_archive()
+        try:
+            indexed = con.execute("select count(*) from sessions").fetchone()[0]
+            turns = con.execute("select count(*) from turns").fetchone()[0]
+            edges = con.execute("select count(*) from edges").fetchone()[0]
+            built = dict(con.execute("select k, v from meta")).get("built") or ""
+        finally:
+            con.close()
+        archived = sum(1 for _ in RAW_DIR.glob("sessions/*/*/*/*/session.json"))
+        try:
+            built_age = (now - dt.datetime.fromisoformat(built)).days
+        except ValueError:
+            built_age = None
+        detail = f"{indexed} session(s), {turns} turn(s), {edges} edge(s)"
+        if indexed < archived:
+            findings.append(("warn", "freshness",
+                             f"archive index behind: {detail} for {archived} archived — "
+                             "run `mem index`"))
+        elif built_age is None or built_age > 3:
+            findings.append(("warn", "freshness",
+                             f"archive index {detail}, built {built[:10] or 'never'}"))
+        else:
+            findings.append(("ok", "freshness", f"archive index {detail}"))
+    else:
+        findings.append(("warn", "freshness",
+                         "archive index missing — run `mem index` "
+                         "(recall falls back to the unranked rg scan)"))
 
     learn_root = HOME / "docs" / "learnings"
     index_file = learn_root / "README.md"
@@ -4920,6 +5372,8 @@ def main(argv: list[str]) -> int:
     add.add_argument("kind", help="bash, correction, learning, note, …")
     add.add_argument("text", nargs="+")
     add.add_argument("--session")
+    add.add_argument("--harness", choices=["pi", "omp", "opencode", "hermes", "osaurus"],
+                     help="with --session: write a resolvable session://<harness>/<id> anchor")
     add.add_argument("--allow-secret", action="store_true",
                      help="store text that looks like a credential (it is a pattern, not a key)")
     add.add_argument("--allow-dup", action="store_true",
@@ -4956,15 +5410,23 @@ def main(argv: list[str]) -> int:
                         help="also search docs/archive (abandoned approaches)")
     recall.set_defaults(fn=cmd_recall)
 
-    idx = sub.add_parser("index", help="embed the archive and curated docs for semantic recall")
-    idx.add_argument("--days", type=int, default=INDEX_DAYS, help=f"only index turns newer than this (default {INDEX_DAYS})")
+    idx = sub.add_parser("index", help="build the archive index (FTS5 + edges) and embed for semantic recall")
+    idx.add_argument("--days", type=int, default=INDEX_DAYS, help=f"only embed turns newer than this (default {INDEX_DAYS})")
     idx.add_argument("--limit", type=int, default=0, help="embed at most this many units (0 = all)")
-    idx.add_argument("--docs-only", action="store_true", help="skip the archive turns")
+    idx.add_argument("--docs-only", action="store_true", help="embed only the curated docs (the archive index is still built)")
     idx.add_argument("--rebuild", action="store_true", help="discard the index first (required to change models)")
     idx.add_argument("--jobs", type=int, default=EMBED_JOBS,
                      help=f"concurrent embed requests (default {EMBED_JOBS})")
     idx.add_argument("--dry-run", action="store_true", help="report what would be embedded")
     idx.set_defaults(fn=cmd_index)
+
+    qry = sub.add_parser("query", help="run read-only SQL over the archive index")
+    qry.add_argument("sql", nargs="*", help="one SELECT/WITH statement (no argument prints the schema)")
+    qry.add_argument("--limit", type=int, default=100, help="rows to return (default 100)")
+    qry.add_argument("--tokens", type=int, default=2000,
+                     help="output budget in tokens, 0 for no cap (default 2000)")
+    qry.add_argument("--json", action="store_true", help="emit records instead of TSV")
+    qry.set_defaults(fn=cmd_query)
 
     ing = sub.add_parser("ingest", help="copy a harness's sessions into the archive")
     ing.add_argument("harness", nargs="?", default="pi", choices=["pi", "omp", "opencode", "hermes", "osaurus"])

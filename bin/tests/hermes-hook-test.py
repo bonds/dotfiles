@@ -141,7 +141,10 @@ def main() -> int:
         if calls:
             argv = calls[0].split()
             check("e2e: kind is the tool", argv[2], "terminal")
-            check("e2e: session tag", argv[-1], "abcdef01")
+            # Full id plus the harness: the line becomes a `session://` anchor
+            # that `mem why` can resolve. Eight characters resolved nothing.
+            check("e2e: session tag", argv[-1], "abcdef0123")
+            check("e2e: harness named", argv[-4:-2], ["--harness", "hermes"])
             check("e2e: detail carried", "command not found" in calls[0], True)
 
     for line in failures:

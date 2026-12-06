@@ -20,7 +20,9 @@ mem inbox show · mem distill                            # read / promote
 mem learn nix-flock --title … --symptom … --cause … --fix …
 mem recall "flock" --days 30 --source pi                # past sessions, all harnesses
 mem recall "holds a file across processes" --mode hybrid  # vectors + keywords
-mem index                                               # embed the archive (nightly too)
+mem query "select session, ts from edges where kind='error' and dst like '%xcodebuild%'"
+mem show session://pi/01a247e7-…#turn-12                 # the verbatim turn behind a hit
+mem index                                               # rebuild archive.db + vectors (nightly too)
 mem store-commit [--push]                               # commit the curated store
 mem principles --mark <slug> promoted:<path>            # close out a proposal
 mem decisions                                           # ~/DECISIONS.md
@@ -29,6 +31,8 @@ mem decisions                                           # ~/DECISIONS.md
 `mem recall` searches pi's and OMP's JSONL sessions, opencode's SQLite and
 hermes' SQLite in one query — use it before re-deriving something you may have already worked
 out. `--source pi|omp|opencode|hermes|all`, `--days`, `--limit`, `--tokens`.
+Every archive hit prints its anchor (`session://<harness>/<id>#turn-N`), which
+`mem show` resolves to the verbatim turn — a snippet is a pointer, not evidence.
 
 ## Three guards on the write and read paths
 
@@ -54,13 +58,60 @@ emits records.
 answer lands in a model's context, so it reports how many hits it dropped rather
 than silently printing 30k tokens of transcript.
 
+## The archive index (L1 over the log)
+
+`raw/` is the system of record and it is lossless; `~/.local/share/agents/index/archive.db`
+is the derived view `mem recall` ranks from and `mem query` reads. Both are
+rebuildable, and both are outside the archive's git repo because they are derived.
+
+| Table | Holds |
+|---|---|
+| `sessions` | harness, session, started/ended, cwd, turns, models, summary |
+| `turns` | one row per turn: `i`, `ts`, `role`, `digest`, text capped at 1.4 KB |
+| `edges` | the file/command/error entities ingest already derives, per turn |
+| `scent` | FTS5 over turn text **and** session summaries, BM25-ranked |
+
+`mem query` is the closed loop the index exists for — one read-only SELECT or
+WITH, no ATTACH/PRAGMA/DML, a row cap and a token budget:
+
+```bash
+mem query "select session, ts, dst from edges where kind='error' and dst like '%codesign%' order by ts desc"
+mem query "select cwd, count(*) n from sessions where started > date('now','-30 day') group by cwd order by n desc"
+mem query          # prints the schema and examples
+```
+
+`recall --source archive` now goes through `scent` (FTS5, BM25): a **partial**
+match ranks, which is the difference between scent and a gate. The old path
+required every word and had no ranking, so a query a person would type returned
+nothing while a near-miss returned plausible neighbours with no way to tell the
+two apart. `rg` is still the fallback when `archive.db` is missing, and it keeps
+the old every-word contract.
+
+Rebuild cost is per session, not per turn: `index_archive` stores a digest of
+`turns.jsonl` plus the summary, so only sessions that changed are re-read. The
+nightly `index` stage builds it before embedding, and needs no embedder to do so.
+
+**A summary is an index entry, not an answer.** `mem summarize` spends a model
+call per session, and the archive indexes the result as the episode's scent
+(`kind='summary'` in `scent`, anchored to the session). That is the whole job it
+was given: the raw turn is still one hop away with `mem show`, and a summary that
+contradicts its log is corrected by the log. Do not treat a summary as evidence.
+
+**Capture writes an anchor, not a truncated id.** Every hook puts
+`session://<harness>/<full-id>` in the inbox line (`mem inbox add --harness H
+--session S`), so `mem why` opens the session a candidate came from instead of
+re-searching for its words. The old line kept eight characters, which named
+nothing in the archive — a pointer that cannot resolve is worse than no pointer,
+because it looks checkable.
+
 ## Semantic recall
 
 `--mode keyword|semantic|hybrid` (default keyword). `semantic` embeds the query
 and scans vectors; `hybrid` fuses both rankings (reciprocal rank fusion), which
 is what to use when you have the vocabulary wrong — "the thing that holds a file
 across processes" finds the `flock` session that never says "lock". Keyword
-search requires **every** word, in the archive as well as the stores.
+search over the **stores** (a harness's live session files) still requires every
+word; over the **archive** it is FTS5 and a partial match ranks.
 
 `--min-score` (default 0.55) is the cosine floor, and nothing more than 0.06
 below the best hit of its class survives it either, capped at 0.64 — bge-m3
@@ -94,13 +145,16 @@ the thresholds or `mem index` — and add a case whenever a lesson turns out to 
 one a future session will ask about. A failing case is the measurement, not a
 prompt to reword the question.
 
-`mem index` builds it: one row per archived turn plus one per curated doc, in
+`mem index` builds both views: `archive.db` (above, local, no key needed) and the
+vector index — one row per archived turn plus one per curated doc, in
 `~/.local/share/agents/index/semantic.db` — outside the archive's git repo,
 because it is derived data and can always be rebuilt. Incremental (unchanged
 text is skipped) and run by `mem nightly` after ingest (`--no-index` opts out).
 It covers `--days` 90 by default (recall's own default is 30), skips messages
 shorter than 60 characters because they embed close to every query, and keeps
 vectors as int8: 22k units is 44 MB, a cold build is ~3 minutes at 4 jobs.
+`mem doctor` warns when `archive.db` is missing or behind the archive, because a
+recall that ranks from a stale index answers yesterday's question today.
 
 Embeddings: Deep Infra `BAAI/bge-m3` at $0.01/M tokens with the key pi already
 uses, ~$0.07 for a cold build. Overrides —
@@ -303,7 +357,7 @@ so the guard is the fix and a regeneration is honestly a fresh pass.
 | Harness | Reads | Captures |
 |---|---|---|
 | pi | AGENTS.md + skills | `learnings-capture.ts`, `corrections-capture.ts` (both write the shared inbox) |
-| omp | AGENTS.md + skills (same files as pi) | the same capture extensions, symlinked into `~/.omp/agent/extensions` by `omp.nix`; `mem brief` is injected and its sessions are ingested as source `omp` |
+| omp | AGENTS.md + skills (same files as pi) | the same capture extensions, linked into `~/.config/omp/agent/extensions` by `omp.nix` (OMP's config root is `PI_CONFIG_DIR=.config/omp`, not `~/.omp`); `mem brief` is injected and its sessions are ingested as source `omp` |
 | opencode | AGENTS.md from the working directory upward, `instructions:` in `opencode.jsonc`, skills | `~/.config/opencode/plugins/memory-capture.js` |
 | hermes | skills (`~/.hermes/skills/dotfiles/`); it does **not** read AGENTS.md — `SOUL.md` and `~/.hermes/memories/` are its own | shell hook in `~/.hermes/config.yaml` (`post_tool_call`) |
 | osaurus | `~/AGENTS.md` | no hooks; a custom agent can run `mem` in its sandbox |

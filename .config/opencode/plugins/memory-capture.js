@@ -106,8 +106,10 @@ export default {
       // argv only: the script reads its own path as argv[0], so passing MEM
       // here again makes `mem` reject its own path as the subcommand.
       const args = ["inbox", "add", `\`${tool}\``, `${detail} — ${clip(directory || cwd)}`];
-      // `ses_` carries no information and would eat the whole 8-char slice.
-      if (sessionID) args.push("--session", String(sessionID).replace(/^ses_/, "").slice(0, 8));
+      // The full id and the harness, so the line is an anchor `mem why` can
+      // resolve. The old 8-character slice after stripping `ses_` named nothing
+      // in the archive; the archive keeps opencode ids verbatim.
+      if (sessionID) args.push("--harness", "opencode", "--session", String(sessionID));
       try {
         execFile(MEM, args, { timeout: 5000 }, () => {});
       } catch {

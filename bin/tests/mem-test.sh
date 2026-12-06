@@ -120,6 +120,28 @@ grep -q 'already in the inbox' "$T/out" && ok "says it was already there" || bad
 [ "$(grep -c '^- \[' "$T/mem/inbox.md")" -eq 1 ] && ok "one line, not two" || bad "duplicated"
 run inbox add correction "no, use config push" --session abcd1234 > /dev/null
 grep -q 'session abcd1234' "$T/mem/inbox.md" && ok "records the session" || bad "session missing"
+# With a harness, the session becomes an anchor `mem why` and `mem show` can
+# resolve; without one it stays the old, unresolvable form.
+run inbox add bash "xcodebuild failed on the scheme" \
+    --harness omp --session 01a247e7-0726-7660-8920-5bc0694e043d > /dev/null
+grep -q 'session://omp/01a247e7-0726-7660-8920-5bc0694e043d' "$T/mem/inbox.md" \
+    && ok "writes a resolvable anchor" || bad "no anchor: $(cat "$T/mem/inbox.md")"
+run inbox add bash "xcodebuild failed on the scheme" \
+    --harness pi --session 01a00000-dead-beef-0000-000000000000 > "$T/out" 2>&1
+check_rc 1 $? "the same lesson from another session dedupes"
+grep -q 'already in the inbox' "$T/out" && ok "signature ignores the anchor" \
+    || bad "anchor leaked into the signature: $(cat "$T/out")"
+# A capture hook writes its dedupe tag after the session, so the strip cannot be
+# anchored to end-of-line — with `$` the same failure in two sessions was two
+# candidates. Compared on the signature itself, because `distill` prints every
+# line either way.
+python3 - "$MEM" <<'PY' && ok "a tag after the anchor still dedupes" || bad "hook lines did not dedupe"
+import importlib.machinery, sys
+m = importlib.machinery.SourceFileLoader("m", sys.argv[1]).load_module()
+a = "- [2026-12-05 10:00] bash — command not found: foo — ~/repo — session://pi/aaa-111 <!--k:deadbeef-->"
+b = "- [2026-12-06 11:00] bash — command not found: foo — ~/repo — session://omp/bbb-222 <!--k:deadbeef-->"
+sys.exit(0 if m.candidate_signature(a) == m.candidate_signature(b) else 1)
+PY
 
 printf '\n== distill: prints candidates and the ladder ==\n'
 setup
@@ -265,7 +287,7 @@ run_sem recall mutex --days 365 --mode semantic --source pi --min-score 0.58 --j
 run_sem recall mutex --days 365 --mode semantic --source pi --min-score 0 --json > "$T/out" 2>&1
 [ "$(json_len)" = 4 ] && ok "--min-score 0 keeps everything" || bad "expected 4: $(cat "$T/out")"
 
-printf '\n== recall: the archive requires every word, like the stores ==\n'
+printf '\n== recall: the archive requires every word when there is no index ==\n'
 setup
 mkdir -p "$T/raw/sessions/pi/2026/11/sess-c" "$T/raw/messages/aa" \
     "$T/raw/messages/bb" "$T/raw/messages/cc"
@@ -285,10 +307,88 @@ printf '{"i":1,"msg":"bb","role":"user","ts":"%s"}\n' "$NOW" \
 printf '{"i":2,"msg":"cc","role":"user","ts":"%s"}\n' "$NOW" \
     >> "$T/raw/sessions/pi/2026/11/sess-c/turns.jsonl"
 run recall "flock fcntl" --days 365 --source archive --json > "$T/out" 2>&1
-check_rc 0 $? "archive recall runs"
-[ "$(json_len)" = 1 ] && ok "only the message with both words matches" \
-    || bad "OR-matching came back: $(cat "$T/out")"
+check_rc 0 $? "archive recall runs without an index"
+[ "$(json_len)" = 1 ] && ok "the rg fallback still requires every word" \
+    || bad "expected 1: $(cat "$T/out")"
 grep -q 'lives in fcntl' "$T/out" && ok "and it is the right message" || bad "wrong hit"
+
+printf '\n== recall: with the index, a partial match ranks ==\n'
+setup
+mkdir -p "$T/raw/sessions/pi/2026/11/sess-c" "$T/raw/messages/aa" \
+    "$T/raw/messages/bb" "$T/raw/messages/cc"
+printf '{"role":"user","content":[{"type":"text","text":"the flock syscall lives in fcntl"}]}' \
+    > "$T/raw/messages/aa/aa.json"
+printf '{"role":"user","content":[{"type":"text","text":"flock is missing on darwin"}]}' \
+    > "$T/raw/messages/bb/bb.json"
+printf '{"role":"user","content":[{"type":"text","text":"fcntl has a lockf equivalent"}]}' \
+    > "$T/raw/messages/cc/cc.json"
+NOW="$(date -u +%Y-%m-%dT%H:%M:%S+00:00)"
+printf '{"harness":"pi","id":"sess-c","started":"%s","ended":"%s","cwd":"/tmp","turns":3}\n' \
+    "$NOW" "$NOW" > "$T/raw/sessions/pi/2026/11/sess-c/session.json"
+printf '{"i":0,"msg":"aa","role":"user","ts":"%s"}\n' "$NOW" \
+    >> "$T/raw/sessions/pi/2026/11/sess-c/turns.jsonl"
+printf '{"i":1,"msg":"bb","role":"user","ts":"%s"}\n' "$NOW" \
+    >> "$T/raw/sessions/pi/2026/11/sess-c/turns.jsonl"
+printf '{"i":2,"msg":"cc","role":"user","ts":"%s"}\n' "$NOW" \
+    >> "$T/raw/sessions/pi/2026/11/sess-c/turns.jsonl"
+run_sem index > "$T/out" 2>&1
+check_rc 0 $? "index builds the archive view"
+grep -q 'archive.db 1 session(s), 3 turn(s)' "$T/out" && ok "reports what it indexed" \
+    || bad "wrong summary: $(cat "$T/out")"
+[ -f "$T/index/archive.db" ] && ok "archive.db exists next to the vectors" || bad "no archive.db"
+run recall "flock fcntl" --days 365 --source archive --json > "$T/out" 2>&1
+check_rc 0 $? "ranked archive recall runs"
+# Two, not three: recall caps a session at two hits, and this fixture is one
+# session. What matters is that the partial matches came back at all.
+[ "$(json_len)" = 2 ] && ok "a partial match still comes back" || bad "expected 2: $(cat "$T/out")"
+python3 - "$T/out" <<'PY' && ok "BM25 ranks the message with both words first" || bad "wrong order: $(cat "$T/out")"
+import json, sys
+hits = json.load(open(sys.argv[1]))
+sys.exit(0 if "syscall" in hits[0]["text"] else 1)
+PY
+python3 - "$T/out" <<'PY' && ok "every hit carries its anchor" || bad "no anchor: $(cat "$T/out")"
+import json, sys
+hits = json.load(open(sys.argv[1]))
+sys.exit(0 if all(h["anchor"].startswith("session://pi/sess-c#turn-") for h in hits) else 1)
+PY
+run recall fcntl --days 365 --source archive > "$T/out" 2>&1
+grep -q 'session://pi/sess-c#turn-0' "$T/out" && ok "the display prints the anchor" || bad "no anchor: $(cat "$T/out")"
+# A summary is an index entry, not an answer: it must lead its own session even
+# though 61k short turns outrank 1k long summaries on BM25.
+mkdir -p "$T/mem/summaries/pi"
+printf -- '---\nharness: pi\nsession: sess-c\nsource_digest: abc\ndeclined: false\n---\n\nThe episode: flock was missing, so the fix was fcntl.\n' \
+    > "$T/mem/summaries/pi/sess-c.md"
+run_sem index > "$T/out" 2>&1
+grep -q '1 summary(ies)' "$T/out" && ok "the summary is indexed" || bad "summary not indexed: $(cat "$T/out")"
+run recall flock --days 365 --source archive --json > "$T/out" 2>&1
+python3 - "$T/out" <<'PY' && ok "the summary leads the hits" || bad "summary not first: $(cat "$T/out")"
+import json, sys
+hits = json.load(open(sys.argv[1]))
+sys.exit(0 if hits and hits[0]["role"] == "summary" else 1)
+PY
+
+printf '\n== query: read-only SQL over the archive index ==\n'
+run query "select count(*) as n from turns" > "$T/out" 2>&1
+check_rc 0 $? "query runs"
+grep -qx '3' "$T/out" && ok "returns the row count" || bad "wrong count: $(cat "$T/out")"
+run query "select text from turns where i = 2" > "$T/out" 2>&1
+grep -q 'lockf' "$T/out" && ok "selects a turn's text" || bad "no text: $(cat "$T/out")"
+run query "select 1" --json > "$T/out" 2>&1
+grep -q '"1": 1' "$T/out" && ok "--json emits records" || bad "not json: $(cat "$T/out")"
+run query "delete from turns" > "$T/out" 2>&1
+check_rc 2 $? "refuses a write"
+run query "select 1; select 2" > "$T/out" 2>&1
+check_rc 2 $? "refuses two statements"
+run query "select 'delete' as word" > "$T/out" 2>&1
+check_rc 0 $? "a keyword inside a literal is not a write"
+run query "select 1" --limit 0 > "$T/out" 2>&1
+check_rc 0 $? "--limit 0 runs"
+run query > "$T/out" 2>&1
+check_rc 0 $? "no SQL prints the schema"
+grep -q 'edges(harness' "$T/out" && ok "the schema names the tables" || bad "no schema: $(cat "$T/out")"
+MEMORY_RAW="$T/nothing" MEM_INDEX_DIR="$T/index2" "$MEM" query "select 1" > "$T/out" 2>&1
+check_rc 2 $? "a missing index is an error, not a crash"
+grep -q 'mem index' "$T/out" && ok "and it says how to build one" || bad "no hint: $(cat "$T/out")"
 
 printf '\n== recall: pi sessions, filters, and misses ==\n'
 setup

@@ -38,6 +38,9 @@ const DATA_HOME = process.env.XDG_DATA_HOME ?? join(homedir(), ".local", "share"
 const MEMORY_DIR = process.env.MEMORY_DIR ?? join(DATA_HOME, "agents", "memory");
 const INBOX = join(MEMORY_DIR, "inbox.md");
 const ROTATE_BYTES = 64 * 1024;
+// Same branch as learnings-capture: OMP loads this file too and archives under
+// its own name, and PI_CONFIG_DIR is what tells the two wrappers apart.
+const HARNESS = (process.env.PI_CONFIG_DIR ?? "").includes("omp") ? "omp" : "pi";
 const MAX_QUOTE = 200;
 const MAX_CONTEXT = 100;
 
@@ -218,8 +221,8 @@ async function record(quote: Quote, ctx: ExtensionContext): Promise<void> {
 
 	await mkdir(MEMORY_DIR, { recursive: true });
 	const sessionId = ctx.sessionManager.getSessionId();
-	const session = sessionId ? sessionId.slice(0, 8) : "unknown";
-	const line = `- [${stamp()}] ${quote.kind} — "${quote.text}" — ${lastAction(ctx)} — ${shortPath(ctx.cwd)} — session ${session} ${tag}\n`;
+	const anchor = sessionId ? ` — session://${HARNESS}/${sessionId}` : "";
+	const line = `- [${stamp()}] ${quote.kind} — "${quote.text}" — ${lastAction(ctx)} — ${shortPath(ctx.cwd)}${anchor} ${tag}\n`;
 
 	// Append only the new line: `existing` is read to dedupe, not to rewrite.
 	const separator = existing.length > 0 ? (existing.endsWith("\n") ? "" : "\n") : `${HEADER}\n`;
