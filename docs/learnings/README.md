@@ -105,3 +105,4 @@ lesson that was true once is still a lesson about why it changed.
 - [2026-12-06 — No flock holds a file across processes on macOS, and launchd's PATH hides what the shell found](2026-12-06-flock-missing-under-launchd.md)
 - [2026-12-06 — The minecraft server is a rootless podman user unit, and a stopped one stays stopped across an activation](2026-12-06-stopped-user-unit-not-restarted.md)
 - [2026-12-06 — The memory inbox is one file with several writers — append under a lock](2026-12-06-inbox-append-under-lock.md)
+- [2026-12-06 — nr-guard skipped the whole apply when one tracked path held a local edit, so ~/bin/mem went stale](2026-12-06-nr-guard-apply-all-or-nothing-freezes-every-path.md)

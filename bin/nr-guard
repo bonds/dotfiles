@@ -176,12 +176,17 @@ fi
 # ---- apply tree: bring $HOME up to main ---------------------------------
 if [ "$edit_only" = no ] && [ -n "$(g status --porcelain --untracked-files=no 2>/dev/null)" ]; then
 	# Paths an apply would change: compare the work tree with main, ignoring the
-	# index (the two checkouts share history, not one). A path missing from $HOME
-	# has no local content to lose.
+	# index (the two checkouts share history, not one). A path main ADDED is
+	# missing from $HOME and has no local content to lose; `-L` so a dangling
+	# symlink (a collected home-manager generation leaves those) is not mistaken
+	# for one and then refused by checkout.
 	present=()
+	missing=()
 	for p in $(g diff --name-only main 2>/dev/null); do
-		if [ -e "$root/$p" ]; then
+		if [ -e "$root/$p" ] || [ -L "$root/$p" ]; then
 			present[${#present[@]}]=$p
+		else
+			missing[${#missing[@]}]=$p
 		fi
 	done
 
@@ -224,13 +229,15 @@ if [ "$edit_only" = no ] && [ -n "$(g status --porcelain --untracked-files=no 2>
 	else
 		# Some paths hold work of their own. Apply the rest path by path and
 		# leave those alone: `read-tree` would clobber them, and skipping the
-		# apply entirely leaves tracked programs (bin/*) frozen at an older main.
-		if [ "${#stale[@]}" -gt 0 ]; then
+		# apply entirely leaves tracked programs (bin/*) frozen at an older main
+		# and files main added never created at all.
+		apply=(${stale[@]+"${stale[@]}"} ${missing[@]+"${missing[@]}"})
+		if [ "${#apply[@]}" -gt 0 ]; then
 			printf 'nr: applying %s to %s (keeping %d local edit%s)\n' \
 				"$(g rev-parse --short main)" "$root" "${#local_work[@]}" \
 				"$([ "${#local_work[@]}" -eq 1 ] || echo s)"
 			failed=no
-			for p in "${stale[@]}"; do
+			for p in "${apply[@]}"; do
 				if tracks main "$p"; then
 					g checkout main -- "$p" >/dev/null 2>&1 || failed=yes
 				else
@@ -244,15 +251,16 @@ if [ "$edit_only" = no ] && [ -n "$(g status --porcelain --untracked-files=no 2>
 				printf 'nr: ERROR could not apply main to %s -- refusing to build\n' "$root" >&2
 				exit 1
 			fi
-			# A path whose content already equals main has nothing to lose, but its
-			# index entry may still be an older blob (a cp'd copy does exactly
-			# this); record it so the next run's status gate is honest.
-			for p in $(g diff --name-only --cached main 2>/dev/null); do
-				if tracks main "$p" && g diff --quiet main -- "$p" 2>/dev/null; then
-					g update-index --add -- "$p" >/dev/null 2>&1 || true
-				fi
-			done
 		fi
+		# A path whose content already equals main has nothing to lose, but its
+		# index entry may still be an older blob (a cp'd copy does exactly this);
+		# record it so `git status` stops reporting the path and the next run's
+		# gate closes.
+		for p in $(g diff --name-only --cached main 2>/dev/null); do
+			if tracks main "$p" && g diff --quiet main -- "$p" 2>/dev/null; then
+				g update-index --add -- "$p" >/dev/null 2>&1 || true
+			fi
+		done
 		# Never clobber. Name the paths whose content appears nowhere in history
 		# -- those are the local edits -- and build what is there: an
 		# `nr --update` retry has to rebuild the uncommitted bumps it just left in

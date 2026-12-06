@@ -181,6 +181,18 @@ expect_out "index heal still names the local edit" 'd\.txt'
 	&& ok "index healed for the path equal to main" \
 	|| bad "index still dirty: $(g status --porcelain --untracked-files=no | tr '\n' ' ')"
 
+# 3d. A path main ADDED is missing from $HOME and has nothing of the user's in
+#     it: it must still be created while a local edit elsewhere holds the apply
+#     in the per-path branch. Otherwise new files never reach $HOME again.
+setup
+main_from new.conf 'new
+'
+printf 'MINE\n' >"$T/d.txt"
+guard
+[ "$(cat "$T/new.conf" 2>/dev/null)" = new ] && ok "a file main added is created" \
+	|| bad "a file main added was not created"
+[ "$(cat "$T/d.txt")" = MINE ] && ok "the local edit survives an addition" || bad "addition clobbered d.txt"
+
 # 4. A file main just ADDED, hand-edited in $HOME: history lacks it, so no older
 #    position explains the content — it must be protected like any other edit.
 setup
