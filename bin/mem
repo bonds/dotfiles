@@ -43,6 +43,7 @@ from concurrent.futures import ThreadPoolExecutor
 import datetime as dt
 import fcntl
 import hashlib
+import itertools
 import json
 import math
 import operator
@@ -762,8 +763,38 @@ def _snippet(text: str, words: list[str], width: int = 150) -> str:
     return ("…" if start else "") + out + ("…" if start + width < len(flat) else "")
 
 
+def ingested_sessions() -> dict[str, set[str]]:
+    """Session ids the keyword index already covers, per harness.
+
+    The store fallback exists for a session newer than the last ingest. Asking
+    it when the archive already answered re-read the whole log: a miss cost
+    21,976 JSON lines and 3.4 s of decoding to print "nothing". `scent` holds
+    one row per session it windows, so its distinct ids are exactly the covered
+    set — the archive answers for those, the stores answer for the rest.
+    """
+    con = open_archive()
+    if con is None:
+        return {}
+    try:
+        covered: dict[str, set[str]] = {}
+        for harness, session in con.execute("select harness, session from scent"):
+            covered.setdefault(harness, set()).add(session)
+        return covered
+    except sqlite3.Error:
+        return {}
+    finally:
+        con.close()
+
+
+def _session_from_name(path: pathlib.Path) -> str:
+    """The session id in `<timestamp>_<id>.jsonl`, the name both stores use."""
+    return path.stem.rsplit("_", 1)[-1]
+
+
 def recall_jsonl(root: pathlib.Path, words: list[str], since: float, limit: int,
-                 source: str, pattern: re.Pattern | None = None) -> list[dict]:
+                 source: str, pattern: re.Pattern | None = None,
+                 skip: set[str] | None = None,
+                 name_id=None) -> list[dict]:
     """Search pi-style session JSONL. OMP is a pi fork and writes the same v3 shape."""
     hits: list[dict] = []
     if not root.is_dir():
@@ -771,58 +802,87 @@ def recall_jsonl(root: pathlib.Path, words: list[str], since: float, limit: int,
     for path in sorted(root.rglob("*.jsonl"), key=lambda p: -p.stat().st_mtime):
         if pattern is not None and not pattern.match(path.name):
             continue
-        if path.stat().st_mtime < since:
-            continue
         try:
-            lines = path.read_text(encoding="utf-8", errors="replace").splitlines()
+            if path.stat().st_mtime < since:
+                continue
         except OSError:
             continue
-        # The session id lives on the `session` head line. Fixtures (and very
-        # old logs) may omit it, so fall back to the message id, then the file.
-        session_id: str | None = None
-        for raw in lines:
+        # The name carries the session id, so an ingested session is skipped
+        # before the open — its body is the expensive part, and the archive has
+        # already answered for it.
+        if skip and name_id is not None and name_id(path) in skip:
+            continue
+        try:
+            handle = path.open(encoding="utf-8", errors="replace")
+        except OSError:
+            continue
+        with handle:
+            # The head line names the session, so an ingested one is skipped
+            # without parsing its body. That is where the fallback's cost was:
+            # the body is the expensive part, and it was read for sessions the
+            # archive had already answered for.
+            head = handle.readline()
+            session_id: str | None = None
             try:
-                obj = json.loads(raw)
+                first = json.loads(head) if head else None
             except ValueError:
-                continue
-            if obj.get("type") == "session" and obj.get("id"):
-                session_id = str(obj["id"])
-                continue
-            if obj.get("type") != "message":
-                continue
-            msg = obj.get("message") or {}
-            content = msg.get("content")
-            if isinstance(content, str):
-                text = content
-            elif isinstance(content, list):
-                text = " ".join(
-                    b.get("text", "") for b in content if isinstance(b, dict) and isinstance(b.get("text"), str)
-                )
+                first = None
+            if isinstance(first, dict) and first.get("type") == "session" and first.get("id"):
+                session_id = str(first["id"])
+                if skip and session_id in skip:
+                    continue
+                lines = handle
             else:
-                continue
-            if not text or not _matches(text, words):
-                continue
-            hits.append(
-                {
-                    "source": source,
-                    "when": obj.get("timestamp", ""),
-                    "session": session_id or obj.get("id") or path.stem,
-                    "role": msg.get("role", ""),
-                    "text": _snippet(text, words),
-                }
-            )
-            break  # one hit per session is enough
+                # Fixtures and very old logs may omit the head line; fall back
+                # to the message id, then the file, and re-read the line.
+                lines = itertools.chain([head], handle) if head else handle
+            for raw in lines:
+                try:
+                    obj = json.loads(raw)
+                except ValueError:
+                    continue
+                if obj.get("type") == "session" and obj.get("id"):
+                    session_id = str(obj["id"])
+                    continue
+                if obj.get("type") != "message":
+                    continue
+                msg = obj.get("message") or {}
+                content = msg.get("content")
+                if isinstance(content, str):
+                    text = content
+                elif isinstance(content, list):
+                    text = " ".join(
+                        b.get("text", "") for b in content if isinstance(b, dict) and isinstance(b.get("text"), str)
+                    )
+                else:
+                    continue
+                if not text or not _matches(text, words):
+                    continue
+                hits.append(
+                    {
+                        "source": source,
+                        "when": obj.get("timestamp", ""),
+                        "session": session_id or obj.get("id") or path.stem,
+                        "role": msg.get("role", ""),
+                        "text": _snippet(text, words),
+                    }
+                )
+                break  # one hit per session is enough
         if len(hits) >= limit:
             break
     return hits
 
 
-def recall_pi(words: list[str], since: float, limit: int) -> list[dict]:
-    return recall_jsonl(PI_SESSIONS, words, since, limit, "pi")
+def recall_pi(words: list[str], since: float, limit: int,
+              skip: set[str] | None = None) -> list[dict]:
+    return recall_jsonl(PI_SESSIONS, words, since, limit, "pi",
+                        skip=skip, name_id=_session_from_name)
 
 
-def recall_omp(words: list[str], since: float, limit: int) -> list[dict]:
-    return recall_jsonl(OMP_SESSIONS, words, since, limit, "omp", SESSION_FILE_RE)
+def recall_omp(words: list[str], since: float, limit: int,
+               skip: set[str] | None = None) -> list[dict]:
+    return recall_jsonl(OMP_SESSIONS, words, since, limit, "omp", SESSION_FILE_RE,
+                        skip=skip, name_id=_session_from_name)
 
 
 def recall_opencode(words: list[str], since: float, limit: int) -> list[dict]:
@@ -938,10 +998,14 @@ def cmd_recall(args) -> int:
             # The stores stay the fallback, as the plan says: they are the only
             # source for a session newer than the last ingest, and asking them
             # when the archive already answered would return every hit twice.
+            # So ask them only for the sessions the archive does not cover.
             if args.source == "all" and not found:
                 since = (dt.datetime.now() - dt.timedelta(days=args.days)).timestamp()
-                for fn in stores.values():
-                    found.extend(fn(words, since, args.limit))
+                covered = ingested_sessions()
+                found.extend(recall_pi(words, since, args.limit, covered.get("pi")))
+                found.extend(recall_omp(words, since, args.limit, covered.get("omp")))
+                found.extend(recall_opencode(words, since, args.limit))
+                found.extend(recall_hermes(words, since, args.limit))
         return found
 
     hits: list[dict] = [] if mode == "semantic" else keyword_hits()

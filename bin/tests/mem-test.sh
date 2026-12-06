@@ -993,6 +993,33 @@ grep -q 'nothing in the last' "$T/out" && ok "requires every word (no false hit)
 run recall flock --days 0 > "$T/out" 2>&1
 grep -q 'nothing in the last' "$T/out" && ok "respects --days" || bad "--days ignored"
 
+printf '\n== recall: the store fallback skips a session the scent index covers ==\n'
+setup
+mkdir -p "$T/raw/sessions/omp/2026/12/sess-covered" "$T/raw/messages/cc" "$T/omp"
+printf '{"role":"user","content":[{"type":"text","text":"the archive copy says something else"}]}' \
+    > "$T/raw/messages/cc/cc.json"
+NOW="$(date -u +%Y-%m-%dT%H:%M:%S+00:00)"
+printf '{"harness":"omp","id":"sess-covered","started":"%s","ended":"%s","cwd":"/tmp","turns":1}\n' \
+    "$NOW" "$NOW" > "$T/raw/sessions/omp/2026/12/sess-covered/session.json"
+printf '{"i":0,"msg":"cc","role":"user","ts":"%s"}\n' "$NOW" \
+    > "$T/raw/sessions/omp/2026/12/sess-covered/turns.jsonl"
+# The same session as the live store sees it, with a word the archive does not
+# have. If the fallback re-reads an ingested session, this is the hit it finds.
+printf '{"type":"session","id":"sess-covered","timestamp":"%s"}\n' "$NOW" > "$T/omp/2026-12-06T10-00-00_sess-covered.jsonl"
+printf '{"type":"message","id":"m1","timestamp":"%s","message":{"role":"user","content":"zanzibarcover only in the live file"}}\n' \
+    "$NOW" >> "$T/omp/2026-12-06T10-00-00_sess-covered.jsonl"
+run_sem index > "$T/out" 2>&1
+check_rc 0 $? "index covers the session"
+run recall zanzibarcover --days 365 > "$T/out" 2>&1
+grep -q 'nothing in the last' "$T/out" && ok "an ingested session is not re-read" \
+    || bad "the fallback read it: $(cat "$T/out")"
+printf '{"type":"session","id":"sess-fresh","timestamp":"%s"}\n' "$NOW" > "$T/omp/2026-12-06T11-00-00_sess-fresh.jsonl"
+printf '{"type":"message","id":"m2","timestamp":"%s","message":{"role":"user","content":"zanzibarcover lives in a fresh session"}}\n' \
+    "$NOW" >> "$T/omp/2026-12-06T11-00-00_sess-fresh.jsonl"
+run recall zanzibarcover --days 365 > "$T/out" 2>&1
+grep -q 'zanzibarcover' "$T/out" && ok "a session newer than the ingest is still found" \
+    || bad "fresh session missed: $(cat "$T/out")"
+
 printf '\n== recall: the output budget is enforced ==\n'
 setup
 # One hit per session (a session may contribute at most two), so the budget is
