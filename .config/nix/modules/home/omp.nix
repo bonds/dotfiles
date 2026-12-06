@@ -133,6 +133,24 @@
     # version"); nix owns the config, so the wizard never runs. Verified on
     # v19.0.1: with setupVersion absent and this false, the TUI starts clean.
     startup.setupWizard = false;
+
+    # Context maintenance. OMP's default is 85% of the window (891,290 tokens
+    # on the 1M models), so a single long turn carried 382k tokens of context
+    # and paid for them on every request — 2026-12-05: 176k context/request
+    # vs pi's 78k, $0.50 vs $0.30 for the same request count, and 63% of the
+    # spend was cache-read. pi is held at 100k by auto-compact.ts; on OMP the
+    # equivalent is this knob (10% = 104,857 tokens).
+    #
+    # `midTurnEnabled` stays on, unlike pi's settle-only extension: the check
+    # runs at tool-loop boundaries, so one long turn cannot grow unbounded —
+    # the extension could only act at `agent_end`, which is exactly how that
+    # 382k turn slipped through. Trade-off: a compaction can now land
+    # mid-task. If that hurts a long run, set this false to match pi's
+    # contract; the cost then reverts to turn-length-bounded growth.
+    compaction = {
+      thresholdPercent = 10;
+      midTurnEnabled = true;
+    };
   };
 
   settingsFile = (pkgs.formats.yaml {}).generate "omp-config.yml" settings;
@@ -168,7 +186,12 @@ in {
     ".config/omp/agent/extensions/learning-nudge.ts".source = ../../pkgs/pi/extensions/learning-nudge.ts;
     ".config/omp/agent/extensions/learnings-by-path.ts".source = ../../pkgs/pi/extensions/learnings-by-path.ts;
     ".config/omp/agent/extensions/record-learning.ts".source = ../../pkgs/pi/extensions/record-learning.ts;
-    ".config/omp/agent/extensions/auto-compact.ts".source = ../../pkgs/pi/extensions/auto-compact.ts;
+    # auto-compact.ts is NOT linked here. It exists because pi's built-in
+    # threshold (~1.03M on the 1M models) is a last-resort net; OMP has the
+    # same job as a config knob (`compaction.*` above), which also runs
+    # mid-turn. Linking it would add a second, agent_end-only mechanism that
+    # the 2026-12-05 evidence shows never fired on OMP (sessions reached 382k
+    # with no compaction) while pi's copy holds pi at ~110k.
   };
 
   # Same shape as the pi settings merge: run at activation, idempotent, and
