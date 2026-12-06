@@ -675,6 +675,9 @@ def cmd_learn(args) -> int:
     if args.see:
         body += "\n## See also\n\n" + "\n".join(f"- {s}" for s in args.see) + "\n"
     path.write_text(body, encoding="utf-8")
+    # Findable now, not at the next nightly: the session that learned the lesson
+    # is usually the next one to ask for it.
+    index_doc_file(path)
     index = learnings / "README.md"
     entry = f"- [{today()} — {args.title}]({path.name})"
     if index.exists():
@@ -892,7 +895,10 @@ def cmd_recall(args) -> int:
             if args.source in ("archive", "all") and (RAW_DIR / "messages").is_dir():
                 found.extend(recall_archive(words, args.days, args.limit))
             if args.source in ("docs", "all"):
-                found.extend(recall_docs(words, args.days, args.limit, args.include_archive))
+                indexed = recall_docs_indexed(words, args.days, args.limit,
+                                              args.include_archive)
+                found.extend(indexed if indexed is not None else
+                             recall_docs(words, args.days, args.limit, args.include_archive))
             # The stores stay the fallback, as the plan says: they are the only
             # source for a session newer than the last ingest, and asking them
             # when the archive already answered would return every hit twice.
@@ -984,7 +990,10 @@ def cmd_recall(args) -> int:
         nonlocal spent, dropped
         for h in group[:cap]:
             role = f" ({h['role']})" if h.get("role") else ""
-            head = f"{h['when'][:16]:16}  {h['source']:16}  {str(h['session'])[:38]:38}{role}"
+            # A doc's locator is its path: the slug alone is truncated at 38
+            # characters, and the reader can open the file from the path.
+            head = (f"{h['when'][:16]:16}  {h['source']:16}  "
+                    f"{(h.get('doc') or str(h['session'])[:38])[:80]}{role}")
             # The anchor is what makes a hit checkable: `mem show <anchor>` prints
             # the verbatim turn, so a summary or a snippet is one hop from its
             # evidence instead of a session id to search again.
@@ -2435,6 +2444,61 @@ def recall_docs(words, days, limit, include_archive=False) -> list:
     return hits
 
 
+def recall_docs_indexed(words, days, limit, include_archive=False) -> list[dict] | None:
+    """BM25 over the curated docs; None when there is no index to read.
+
+    None, not [], is the "no index" answer: an empty result is a real answer and
+    the caller must not replace it with an unranked rg scan.
+
+    AND first, OR to fill: a doc that matches every word is what the asker
+    meant, and only when the corpus has nothing that precise does a partial
+    match earn a place — the same two-stage shape the archive path uses, in the
+    other order, because 74 short docs are cheap to be strict about.
+    """
+    if not ARCHIVE_DB.exists():
+        return None
+    con = None
+    try:
+        con = open_archive()
+        cutoff = (dt.date.today() - dt.timedelta(days=days)).isoformat()
+        sql = ("select d.id, d.label, d.name, d.slug, d.dated, d.rel, f.heading, "
+               "snippet(docs_fts, 1, '«', '»', '…', 24) as frag, "
+               "substr(f.text, 1, 240) as head, bm25(docs_fts, 5.0, 1.0) as rank "
+               "from docs_fts f join docs d on d.id = f.doc "
+               "where docs_fts match ? and d.dated >= ?")
+        if not include_archive:
+            sql += " and d.label != 'archive'"
+        sql += " order by rank limit ?"
+        rows = con.execute(sql, (_fts_query(words, "AND"), cutoff, limit)).fetchall()
+        if len({row["id"] for row in rows}) < limit:
+            rows += con.execute(sql, (_fts_query(words, "OR"), cutoff, limit)).fetchall()
+    except sqlite3.Error:
+        return None
+    finally:
+        if con is not None:
+            con.close()
+    best: dict[str, dict] = {}
+    for row in rows:
+        # The matched passage, not the file's first line: a lesson is read from
+        # the part that answers the question.
+        frag = " ".join((row["frag"] or "").split()) or _snippet(row["head"] or "", words, 200)
+        if not frag:
+            continue
+        hit = {
+            "when": row["dated"],
+            "source": f"docs/{row['label']}",
+            "session": row["slug"],
+            "role": "",
+            "text": f"{row['heading']}: {frag}" if row["heading"] else frag,
+            "score": -row["rank"],
+            "doc": row["rel"],
+        }
+        previous = best.get(row["id"])
+        if previous is None or hit["score"] > previous["score"]:
+            best[row["id"]] = hit
+    return sorted(best.values(), key=lambda h: h["score"], reverse=True)[:limit]
+
+
 # How much of a whole-session anchor `mem show` prints before it counts the
 # rest. A turn anchor is always exact; this bound only applies when the anchor
 # names the session (which is what a summary hit's anchor is).
@@ -2741,8 +2805,16 @@ def index_units(days: int = INDEX_DAYS):
             if len(text.strip()) < MIN_UNIT_CHARS:
                 continue
             when = dt.datetime.fromtimestamp(path.stat().st_mtime).isoformat()[:19]
+            # The same id the docs FTS uses (`label/path-under-root`): docs/archive
+            # holds two `photos-direct-rsync.md`, and a name-only key made them one
+            # vector — one of the two was never searchable, in either index.
+            base = root if root.is_dir() else root.parent
+            try:
+                inner = path.relative_to(base).as_posix()
+            except ValueError:
+                inner = path.name
             yield {
-                "key": f"doc:{label}/{path.name}",
+                "key": f"doc:{label}/{inner}",
                 "kind": "doc",
                 "ref": path.stem,
                 "harness": label,
@@ -2759,6 +2831,9 @@ def cmd_index(args) -> int:
     archive = index_archive(dry_run=getattr(args, "dry_run", False))
     print(f"mem: archive.db {archive['sessions']} session(s), {archive['turns']} turn(s), "
           f"{archive['summaries']} summary(ies), {archive['skipped']} unchanged", flush=True)
+    if not getattr(args, "dry_run", False):
+        print(f"mem: docs {archive['docs']} doc(s), {archive['doc_sections']} section(s), "
+              f"{archive['docs_skipped']} unchanged", flush=True)
     units = list(index_units(getattr(args, "days", INDEX_DAYS)))
     if getattr(args, "docs_only", False):
         units = [u for u in units if u["kind"] == "doc"]
@@ -3500,6 +3575,14 @@ create virtual table if not exists scent using fts5(
   harness unindexed, session unindexed, kind unindexed, i unindexed, ts unindexed,
   text, tokenize='porter unicode61');
 create table if not exists meta (k text primary key, v text);
+create table if not exists docs (
+  id text primary key, label text, name text, slug text, dated text,
+  rel text, digest text, sections integer);
+create table if not exists doc_sections (
+  doc text, idx integer, heading text, text text, primary key (doc, idx));
+create virtual table if not exists docs_fts using fts5(
+  heading, text, doc unindexed, idx unindexed, label unindexed,
+  tokenize='porter unicode61');
 """
 
 
@@ -3517,6 +3600,163 @@ def open_archive(create: bool = False) -> sqlite3.Connection | None:
         con.executescript(SCHEMA)
         con.commit()
     return con
+
+
+# A section is capped so one long plan cannot dominate bm25 by sheer length; the
+# cap is generous enough to hold a whole Symptom/Cause/Fix body.
+DOC_SECTION_CHARS = 2400
+
+
+def doc_sections(text: str) -> list[tuple[str, str]]:
+    """Split a doc into (heading, body) sections at its ATX headings.
+
+    One FTS row per section, not per file, for the same reason the archive
+    indexes turns rather than sessions: a hit should name the part that matched
+    (`Symptom`, `Fix`) and bm25 should not be diluted by everything else the
+    file happens to mention. Fenced code is skipped so a `##` comment inside a
+    snippet does not open a section.
+    """
+    sections: list[tuple[str, str]] = []
+    heading, body, fenced = "", [], False
+    for line in text.splitlines():
+        if line.lstrip().startswith("```"):
+            fenced = not fenced
+        match = None if fenced else re.match(r"^#{1,3}\s+(.*\S)\s*$", line)
+        if match:
+            if heading or body:
+                sections.append((heading, "\n".join(body)))
+            heading, body = match.group(1).strip(), []
+        else:
+            body.append(line)
+    if heading or body:
+        sections.append((heading, "\n".join(body)))
+    out = [(h, b.strip()[:DOC_SECTION_CHARS]) for h, b in sections]
+    return [(h, b) for h, b in out if b]
+
+
+def _doc_roots(include_archive: bool = True) -> list[tuple[str, pathlib.Path]]:
+    """The curated roots to index. docs/archive is opt-in for recall, but always
+    indexed when present: a doc that is not in the index cannot be filtered to.
+    """
+    roots = [(label, root) for label, root in DOC_ROOTS if root.exists()]
+    if include_archive and not _DOC_ENV:
+        archive = HOME / "docs" / "archive"
+        if archive.exists():
+            roots.append(("archive", archive))
+    return roots
+
+
+def index_docs(con: sqlite3.Connection, roots=None, sweep: bool = True) -> dict:
+    """The curated markdown as FTS rows, one per section, incremental by file.
+
+    Keyed by `label/name`, not by path: the same lesson exists twice on this
+    machine (`~/docs/learnings` is a home-manager copy of the repo's), and two
+    rows for one lesson would answer the same question twice. `rel` is the
+    locator the hit prints — whichever copy was walked last, both open.
+    """
+    stats = {"docs": 0, "doc_sections": 0, "docs_skipped": 0}
+    seen: set[str] = set()
+    for label, root in (_doc_roots() if roots is None else roots):
+        paths = [root] if root.is_file() else sorted(root.rglob("*.md"))
+        for path in paths:
+            # An index file is a list of links; a hit there points at a lesson
+            # without being one.
+            if path.name == "README.md" or not path.exists():
+                continue
+            try:
+                text = path.read_text(encoding="utf-8")
+            except (OSError, UnicodeDecodeError):
+                continue
+            if len(text.strip()) < MIN_UNIT_CHARS:
+                continue
+            # `label/path-under-root`, not `label/name`: docs/archive holds two
+            # `photos-direct-rsync.md` (drafts and plans), and a name-only id
+            # would silently merge them into one row.
+            base = root if root.is_dir() else root.parent
+            try:
+                inner = path.relative_to(base).as_posix()
+            except ValueError:
+                inner = path.name
+            doc_id = f"{label}/{inner}"
+            seen.add(doc_id)
+            digest = hashlib.sha256(text.encode()).hexdigest()[:16]
+            try:
+                rel = str(path.relative_to(HOME))
+            except ValueError:
+                rel = str(path)
+            stamped = re.match(r"(\d{4}-\d{2}-\d{2})", path.name)
+            dated = stamped.group(1) if stamped else dt.date.fromtimestamp(
+                path.stat().st_mtime).isoformat()
+            row = con.execute("select digest from docs where id = ?", (doc_id,)).fetchone()
+            if row and row["digest"] == digest:
+                # Same text, but the locator can differ between the repo copy
+                # and the home-manager one; keep the last one walked.
+                con.execute("update docs set rel = ?, label = ?, dated = ? where id = ?",
+                            (rel, label, dated, doc_id))
+                stats["docs_skipped"] += 1
+                continue
+            sections = doc_sections(text)
+            con.execute("delete from doc_sections where doc = ?", (doc_id,))
+            con.execute("delete from docs_fts where doc = ?", (doc_id,))
+            con.executemany(
+                "insert into doc_sections (doc, idx, heading, text) values (?,?,?,?)",
+                [(doc_id, i, h, b) for i, (h, b) in enumerate(sections)])
+            con.executemany(
+                "insert into docs_fts (heading, text, doc, idx, label) values (?,?,?,?,?)",
+                [(h, b, doc_id, i, label) for i, (h, b) in enumerate(sections)])
+            con.execute(
+                "insert or replace into docs (id, label, name, slug, dated, rel, digest, "
+                "sections) values (?,?,?,?,?,?,?,?)",
+                (doc_id, label, path.name, path.stem, dated, rel, digest, len(sections)))
+            con.commit()
+            stats["docs"] += 1
+            stats["doc_sections"] += len(sections)
+    if sweep:
+        # A doc deleted from disk must stop answering.
+        for (doc_id,) in con.execute("select id from docs").fetchall():
+            if doc_id not in seen:
+                con.execute("delete from docs where id = ?", (doc_id,))
+                con.execute("delete from doc_sections where doc = ?", (doc_id,))
+                con.execute("delete from docs_fts where doc = ?", (doc_id,))
+        con.commit()
+    return stats
+
+
+def _doc_label(path: pathlib.Path) -> str:
+    """The label the indexer gives this file's directory, if it knows it.
+
+    `mem learn` writes into the repo's docs/learnings while the indexer walks
+    the home-manager copy in ~/docs — same lesson, and it must land on the same
+    `label/name` id, or the next full index would add a second row for it. The
+    fallback is the label of that copy.
+    """
+    for label, root in _doc_roots():
+        base = root if root.is_dir() else root.parent
+        try:
+            if path.parent.resolve() == base.resolve():
+                return label
+        except OSError:
+            continue
+    return "learnings"
+
+
+def index_doc_file(path: pathlib.Path) -> None:
+    """Index one just-written doc, so a lesson is findable the moment it lands.
+
+    Best effort by design: no archive.db means there is no index to update (the
+    next `mem index` builds it), and a failure here must never lose the entry
+    that was just written.
+    """
+    if not ARCHIVE_DB.exists() or not path.exists():
+        return
+    try:
+        con = open_archive(create=True)
+        try:
+            index_docs(con, roots=[(_doc_label(path), path)], sweep=False)
+        finally:
+            con.close()
+    except (OSError, sqlite3.Error):
+        pass
 
 
 def session_summary(harness: str, session: str) -> tuple[str, str]:
@@ -3620,6 +3860,7 @@ def index_archive(dry_run: bool = False) -> dict:
         stats["sessions"] += 1
         stats["turns"] += len(rows)
     if con is not None:
+        stats.update(index_docs(con))
         con.execute("insert or replace into meta (k, v) values ('built', ?)",
                     (dt.datetime.now().isoformat(timespec="seconds"),))
         con.commit()
@@ -3627,15 +3868,19 @@ def index_archive(dry_run: bool = False) -> dict:
     return stats
 
 
-def _fts_query(words: list[str]) -> str:
+def _fts_query(words: list[str], op: str = "OR") -> str:
     """OR of the quoted words, because BM25 is the ranker.
 
     The old archive path required every word (`_matches`), so a query a person
     would actually type returned nothing while a near-miss returned plausible
     neighbours with no way to tell which had happened. Scent is a partial match
     that leads somewhere; exactness belongs in `mem show`.
+
+    `op="AND"` is for the curated docs, where a whole corpus of 74 short files
+    is searched and a doc matching one word of five is noise: the caller runs
+    AND first and fills in with OR only when that comes up short.
     """
-    return " OR ".join('"' + w.replace('"', '""') + '"' for w in words)
+    return f" {op} ".join('"' + w.replace('"', '""') + '"' for w in words)
 
 
 def scent_hits(words: list[str], days: int, limit: int) -> list[dict] | None:
@@ -3700,6 +3945,9 @@ mem query — read-only SQL over the archive index (`mem index` builds it).
   turns(harness, session, i, ts, role, digest, text)
   edges(harness, session, i, ts, kind, dst)     kind: file | command | error
   scent(harness, session, kind, i, ts, text)    FTS5; query with `where scent match '…'`
+  docs(id, label, name, slug, dated, rel, digest, sections)
+  doc_sections(doc, idx, heading, text)
+  docs_fts(heading, text, doc, idx, label)      FTS5; the curated markdown
 
 Answers that `recall` cannot:
 
@@ -3713,6 +3961,10 @@ Answers that `recall` cannot:
 
   -- the episode summaries for one harness
   select session, summary from sessions where harness='pi' and summary != '' limit 5;
+
+  -- which lessons mention a tool, newest first
+  select d.rel, docs_fts.heading from docs_fts join docs d on d.id = docs_fts.doc
+   where docs_fts match 'codesign' order by d.dated desc;
 
 Verbatim turns are one hop away: `mem show session://<harness>/<session>#turn-N`.
 """
@@ -4495,6 +4747,29 @@ def cmd_doctor(args) -> int:
         findings.append(("warn", "freshness",
                          "archive index missing — run `mem index` "
                          "(recall falls back to the unranked rg scan)"))
+
+    # The curated docs are the other half of the L1 view: a lesson on disk but
+    # not in the index is invisible to the ranked recall path, and that failure
+    # is silent — the answer just does not appear.
+    if ARCHIVE_DB.exists():
+        on_disk = 0
+        for _label, root in _doc_roots():
+            paths = [root] if root.is_file() else list(root.rglob("*.md"))
+            on_disk += sum(1 for path in paths if path.name != "README.md" and path.exists())
+        try:
+            con = open_archive()
+            try:
+                indexed_docs = con.execute("select count(*) from docs").fetchone()[0]
+            finally:
+                con.close()
+        except sqlite3.Error:
+            indexed_docs = 0
+        if indexed_docs < on_disk:
+            findings.append(("warn", "freshness",
+                             f"docs index behind: {indexed_docs} of {on_disk} doc(s) — "
+                             "run `mem index`"))
+        else:
+            findings.append(("ok", "freshness", f"docs index {indexed_docs} doc(s)"))
 
     learn_root = HOME / "docs" / "learnings"
     index_file = learn_root / "README.md"

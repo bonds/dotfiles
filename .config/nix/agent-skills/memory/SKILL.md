@@ -70,6 +70,20 @@ rebuildable, and both are outside the archive's git repo because they are derive
 | `turns` | one row per turn: `i`, `ts`, `role`, `digest`, text capped at 1.4 KB |
 | `edges` | the file/command/error entities ingest already derives, per turn |
 | `scent` | FTS5 over turn text **and** session summaries, BM25-ranked |
+| `docs` | the curated markdown: label, name, slug, date, locator, digest |
+| `doc_sections` | one row per `#`/`##`/`###` section of each doc |
+| `docs_fts` | FTS5 over those sections, heading weighted 5× the body |
+
+`recall --source docs` reads `docs_fts`, so a lesson ranks by how well a *section*
+answers the query instead of by how many query words the file happens to contain
+anywhere. AND first, OR to fill: the strict answer when there is one, partial
+scent when there is not. The hit prints the section heading and the matched
+passage, plus the doc's path — the file itself is the hop, `read` opens it.
+`mem learn` indexes the entry it just wrote, so a lesson is findable in the next
+session rather than at 3am. Keyed by `label/name`, not by path: the same lesson
+exists twice on this machine (the repo copy and the home-manager copy in
+`~/docs`), and two rows for one lesson would answer the same question twice.
+`rg` is still the fallback when `archive.db` is missing.
 
 `mem query` is the closed loop the index exists for — one read-only SELECT or
 WITH, no ATTACH/PRAGMA/DML, a row cap and a token budget:
@@ -153,8 +167,9 @@ text is skipped) and run by `mem nightly` after ingest (`--no-index` opts out).
 It covers `--days` 90 by default (recall's own default is 30), skips messages
 shorter than 60 characters because they embed close to every query, and keeps
 vectors as int8: 22k units is 44 MB, a cold build is ~3 minutes at 4 jobs.
-`mem doctor` warns when `archive.db` is missing or behind the archive, because a
-recall that ranks from a stale index answers yesterday's question today.
+`mem doctor` warns when `archive.db` is missing, behind the archive, or behind
+the docs on disk, because a recall that ranks from a stale index answers
+yesterday's question today — and an unindexed lesson simply does not appear.
 
 Embeddings: Deep Infra `BAAI/bge-m3` at $0.01/M tokens with the key pi already
 uses, ~$0.07 for a cold build. Overrides —

@@ -367,6 +367,99 @@ hits = json.load(open(sys.argv[1]))
 sys.exit(0 if hits and hits[0]["role"] == "summary" else 1)
 PY
 
+printf '\n== docs: FTS ranks sections, and learn indexes at write time ==\n'
+setup
+# The query section below reads this session, so keep one in the fixture: every
+# section in this file is self-sufficient, and this one is no exception.
+mkdir -p "$T/raw/sessions/pi/2026/11/sess-c" "$T/raw/messages/aa" \
+    "$T/raw/messages/bb" "$T/raw/messages/cc"
+printf '{"role":"user","content":[{"type":"text","text":"the flock syscall lives in fcntl"}]}' \
+    > "$T/raw/messages/aa/aa.json"
+printf '{"role":"user","content":[{"type":"text","text":"flock is missing on darwin"}]}' \
+    > "$T/raw/messages/bb/bb.json"
+printf '{"role":"user","content":[{"type":"text","text":"fcntl has a lockf equivalent"}]}' \
+    > "$T/raw/messages/cc/cc.json"
+NOW="$(date -u +%Y-%m-%dT%H:%M:%S+00:00)"
+printf '{"harness":"pi","id":"sess-c","started":"%s","ended":"%s","cwd":"/tmp","turns":3}\n' \
+    "$NOW" "$NOW" > "$T/raw/sessions/pi/2026/11/sess-c/session.json"
+for i in 0 1 2; do
+    case $i in 0) m=aa ;; 1) m=bb ;; 2) m=cc ;; esac
+    printf '{"i":%d,"msg":"%s","role":"user","ts":"%s"}\n' "$i" "$m" "$NOW" \
+        >> "$T/raw/sessions/pi/2026/11/sess-c/turns.jsonl"
+done
+cat > "$T/repo/docs/learnings/2026-11-01-flock-holds.md" <<'MD'
+# flock holds a file across processes
+
+## Symptom
+
+`flock` is missing on darwin, so a script that holds a file across processes
+fails to start.
+
+## Fix
+
+Use `fcntl.lockf` from python instead of the `flock` binary.
+MD
+cat > "$T/repo/docs/learnings/2026-11-02-process-churn.md" <<'MD'
+# process churn
+
+## Symptom
+
+A process, another process, and a third process: this file says process a lot,
+and never once the lock.
+MD
+run_sem index > "$T/out" 2>&1
+check_rc 0 $? "index builds the docs view"
+grep -q 'docs 2 doc(s)' "$T/out" && ok "reports the docs it indexed" \
+    || bad "wrong summary: $(cat "$T/out")"
+grep -q 'docs/learnings/README.md' <(run query "select id from docs" 2>&1) \
+    && bad "README indexed as a lesson" || ok "skips the README index"
+run recall "flock holds file across processes" --days 365 --source docs --json > "$T/out" 2>&1
+check_rc 0 $? "ranked docs recall runs"
+python3 - "$T/out" <<'PY' && ok "the doc with every word ranks first" || bad "wrong first hit: $(cat "$T/out")"
+import json, sys
+hits = json.load(open(sys.argv[1]))
+sys.exit(0 if hits and hits[0]["session"] == "2026-11-01-flock-holds" else 1)
+PY
+python3 - "$T/out" <<'PY' && ok "the hit names its section and the matched passage" || bad "no section: $(cat "$T/out")"
+import json, sys
+hit = json.load(open(sys.argv[1]))[0]
+sys.exit(0 if hit["text"].split(":")[0] in ("Symptom", "Fix") and "«" in hit["text"] else 1)
+PY
+python3 - "$T/out" <<'PY' && ok "and carries the file to open" || bad "no locator: $(cat "$T/out")"
+import json, sys
+hit = json.load(open(sys.argv[1]))[0]
+sys.exit(0 if hit["doc"].endswith("2026-11-01-flock-holds.md") else 1)
+PY
+run recall "flock holds file across processes" --days 365 --source docs > "$T/out" 2>&1
+grep -q '2026-11-01-flock-holds.md' "$T/out" && ok "the display prints the path" \
+    || bad "no path: $(cat "$T/out")"
+# The capture path and the indexer must agree on the id, or one lesson becomes
+# two rows at the next nightly.
+run learn fresh-lesson --repo "$T/repo" --title "fresh lesson about widgets" \
+    --symptom "the widget crashed" --cause "no guard" --fix "add the guard" > /dev/null
+run recall "widget crashed" --source docs --json > "$T/out" 2>&1
+python3 - "$T/out" <<'PY' && ok "learn indexes the entry it just wrote" || bad "not findable: $(cat "$T/out")"
+import json, sys
+hits = json.load(open(sys.argv[1]))
+sys.exit(0 if hits and hits[0]["session"].endswith("-fresh-lesson") else 1)
+PY
+run_sem index > "$T/out" 2>&1
+grep -q '0 doc(s), 0 section(s), 3 unchanged' "$T/out" \
+    && ok "the next index finds nothing new" || bad "id mismatch: $(cat "$T/out")"
+run query "select count(*) from docs" > "$T/out" 2>&1
+grep -qx '3' "$T/out" && ok "one row per lesson" || bad "wrong count: $(cat "$T/out")"
+# Doctor: a doc on disk that the index has not seen is a silent miss.
+printf '# unindexed\n\n## Symptom\n\nnobody has indexed this one yet\n' \
+    > "$T/repo/docs/learnings/2026-11-03-unindexed.md"
+run doctor > "$T/out" 2>&1
+grep -q 'docs index behind: 3 of 4' "$T/out" && ok "doctor reports docs behind the disk" \
+    || bad "no warning: $(grep docs "$T/out")"
+MEMORY_RAW="$T/raw" MEM_INDEX_DIR="$T/index2" MEM_DOCS="$T/repo/docs/learnings" \
+    MEM_EMBED_KEY_FILE="$T/absent-secret" "$MEM" recall "flock holds" --days 365 --source docs --json \
+    > "$T/out" 2>&1
+check_rc 0 $? "docs recall without an index still runs"
+grep -q 'flock-holds' "$T/out" && ok "the rg fallback still answers" || bad "fallback lost it: $(cat "$T/out")"
+
 printf '\n== query: read-only SQL over the archive index ==\n'
 run query "select count(*) as n from turns" > "$T/out" 2>&1
 check_rc 0 $? "query runs"
