@@ -3593,17 +3593,26 @@ def cmd_summarize(args) -> int:
 # time:
 #
 #   sessions  one row per session, with the digest that decides staleness
-#   turns     one row per turn, its text capped at SCENT_CHARS
+#   turns     one row per turn, its text the first SCENT_CHARS of the body
 #   edges     the file/command/error entities extract_edges already derives
-#   scent     FTS5 over turn text and session summaries, BM25-ranked
+#   scent     FTS5, one row per SCENT_CHARS window of a turn (and per summary),
+#             so a hit can come from the tail of a 4 KB build log
 #
 # Verbatim stays in raw/, one hop away with `mem show session://…`. That split is
 # the design: the index holds what a search needs and no more, so it rebuilds
 # every night and answers in one statement, and it never becomes the only copy
 # of anything. A session summary is indexed as the episode's scent — the thing
 # the summarize stage was paying for and nothing was reading.
+#
+# The windows are the correction to a measured loss: indexing only the head left
+# 62% of this corpus (63.9M of 102.9M characters, 29% of turns) unreachable, and
+# the part cut off was the tail of tool output — where a failure says what went
+# wrong.
 
 SCENT_CHARS = MESSAGE_CHARS
+# Bumped whenever SCHEMA changes shape: the archive is derived, so the cheapest
+# migration is to throw it away and let the next `mem index` rebuild from raw/.
+SCHEMA_VERSION = 2
 SCHEMA = """
 create table if not exists sessions (
   harness text not null, session text not null, started text, ended text,
@@ -3618,7 +3627,7 @@ create index if not exists edges_dst on edges (dst);
 create index if not exists edges_kind on edges (kind);
 create virtual table if not exists scent using fts5(
   harness unindexed, session unindexed, kind unindexed, i unindexed, ts unindexed,
-  text, tokenize='porter unicode61');
+  text, chunk unindexed, tokenize='porter unicode61');
 create table if not exists meta (k text primary key, v text);
 create table if not exists docs (
   id text primary key, label text, name text, slug text, dated text,
@@ -3629,6 +3638,21 @@ create virtual table if not exists docs_fts using fts5(
   heading, text, doc unindexed, idx unindexed, label unindexed,
   tokenize='porter unicode61');
 """
+
+
+def _archive_version(con: sqlite3.Connection) -> str | None:
+    """The schema marker: the version, 'legacy' for a database that never had
+    one (hand-built fixtures), or None for a `mem`-built index from before the
+    marker — the case that must be refused."""
+    try:
+        row = con.execute("select v from meta where k = 'schema'").fetchone()
+    except sqlite3.OperationalError:
+        return "legacy"
+    return row[0] if row else None
+
+
+def _archive_ok(con: sqlite3.Connection) -> bool:
+    return _archive_version(con) in (str(SCHEMA_VERSION), "legacy")
 
 
 def open_archive(create: bool = False) -> sqlite3.Connection | None:
@@ -3643,7 +3667,23 @@ def open_archive(create: bool = False) -> sqlite3.Connection | None:
         # state instead of blocking behind it.
         con.execute("pragma journal_mode=wal")
         con.executescript(SCHEMA)
+        if not _archive_ok(con):
+            # The archive is derived from raw/, so the migration is to drop it.
+            # Readers treat a wrong version as "no index" and say so, rather
+            # than running a query against columns that are not there.
+            con.close()
+            for suffix in ("", "-wal", "-shm"):
+                pathlib.Path(str(ARCHIVE_DB) + suffix).unlink(missing_ok=True)
+            con = sqlite3.connect(ARCHIVE_DB, timeout=30)
+            con.row_factory = sqlite3.Row
+            con.execute("pragma journal_mode=wal")
+            con.executescript(SCHEMA)
+        con.execute("insert or replace into meta (k, v) values ('schema', ?)",
+                    (str(SCHEMA_VERSION),))
         con.commit()
+    elif not _archive_ok(con):
+        con.close()
+        return None
     return con
 
 
@@ -3679,6 +3719,33 @@ def _doc_chunks(body: str, limit: int = DOC_SECTION_CHARS) -> list[str]:
     if current:
         out.append(current)
     return out
+
+
+def _turn_chunks(body: str, limit: int = SCENT_CHARS) -> list[str]:
+    """Split a turn's body into searchable windows instead of truncating it.
+
+    The index used to hold only the first SCENT_CHARS of a turn: measured over
+    this corpus, 16,922 of 59,259 turns (29%) had text past that cut and 62% of
+    all characters were unreachable — the tail of a build log, which is where
+    the error is. Windows break on a newline near the limit, then a space, so
+    words stay whole; a phrase straddling two windows is the one thing this
+    cannot match, and `mem show` still prints the body whole.
+    """
+    if len(body) <= limit:
+        return [body]
+    out: list[str] = []
+    rest = body
+    while len(rest) > limit:
+        cut = rest.rfind("\n", limit // 2, limit)
+        if cut < 0:
+            cut = rest.rfind(" ", limit // 2, limit)
+        if cut < 0:
+            cut = limit
+        out.append(rest[:cut])
+        rest = rest[cut:].lstrip("\n ")
+    if rest:
+        out.append(rest)
+    return [piece for piece in out if piece.strip()]
 
 
 def doc_sections(text: str) -> list[tuple[str, str]]:
@@ -3902,9 +3969,10 @@ def index_archive(dry_run: bool = False) -> dict:
             except ValueError:
                 continue
             digest = turn.get("msg") or ""
+            body = message_text(digest)
             rows[turn.get("i")] = (harness, session, turn.get("i"), turn.get("ts") or "",
                                    turn.get("role") or "", digest,
-                                   turn_text(digest)[:SCENT_CHARS])
+                                   body[:SCENT_CHARS], body)
         rows = list(rows.values())
         edges = []
         try:
@@ -3920,18 +3988,21 @@ def index_archive(dry_run: bool = False) -> dict:
         con.execute("delete from edges where harness=? and session=?", (harness, session))
         con.execute("delete from scent where harness=? and session=?", (harness, session))
         con.executemany("insert into turns (harness, session, i, ts, role, digest, text) "
-                        "values (?,?,?,?,?,?,?)", rows)
+                        "values (?,?,?,?,?,?,?)", [row[:7] for row in rows])
         con.executemany("insert into edges (harness, session, i, ts, kind, dst) "
                         "values (?,?,?,?,?,?)", edges)
         con.executemany(
-            "insert into scent (harness, session, kind, i, ts, text) values (?,?,?,?,?,?)",
-            [(h, s, "turn", i, ts, text) for h, s, i, ts, _role, _digest, text in rows
-             if text.strip()])
+            "insert into scent (harness, session, kind, i, ts, text, chunk) "
+            "values (?,?,?,?,?,?,?)",
+            [(h, s, "turn", i, ts, piece, n)
+             for h, s, i, ts, _role, _digest, _preview, body in rows
+             for n, piece in enumerate(_turn_chunks(body))])
         if summary:
-            con.execute("insert into scent (harness, session, kind, i, ts, text) "
-                        "values (?,?,?,?,?,?)",
+            con.execute("insert into scent (harness, session, kind, i, ts, text, chunk) "
+                        "values (?,?,?,?,?,?,?)",
                         (harness, session, "summary", -1,
-                         (rows[0][3] if rows else str(manifest.get("started") or "")), summary))
+                         (rows[0][3] if rows else str(manifest.get("started") or "")),
+                         summary, 0))
             stats["summaries"] += 1
         con.execute(
             "insert or replace into sessions (harness, session, started, ended, cwd, turns, "
@@ -3991,12 +4062,20 @@ def scent_hits(words: list[str], days: int, limit: int) -> list[dict] | None:
             return []
 
     try:
-        rows = rank("summary", max(limit, 3)) + rank("turn", max(limit * 4, 12))
+        rows = rank("summary", max(limit, 3)) + rank("turn", max(limit * 8, 24))
     finally:
         con.close()
     cutoff = (dt.datetime.now() - dt.timedelta(days=days)).isoformat()[:19]
     hits = []
+    seen = set()
     for row in rows:
+        # One turn is several scent rows now, so a long body could fill the
+        # whole budget with its own windows. The first row for a turn is its
+        # best-ranked window, and that is the snippet worth showing.
+        key = (row["harness"], row["session"], row["kind"], row["i"])
+        if key in seen:
+            continue
+        seen.add(key)
         when = row["ts"] or ""
         if days and when and when[:19] < cutoff:
             continue
@@ -4378,14 +4457,20 @@ QUERY_SCHEMA = """\
 mem query — read-only SQL over the archive index (`mem index` builds it).
 
   sessions(harness, session, started, ended, cwd, turns, models, summary)
-  turns(harness, session, i, ts, role, digest, text)
+  turns(harness, session, i, ts, role, digest, text)   text = the first 1,400 chars
   edges(harness, session, i, ts, kind, dst)     kind: file | command | error
-  scent(harness, session, kind, i, ts, text)    FTS5; query with `where scent match '…'`
+  scent(harness, session, kind, i, ts, text, chunk)    FTS5, one row per 1,400-char
+      window of a turn body (kind='turn', chunk=0..n) and per session summary;
+      query with `where scent match '…'`
   docs(id, label, name, slug, dated, rel, digest, sections)
   doc_sections(doc, idx, heading, text)
   docs_fts(heading, text, doc, idx, label)      FTS5; the curated markdown
 
 Answers that `recall` cannot:
+
+  -- the tail of a long tool output, which `turns.text` does not carry
+  select session, i, chunk from scent where scent match 'linker command failed'
+   order by bm25(scent) limit 10;
 
   -- every session where a build failed, newest first
   select session, ts, dst from edges where kind='error' and dst like '%xcodebuild%'
@@ -4438,6 +4523,10 @@ def archive_sql(sql: str, limit: int) -> list[dict]:
     con.row_factory = sqlite3.Row
     con.execute("pragma query_only=1")
     try:
+        if not _archive_ok(con):
+            # A stale shape answers the wrong question quietly; refuse it the
+            # same way the ranked path does, and name the fix.
+            raise ValueError("the archive index predates this schema — run `mem index`")
         return [dict(row) for row in con.execute(sql).fetchmany(limit)]
     except sqlite3.Error as exc:
         raise ValueError(f"query failed: {exc}") from exc

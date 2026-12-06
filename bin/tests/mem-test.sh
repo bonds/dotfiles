@@ -287,6 +287,71 @@ run_sem recall mutex --days 365 --mode semantic --source pi --min-score 0.58 --j
 run_sem recall mutex --days 365 --mode semantic --source pi --min-score 0 --json > "$T/out" 2>&1
 [ "$(json_len)" = 4 ] && ok "--min-score 0 keeps everything" || bad "expected 4: $(cat "$T/out")"
 
+printf '\n== recall: a long turn is searchable past its first 1,400 chars ==\n'
+setup
+mkdir -p "$T/raw/sessions/pi/2026/11/sess-l" "$T/raw/messages/11" "$T/raw/messages/22"
+# Turn 0 is 6 KB: the marker sits in the head and again in the tail, so a hit
+# from either window must resolve to the same turn. Turn 1 mentions it too.
+python3 - "$T/raw/messages/11/11.json" <<'PY'
+import json, sys
+head = "the quokkawindow flag starts here\n"
+mid = "".join(f"build step {n}: compiling target part {n} ok\n" for n in range(140))
+tail = "linker failed: quokkawindow at the end of the log\n"
+body = head + mid + tail
+assert len(body) > 4000, len(body)
+json.dump({"role": "tool", "content": [{"type": "text", "text": body}]}, open(sys.argv[1], "w"))
+PY
+printf '{"role":"user","content":[{"type":"text","text":"quokkawindow also appears in a short turn"}]}' \
+    > "$T/raw/messages/22/22.json"
+NOW="$(date -u +%Y-%m-%dT%H:%M:%S+00:00)"
+printf '{"harness":"pi","id":"sess-l","started":"%s","ended":"%s","cwd":"/tmp","turns":2}\n' \
+    "$NOW" "$NOW" > "$T/raw/sessions/pi/2026/11/sess-l/session.json"
+printf '{"i":0,"msg":"11","role":"tool","ts":"%s"}\n' "$NOW" \
+    >> "$T/raw/sessions/pi/2026/11/sess-l/turns.jsonl"
+printf '{"i":1,"msg":"22","role":"user","ts":"%s"}\n' "$NOW" \
+    >> "$T/raw/sessions/pi/2026/11/sess-l/turns.jsonl"
+run_sem index > "$T/out" 2>&1
+check_rc 0 $? "index builds the long turn"
+[ "$(run query "select count(*) c from scent where session='sess-l' and kind='turn'" | tail -1)" -ge 3 ] \
+    && ok "the body is indexed in several windows" \
+    || bad "windows: $(run query "select count(*) from scent where session='sess-l'")"
+[ "$(run query "select count(*) c from turns where session='sess-l' and i=0 and length(text)=1400" | tail -1)" = 1 ] \
+    && ok "turns.text stays the documented head" || bad "preview width changed"
+# The marker's last occurrence is past the old 1,400-char cut: 2 windows of
+# turn 0 plus turn 1, so three scent rows must match.
+[ "$(run query "select count(*) c from scent where scent match '\"quokkawindow\"'" | tail -1)" = 3 ] \
+    && ok "the tail is in the index, not just the head" \
+    || bad "scent rows: $(run query "select count(*) from scent where scent match '\"quokkawindow\"'")"
+run recall quokkawindow --days 365 --source archive --json > "$T/out" 2>&1
+check_rc 0 $? "recall runs over the long turn"
+python3 - "$T/out" <<'PY' && ok "two turns, one hit each, and the tail window is the snippet" || bad "chunked hits: $(cat "$T/out")"
+import json, sys
+hits = json.load(open(sys.argv[1]))
+assert len(hits) == 2, [h["anchor"] for h in hits]
+assert {h["anchor"] for h in hits} == {"session://pi/sess-l#turn-0", "session://pi/sess-l#turn-1"}, hits
+long = [h for h in hits if h["anchor"].endswith("turn-0")][0]
+assert "at the end" in long["text"], long["text"]
+PY
+
+printf '\n== archive: an index from an older schema is refused, not answered ==\n'
+setup
+mkdir -p "$T/index"
+python3 - "$T/index/archive.db" <<'DB'
+import sqlite3, sys
+con = sqlite3.connect(sys.argv[1])
+con.execute("create table meta (k text primary key, v text)")
+con.execute("insert into meta values ('schema', '1')")
+con.commit()
+DB
+run query "select 1" > "$T/out" 2>&1
+check_rc 2 $? "a stale archive.db is an error"
+grep -q 'predates this schema' "$T/out" && ok "and it names the fix" \
+    || bad "message: $(cat "$T/out")"
+# The ranked path must degrade to the rg fallback rather than query columns
+# that are not there.
+run recall anything --days 365 --source archive --json > "$T/out" 2>&1
+check_rc 0 $? "recall still runs on a stale index"
+
 printf '\n== recall: the archive requires every word when there is no index ==\n'
 setup
 mkdir -p "$T/raw/sessions/pi/2026/11/sess-c" "$T/raw/messages/aa" \

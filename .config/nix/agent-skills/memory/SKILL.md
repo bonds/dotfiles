@@ -124,6 +124,16 @@ nothing while a near-miss returned plausible neighbours with no way to tell the
 two apart. `rg` is still the fallback when `archive.db` is missing, and it keeps
 the old every-word contract.
 
+**One `scent` row per 1,400-char window, not per turn.** The index used to hold
+only a turn's first 1,400 characters, which left 62% of this corpus (63.9M of
+102.9M characters, 29% of turns) unsearchable — and the part cut off was the
+tail of tool output, where a failure says what went wrong. So search reaches the
+end of a build log now, `turns.text` is still the head (a preview, not the
+turn), and `scent.chunk` says which window matched. Bump `SCHEMA_VERSION` when
+the shape changes: a stale `archive.db` is refused by `mem query` and skipped by
+`recall` (which falls back to `rg`) until the next `mem index` drops and rebuilds
+it from `raw/`.
+
 Rebuild cost is per session, not per turn: `index_archive` stores a digest of
 `turns.jsonl` plus the summary, so only sessions that changed are re-read. The
 nightly `index` stage builds it before embedding, and needs no embedder to do so.
