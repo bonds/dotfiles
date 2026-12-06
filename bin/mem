@@ -995,10 +995,25 @@ def cmd_recall(args) -> int:
     # bury every learnings entry under this week's conversation it came out of,
     # which inverts the point: the distilled answer is the answer, the session is
     # its evidence.
+    by_score = lambda h: (h.get("score", 0), h["when"])
     curated = sorted((h for h in hits if h["source"].startswith("docs/")),
-                     key=rank_key, reverse=True)
+                     key=by_score, reverse=True)
     evidence = sorted((h for h in hits if not h["source"].startswith("docs/")),
-                      key=rank_key, reverse=True)
+                      key=by_score, reverse=True)
+    # A summary leads its own session — it is the episode's index entry — but it
+    # does not lead every other session's hits. Sorting every summary first did
+    # that, and in hybrid mode six keyword summaries took slots 1-6 and pushed
+    # the session semantic search had found at rank 1 down to 7: the fusion
+    # could not outrank a class it never competed with. Sessions keep their best
+    # hit's rank; inside one, the summary comes first.
+    by_session: dict[tuple, list[dict]] = {}
+    for hit in evidence:
+        by_session.setdefault((hit["source"], hit["session"]), []).append(hit)
+    evidence = [
+        hit
+        for group in by_session.values()
+        for hit in sorted(group, key=lambda h: h.get("role") == "summary", reverse=True)
+    ]
 
     ordered = curated + evidence
     if args.json:
