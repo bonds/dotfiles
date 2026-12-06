@@ -20,6 +20,7 @@ import brief from "../memory-brief.ts";
 import compact from "../auto-compact.ts";
 import recall from "../memory-recall.ts";
 import nudge from "../learning-nudge.ts";
+import failureHint from "../failure-hint.ts";
 import gate from "../permission-gate.ts";
 import learningsByPath from "../learnings-by-path.ts";
 import { mkdtempSync, writeFileSync } from "node:fs";
@@ -42,7 +43,11 @@ function ok(label: string, condition: boolean, detail = "") {
 }
 
 /** A fake pi: collects handlers, and records (or stubs) exec calls. */
-function harness(extension: (pi: any) => void, exec?: (cmd: string, args: string[]) => any) {
+function harness(
+	extension: (pi: any) => void,
+	exec?: (cmd: string, args: string[]) => any,
+	extra: Record<string, unknown> = {},
+) {
 	const handlers: Record<string, Handler[]> = {};
 	const calls: string[][] = [];
 	const statuses: Array<[string, string | undefined]> = [];
@@ -55,6 +60,7 @@ function harness(extension: (pi: any) => void, exec?: (cmd: string, args: string
 			if (exec) return exec(cmd, args);
 			return { code: 1, stdout: "", stderr: "" };
 		},
+		...extra,
 	};
 	extension(pi);
 	const fire = async (name: string, event: any, ctx: any = {}) => {
@@ -428,6 +434,76 @@ const hintOf = (result: any) =>
 	const second = hintOf(await h.fire("turn_end", {}));
 	ok("queues the overflow for the next turn", (String(second?.content).match(/Trap \d/g) ?? []).length === 1);
 	process.env.MEM_LEARNINGS_DIR = learnDir;
+}
+
+
+console.log("\n== failure-hint: the archive answers a failed call ==");
+
+const priorJson = (fix: string | undefined, seen: boolean) =>
+	JSON.stringify({
+		class: "zsh: command not found: launcHtl",
+		fixes: fix ? [{ rel: "docs/learnings/2026-12-04-emitted-commands.md", fix }] : [],
+		seen: seen ? [{ anchor: "session://pi/abc#turn-3", when: "2026-12-04", hits: 2 }] : [],
+	});
+const failing = (message: string, toolName = "bash") => ({
+	toolName,
+	isError: true,
+	input: { command: "launcHtl kickstart" },
+	content: text(message),
+});
+
+{
+	// OMP: the hint rides on the tool result, before the next provider request.
+	const h = harness(failureHint, () => ({ code: 0, stdout: priorJson("emit the command to a file", true) }), { zod: {} });
+	await h.fire("session_start", {});
+	const out = await h.fire("tool_result", failing("zsh: command not found: launcHtl"));
+	const context = String(out?.additionalContext ?? "");
+	ok("injects on a failed call", context.includes("prior session hit"), context);
+	ok("names the fix", context.includes("emit the command to a file"), context);
+	ok("carries the doc to open", context.includes("docs/learnings/2026-12-04"), context);
+	ok("carries the prior session anchor", context.includes("session://pi/abc"), context);
+	ok("asks mem prior with the harness", h.calls[0]?.includes("--harness"), JSON.stringify(h.calls));
+	ok("does not inject twice for one class", (await h.fire("tool_result", failing("zsh: command not found: launcHtl"))) === undefined);
+	ok("the lookup is cached", h.calls.length === 1, JSON.stringify(h.calls));
+}
+
+{
+	// pi: no additionalContext, so the hint is a custom message at turn_end.
+	const h = harness(failureHint, () => ({ code: 0, stdout: priorJson("emit the command to a file", false) }));
+	await h.fire("session_start", {});
+	ok("pi injects nothing on the tool result", (await h.fire("tool_result", failing("zsh: command not found: launcHtl"))) === undefined);
+	const out = await h.fire("turn_end", { entries: [] });
+	ok("pi delivers it at turn_end", String(out?.entries?.at(-1)?.content ?? "").includes("prior session hit"));
+	ok("and does not display it", out?.entries?.at(-1)?.display === false);
+	ok("once per turn only", (await h.fire("turn_end", { entries: [] })) === undefined);
+}
+
+{
+	// A search that found nothing is a result: no lookup at all.
+	const h = harness(failureHint, () => ({ code: 0, stdout: priorJson("x", true) }), { zod: {} });
+	await h.fire("session_start", {});
+	ok("skips a search tool's exit 1", (await h.fire("tool_result", failing("exit code 1", "rg"))) === undefined);
+	ok("and never calls mem", h.calls.length === 0, JSON.stringify(h.calls));
+	ok("skips a silent negative exit", (await h.fire("tool_result", failing("exit code 141"))) === undefined);
+}
+
+{
+	// Nothing prior: the hint must cost nothing.
+	const h = harness(failureHint, () => ({ code: 0, stdout: priorJson(undefined, false) }), { zod: {} });
+	await h.fire("session_start", {});
+	ok("injects nothing when the archive is silent", (await h.fire("tool_result", failing("zsh: command not found: launcHtl"))) === undefined);
+	ok("but still asked once", h.calls.length === 1);
+}
+
+{
+	// Four distinct failures: the cap holds at three.
+	const h = harness(failureHint, () => ({ code: 0, stdout: priorJson("fix it", true) }), { zod: {} });
+	await h.fire("session_start", {});
+	const results = [];
+	for (let i = 0; i < 4; i += 1) {
+		results.push(await h.fire("tool_result", failing(`rg: unrecognized flag --nope${i}`)));
+	}
+	ok("caps injections per session", results.filter(Boolean).length === 3, String(results.filter(Boolean).length));
 }
 
 console.log(`\n== summarized: ${pass} passed, ${fail} failed ==\n`);

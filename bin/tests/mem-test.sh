@@ -367,6 +367,65 @@ hits = json.load(open(sys.argv[1]))
 sys.exit(0 if hits and hits[0]["role"] == "summary" else 1)
 PY
 
+printf '\n== prior: the failure trigger ==\n'
+setup
+mkdir -p "$T/raw/sessions/pi/2026/11/sess-e" "$T/raw/messages/ee"
+cat > "$T/repo/docs/learnings/2026-11-05-terminal-prompts-disabled.md" <<'MD'
+# credential prompts are disabled
+
+## Symptom
+
+`git push` over https fails with `fatal: could not read Username for https://github.com: terminal prompts disabled`.
+
+## Cause
+
+git has no tty to prompt on.
+
+## Fix
+
+Use the ssh remote, or set `credential.helper=osxkeychain`.
+MD
+NOW="$(date -u +%Y-%m-%dT%H:%M:%S+00:00)"
+printf '{"harness":"pi","id":"sess-e","started":"%s","ended":"%s","cwd":"/tmp/repo","turns":1}\n' \
+    "$NOW" "$NOW" > "$T/raw/sessions/pi/2026/11/sess-e/session.json"
+printf '{"role":"assistant","content":[{"type":"tool_call","name":"bash","arguments":{"command":"git push"},"status":"error","output":"fatal: could not read Username for https://github.com: terminal prompts disabled"}]}' \
+    > "$T/raw/messages/ee/ee.json"
+printf '{"i":0,"msg":"ee","role":"assistant","ts":"%s"}\n' "$NOW" \
+    > "$T/raw/sessions/pi/2026/11/sess-e/turns.jsonl"
+# The index reads the edges the ingest path derived, so a hand-built session
+# carries its own: this is the `error` edge the hint cites.
+printf '{"turn":0,"ts":"%s","kind":"error","dst":"fatal: could not read Username for https://github.com: terminal prompts disabled"}\n' \
+    "$NOW" > "$T/raw/sessions/pi/2026/11/sess-e/edges.jsonl"
+run_sem index > "$T/out" 2>&1
+run prior "fatal: could not read Username for https://github.com: terminal prompts disabled" --json > "$T/out" 2>&1
+check_rc 0 $? "prior runs"
+python3 - "$T/out" <<'PY' && ok "names the curated fix" || bad "no fix: $(cat "$T/out")"
+import json, sys
+d = json.load(open(sys.argv[1]))
+sys.exit(0 if d["fixes"] and "credential.helper" in (d["fixes"][0].get("fix") or "") else 1)
+PY
+python3 - "$T/out" <<'PY' && ok "cites the prior session" || bad "no prior session: $(cat "$T/out")"
+import json, sys
+d = json.load(open(sys.argv[1]))
+sys.exit(0 if d["seen"] and d["seen"][0]["anchor"] == "session://pi/sess-e" else 1)
+PY
+run prior "fatal: could not read Username for https://github.com: terminal prompts disabled" \
+    --session sess-e --json > "$T/out" 2>&1
+python3 - "$T/out" <<'PY' && ok "never cites the session that is asking" || bad "cited itself: $(cat "$T/out")"
+import json, sys
+d = json.load(open(sys.argv[1]))
+sys.exit(0 if not d["seen"] else 1)
+PY
+# A class line with no specific word must not borrow a lesson: `permission
+# denied` appears in a dozen unrelated entries, and a confidently wrong fix is
+# worse than no hint.
+run prior "cp: /nix/store/abc: Permission denied" > "$T/out" 2>/dev/null
+check_rc 0 $? "a miss is not an error"
+[ -s "$T/out" ] && bad "invented a fix for a generic error: $(cat "$T/out")" \
+    || ok "prints nothing on a generic failure"
+run prior "totally unrelated words here" > "$T/out" 2>/dev/null
+[ -s "$T/out" ] && bad "printed on a miss: $(cat "$T/out")" || ok "prints nothing on a miss"
+
 printf '\n== docs: FTS ranks sections, and learn indexes at write time ==\n'
 setup
 # The query section below reads this session, so keep one in the fixture: every

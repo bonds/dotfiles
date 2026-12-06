@@ -16,6 +16,7 @@ Subcommands:
   mem inbox show
   mem distill [--json] [--stale-days N] [--no-check]
   mem recall <query> [--days N] [--limit N] [--tokens N] [--source pi|omp|opencode|hermes]
+  mem prior <failure text> [--json]  what the archive knows: the fix, and who hit it before
   mem query [SQL] [--limit N]     read-only SQL over the archive index; no SQL prints the schema
   mem index [--days N] [--docs-only] [--rebuild]
   mem show session://<harness>/<id>[#turn-N]
@@ -1016,6 +1017,36 @@ def cmd_recall(args) -> int:
     show(evidence, args.limit * 2)
     if dropped:
         print(f"  … {dropped} hit(s) over the {budget}-token budget (raise with --tokens)")
+    return 0
+
+
+def cmd_prior(args) -> int:
+    """What the archive already knows about this failure — for the hooks.
+
+    Exit 0 and no stdout when it knows nothing: this runs inside a session's
+    tool loop, and a hint that is missing must cost nothing at all.
+    """
+    line = prior_line(" ".join(args.text))
+    tokens = prior_tokens(line)
+    if not tokens:
+        return 0
+    klass = prior_class(line)
+    fixes = prior_fixes(klass, tokens)
+    seen = prior_seen(tokens, exclude_session=args.session)
+    if args.json:
+        print(json.dumps({"class": klass, "tokens": tokens,
+                          "fixes": fixes, "seen": seen}))
+        return 0
+    if not fixes and not seen:
+        print(f'mem: nothing prior for "{klass[:80]}"', file=sys.stderr)
+        return 0
+    print(f'mem: this failure has a prior record — "{klass[:100]}"')
+    for hit in fixes:
+        body = hit.get("fix") or hit.get("symptom") or hit.get("text")
+        print(f"  fix: {body}")
+        print(f"       ({hit.get('rel') or hit['slug']})")
+    for hit in seen[:2]:
+        print(f"  seen {hit['hits']}x, last {hit['when']} — {hit['anchor']}")
     return 0
 
 
@@ -3976,6 +4007,255 @@ def scent_hits(words: list[str], days: int, limit: int) -> list[dict] | None:
     return hits
 
 
+# ---------------------------------------------------------------- prior --
+#
+# The failure trigger. `recall` is a closed-loop search that only runs when the
+# model decides to ask; at the moment a command fails the model is reading an
+# error, not deciding to search. This answers the question the failure already
+# asked: has this happened before, and what fixed it?
+#
+# Two sources, in order of value:
+#   docs/learnings  the curated entry whose Symptom matches the error class
+#   edges           the prior sessions that hit the same class, by anchor
+#
+# It runs on every distinct failure of every session, so it is local-only,
+# bounded, and prints nothing to stdout when it knows nothing.
+
+PRIOR_TOKENS = 6
+PRIOR_LIMIT = 2
+# Words that must still sit together in the doc for the doc to be about this
+# failure. Two is `parent directories`; three is a phrase.
+PRIOR_PHRASE = 3
+# A token this long that names at most PRIOR_DF docs is an identifier (a flag, a
+# binary, a symbol): unambiguous on its own, with no phrase needed.
+PRIOR_IDENT = 14
+PRIOR_DF = 6
+PRIOR_FIX_CHARS = 240
+
+# Words that appear in every failure and distinguish none. Kept small on
+# purpose: "file" and "directory" are what make `No such file or directory`
+# specific.
+_PRIOR_STOP = {
+    "the", "and", "for", "not", "with", "from", "this", "that", "was", "were",
+    "are", "but", "you", "your", "can", "cannot", "could", "would", "should",
+    "error", "failed", "failure", "exit", "code", "status", "command", "tool",
+    "output", "see", "try", "used", "using", "line", "such", "while", "when",
+}
+
+_ANSI = re.compile(r"\x1b\[[0-9;]*[A-Za-z]")
+_FIX_HEADING = re.compile(r"(?i)^(fix|workaround|solution|resolution|answer)\b")
+_SYMPTOM_HEADING = re.compile(r"(?i)^symptom\b")
+
+
+def prior_line(text: str) -> str:
+    """The line that reports the failure, not the dump that contains it."""
+    cleaned = _ANSI.sub("", str(text or ""))
+    return first_error_line(cleaned) or next(
+        (line.strip() for line in cleaned.splitlines() if line.strip()), "")
+
+
+def prior_class(line: str) -> str:
+    """The stable part of a failure: paths, ids, addresses and numbers vary per
+    occurrence, the reason does not."""
+    out = re.sub(r"(?:/[\w.@+-]+){2,}", "<path>", line)
+    out = re.sub(r"\b[0-9a-f]{8}-[0-9a-f-]{20,}\b", "<id>", out, flags=re.I)
+    out = re.sub(r"\b[0-9a-f]{40,}\b", "<hash>", out, flags=re.I)
+    out = re.sub(r"\b0x[0-9a-f]+\b", "<addr>", out, flags=re.I)
+    out = re.sub(r":\d+(?::\d+)?\b", ":<n>", out)
+    out = re.sub(r"\b\d+\b", "<n>", out)
+    return re.sub(r"\s+", " ", out).strip()[:160]
+
+
+def prior_tokens(line: str) -> list[str]:
+    """The words FTS should AND: longest first, because they are the least
+    ambiguous and a failure line is mostly boilerplate."""
+    words = re.findall(r"[a-z][a-z0-9_.+-]{2,}", line.lower())
+    keep = [w for w in words if w not in _PRIOR_STOP]
+    return sorted(dict.fromkeys(keep), key=len, reverse=True)[:PRIOR_TOKENS]
+
+
+def _prior_overlap(tokens: list[str], text: str) -> int:
+    """How many tokens the text plausibly carries. Prefix-matched, because FTS
+    stems (`failing`/`failed`) and a plain substring test does not."""
+    low = text.lower()
+    return sum(1 for token in tokens if token[:5] in low)
+
+
+def _raw_words(text: str) -> list[str]:
+    return re.findall(r"[a-z0-9]{2,}", text.lower())
+
+
+def _prior_run(a: list[str], b: list[str]) -> list[str]:
+    """The longest contiguous run of shared words — the phrase that survived.
+
+    This is the precision test for a docs hit. BM25 over a class line of
+    boilerplate (`fatal: not a git repository …`) happily matches a section that
+    merely contains those words apart: the TouchID lesson has `repository` and
+    `parent directories` and is not about git at all. A failure is only "the
+    same failure" if three words still sit together in the same order.
+    """
+    if not a or not b:
+        return []
+    best: list[str] = []
+    prev = [0] * (len(b) + 1)
+    for i, x in enumerate(a, 1):
+        cur = [0] * (len(b) + 1)
+        for j, y in enumerate(b, 1):
+            if x == y:
+                cur[j] = prev[j - 1] + 1
+                if cur[j] > len(best):
+                    best = a[i - cur[j]:i]
+        prev = cur
+    return best
+
+
+# Words that describe *any* failure: a run made only of these says nothing
+# about which failure it was (`command not found` is in every tool's story),
+# so a doc needs one word of its own to be the doc for this one.
+_PRIOR_BOILER = set("""command not found permission denied no such file files directory directories
+error errors failed failure fatal invalid unknown option options flag flags argument arguments
+operation permitted exit code status cannot could would should does did is was were the a an to
+of in on at by for and or with from your this that it be has have been being while when
+path hash addr id""".split())
+
+
+def _prior_ident(token: str) -> bool:
+    """A flag, a path, a symbol, a long compound — not a word of English prose.
+
+    The distinction matters: `--showuntrackedfiles` names its lesson on its own,
+    while `unrecognized` is a word three unrelated lessons happen to use.
+    """
+    return len(token) >= PRIOR_IDENT or bool(re.search(r"[-_./0-9]", token))
+
+
+def _prior_df(con: sqlite3.Connection, token: str) -> int:
+    """How many curated docs carry this token — the corpus's own rarity test."""
+    try:
+        row = con.execute(
+            "select count(distinct doc) from docs_fts where docs_fts match ?",
+            ('"' + token.replace('"', '""') + '"',)).fetchone()
+    except sqlite3.OperationalError:
+        return 0
+    return row[0] if row else 0
+
+
+def prior_fixes(line: str, tokens: list[str], limit: int = PRIOR_LIMIT) -> list[dict]:
+    """The curated entry that names this failure, with its Fix section.
+
+    One OR query (bm25 ranks, as everywhere else), then a precision test on the
+    doc's own words. Two ways a doc qualifies:
+
+      phrase  three words of the failure line still sit together, one of them
+              specific — `launcHtl command not found`
+      ident   an identifier (`--showuntrackedfiles`, a path, a long compound)
+              that names at most PRIOR_DF docs appears in the doc's account of
+              the problem
+
+    Either test looks only at the matched passage and the Symptom/Cause
+    sections, never at the whole file: the rage lesson mentions
+    `showuntrackedfiles` once, in a Fix about something else entirely, and a
+    hit from there would be a confidently wrong fix.
+    """
+    con = open_archive()
+    if con is None:
+        return []
+    want = _raw_words(line)
+    found: list[dict] = []
+    try:
+        # Identifiers first: a flag or symbol that names at most PRIOR_DF docs
+        # needs no phrase — the token is the lesson.
+        rare = [t for t in tokens
+                if _prior_ident(t) and t not in _PRIOR_BOILER
+                and _prior_df(con, t) <= PRIOR_DF]
+        try:
+            rows = con.execute(
+                "select f.doc, f.heading, f.text, d.slug, d.rel, d.dated "
+                "from docs_fts f join docs d on d.id = f.doc "
+                "where docs_fts match ? order by bm25(docs_fts, 5.0, 1.0) limit 40",
+                (_fts_query(tokens, "OR"),)).fetchall()
+        except sqlite3.OperationalError:
+            return []
+        seen: set[str] = set()
+        for row in rows:
+            if row["slug"] in seen:
+                continue
+            sections = con.execute(
+                "select heading, text from doc_sections where doc = ?",
+                (row["doc"],)).fetchall()
+            symptom = next((r for r in sections if _SYMPTOM_HEADING.match(r["heading"] or "")), None)
+            cause = next((r for r in sections if re.match(r"(?i)^cause\b", r["heading"] or "")), None)
+            fix = next((r for r in sections if _FIX_HEADING.match(r["heading"] or "")), None)
+            passage = " ".join((row["text"] or "").split())
+            account = " ".join(
+                part for part in (passage,
+                                  " ".join((symptom["text"] or "").split()) if symptom else "",
+                                  " ".join((cause["text"] or "").split()) if cause else "")
+                if part).lower()
+            run = _prior_run(want, _raw_words(passage))
+            phrase = (len(run) >= PRIOR_PHRASE
+                      and any(len(word) >= 3 and word not in _PRIOR_BOILER
+                              for word in run))
+            if not phrase and not any(t in account for t in rare):
+                continue
+            seen.add(row["slug"])
+            hit = {
+                "slug": row["slug"],
+                "rel": row["rel"],
+                "dated": row["dated"],
+                "heading": row["heading"],
+                "text": passage[:PRIOR_FIX_CHARS],
+            }
+            if fix:
+                hit["fix"] = " ".join((fix["text"] or "").split())[:PRIOR_FIX_CHARS]
+            if symptom:
+                hit["symptom"] = " ".join((symptom["text"] or "").split())[:PRIOR_FIX_CHARS]
+            found.append(hit)
+            if len(found) >= limit:
+                break
+    finally:
+        con.close()
+    return found
+
+
+def prior_seen(tokens: list[str], limit: int = 3, exclude_session: str = "",
+               days: int = 365) -> list[dict]:
+    """Prior sessions whose error edges carry this class.
+
+    Two tokens, not one: every failure line in the archive contains `error` or
+    `failed`, and matching on that alone would cite a thousand sessions. The
+    LIKE is a scan of ~40k rows — 30 ms, which is the budget.
+    """
+    con = open_archive()
+    if con is None or len(tokens) < 2:
+        return []
+    like = [f"%{token}%" for token in tokens[:2]]
+    cutoff = (dt.date.today() - dt.timedelta(days=days)).isoformat()
+    try:
+        rows = con.execute(
+            "select e.harness, e.session, min(e.ts) as first, max(e.ts) as last, "
+            "count(*) as hits, s.cwd from edges e "
+            "left join sessions s on s.harness = e.harness and s.session = e.session "
+            "where e.kind = 'error' and "
+            + " and ".join("lower(e.dst) like ?" for _ in like)
+            + " group by e.harness, e.session order by last desc limit ?",
+            (*like, limit * 3)).fetchall()
+    except sqlite3.OperationalError:
+        return []
+    finally:
+        con.close()
+    out = []
+    for row in rows:
+        if exclude_session and row["session"] == exclude_session:
+            continue
+        when = (row["last"] or "")[:10]
+        if when and when < cutoff:
+            continue
+        out.append({"harness": row["harness"], "session": row["session"],
+                    "when": when, "hits": row["hits"], "cwd": row["cwd"],
+                    "anchor": f"session://{row['harness']}/{row['session']}"})
+    return out[:limit]
+
+
 QUERY_SCHEMA = """\
 mem query — read-only SQL over the archive index (`mem index` builds it).
 
@@ -5750,6 +6030,13 @@ def main(argv: list[str]) -> int:
     recall.add_argument("--include-archive", action="store_true",
                         help="also search docs/archive (abandoned approaches)")
     recall.set_defaults(fn=cmd_recall)
+
+    prior = sub.add_parser("prior", help="what the archive knows about a failure (the failure hook calls it)")
+    prior.add_argument("text", nargs="*", help="the failure text: stderr, or the whole tool result")
+    prior.add_argument("--session", default="", help="the current session, never cited back")
+    prior.add_argument("--harness", default="", help="the current harness")
+    prior.add_argument("--json", action="store_true", help="emit records instead of text")
+    prior.set_defaults(fn=cmd_prior)
 
     idx = sub.add_parser("index", help="build the archive index (FTS5 + edges) and embed for semantic recall")
     idx.add_argument("--days", type=int, default=INDEX_DAYS, help=f"only embed turns newer than this (default {INDEX_DAYS})")

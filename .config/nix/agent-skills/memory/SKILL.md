@@ -206,9 +206,18 @@ bare repo has no `.git` there.
 
 ## Recall on demand, and the nudge
 
-Two more `pi` extensions use `mem` at the moments a lesson is either useful or
-being made, and a third puts a lesson in front of the file it describes. All are
-gated, because recall costs a network round-trip and a nudge costs attention:
+Four more `pi` extensions use `mem` at the moments a lesson is either useful or
+being made, and two put a lesson in front of the situation that needs it. All
+are gated, because recall costs a network round-trip and a nudge costs attention:
+
+- **`failure-hint.ts`** is the one closed loop: everything else waits to be
+  asked, and at the moment a command fails the model is reading an error, not
+  deciding to search. So on a failed tool call it runs `mem prior` — one local
+  subprocess, 130 ms, no network — and injects the prior fix before the next
+  request (OMP's `additionalContext`; pi's `turn_end` message). One lookup per
+  failure class per session, at most three per session, and a search that found
+  nothing (`rg`/`grep`/`fd` exit 1, `| head` exit 141) never asks at all. A miss
+  injects nothing: the hint must never cost a turn.
 
 - **`memory-recall.ts`** fires only for prompts that ask about the past ("how
   did we", "last time", "have we seen"). It starts `mem recall --mode semantic`
@@ -236,9 +245,27 @@ and emits up to three per turn, once per entry per session, invisibly. The corpu
 is read once, only when a matching path appears; `MEM_LEARNINGS_DIR` points it at
 a fixture in the tests, and reading a learnings entry never hints at itself.
 
-`bun ~/.config/nix/pkgs/pi/extensions/tests/extensions-test.ts` covers all three
-against a fake `pi` (58 cases): the gating, the invisibility, the once-per-
-session rule, and the shapes that must stay silent.
+`bun ~/.config/nix/pkgs/pi/extensions/tests/extensions-test.ts` covers all four
+against a fake `pi` (75 cases): the gating, the invisibility, the once-per-
+session rule, the failure cap, and the shapes that must stay silent.
+
+`mem prior <failure text>` is the CLI behind the hook, and it is worth running by
+hand when a command fails for the second time:
+
+```
+mem prior "fatal: unrecognized argument: --showuntrackedfiles"
+  fix: Always pass `-uall` before trusting "clean" in this repo …
+       (docs/learnings/2026-10-19-showuntrackedfiles-hides-worktree-files.md)
+  seen 2x, last 2026-11-22 — session://pi/01a1fed9-…
+```
+
+It answers from two places, and precision is the whole design: a docs hit needs
+either three words of the failure line still sitting together *with one specific
+word among them*, or an identifier (`--showuntrackedfiles`, a path, a long
+compound) that names at most six docs and appears in the entry's Symptom/Cause.
+Overlap alone is not enough — `fatal: not a git repository` shares four words
+with the TouchID lesson and is not about it. When nothing passes, it prints
+nothing and exits 0, because a confidently wrong fix is worse than silence.
 
 ## Two kinds of lesson, two homes
 
@@ -368,13 +395,13 @@ so the guard is the fix and a regeneration is honestly a fresh pass.
 
 ## Per-harness wiring
 
-| Harness | Reads | Captures |
-|---|---|---|
-| pi | AGENTS.md + skills | `learnings-capture.ts`, `corrections-capture.ts` (both write the shared inbox) |
-| omp | AGENTS.md + skills (same files as pi) | the same capture extensions, linked into `~/.config/omp/agent/extensions` by `omp.nix` (OMP's config root is `PI_CONFIG_DIR=.config/omp`, not `~/.omp`); `mem brief` is injected and its sessions are ingested as source `omp` |
-| opencode | AGENTS.md from the working directory upward, `instructions:` in `opencode.jsonc`, skills | `~/.config/opencode/plugins/memory-capture.js` |
-| hermes | skills (`~/.hermes/skills/dotfiles/`); it does **not** read AGENTS.md — `SOUL.md` and `~/.hermes/memories/` are its own | shell hook in `~/.hermes/config.yaml` (`post_tool_call`) |
-| osaurus | `~/AGENTS.md` | no hooks; a custom agent can run `mem` in its sandbox |
+| Harness | Reads | Captures | Answers a failure |
+|---|---|---|---|
+| pi | AGENTS.md + skills | `learnings-capture.ts`, `corrections-capture.ts` (both write the shared inbox) | `failure-hint.ts` at `turn_end` |
+| omp | AGENTS.md + skills (same files as pi) | the same capture extensions, linked into `~/.config/omp/agent/extensions` by `omp.nix` (OMP's config root is `PI_CONFIG_DIR=.config/omp`, not `~/.omp`); `mem brief` is injected and its sessions are ingested as source `omp` | `failure-hint.ts` as `additionalContext`, before the next request |
+| opencode | AGENTS.md from the working directory upward, `instructions:` in `opencode.jsonc`, skills | `~/.config/opencode/plugins/memory-capture.js` | no — the V2 plugin API exposes an event stream, not an injection point; the model can still run `mem prior` |
+| hermes | skills (`~/.hermes/skills/dotfiles/`); it does **not** read AGENTS.md — `SOUL.md` and `~/.hermes/memories/` are its own | shell hook in `~/.hermes/config.yaml` (`post_tool_call`) | unverified — a hook's stdout is not documented as injected, so nothing claims it |
+| osaurus | `~/AGENTS.md` | no hooks; a custom agent can run `mem` in its sandbox | no hook; a custom agent can run `mem prior` |
 
 The hermes hook lives in hermes' own (untracked) config, so it is machine-local
 and has to be re-added elsewhere:

@@ -184,6 +184,10 @@ in {
     ".config/omp/agent/extensions/learnings-capture.ts".source = ../../pkgs/pi/extensions/learnings-capture.ts;
     ".config/omp/agent/extensions/corrections-capture.ts".source = ../../pkgs/pi/extensions/corrections-capture.ts;
     ".config/omp/agent/extensions/learning-nudge.ts".source = ../../pkgs/pi/extensions/learning-nudge.ts;
+    # The failure trigger: on a failed tool call, `mem prior` looks the class up
+    # in the archive and the fix is injected before the next request. This is
+    # the one place the memory store answers instead of waiting to be asked.
+    ".config/omp/agent/extensions/failure-hint.ts".source = ../../pkgs/pi/extensions/failure-hint.ts;
     ".config/omp/agent/extensions/learnings-by-path.ts".source = ../../pkgs/pi/extensions/learnings-by-path.ts;
     ".config/omp/agent/extensions/record-learning.ts".source = ../../pkgs/pi/extensions/record-learning.ts;
     # auto-compact.ts is NOT linked here. It exists because pi's built-in
