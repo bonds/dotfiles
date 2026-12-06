@@ -5880,7 +5880,12 @@ def cmd_nightly(args) -> int:
         # here must not fail the night — the archive it indexes is intact and
         # the next run retries.
         rc, out = _step(["index"])
-        tail = "\n".join(out.strip().splitlines()[-3:])
+        # The report is three lines of index output; the per-batch progress bars
+        # are what those three lines used to be. Keep the counts instead — the
+        # archive, hot and doc totals are what a morning reader checks.
+        keep = [ln for ln in out.strip().splitlines()
+                if not re.match(r"^\s*\d+/\d+ embedded", ln)]
+        tail = "\n".join(keep[-5:])
         stages.append(("index (semantic)", rc, tail))
 
     if not getattr(args, "no_distill", False):
