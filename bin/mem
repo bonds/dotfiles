@@ -4504,6 +4504,9 @@ def cmd_query(args) -> int:
 # and ignored".
 
 RECHECK_LOG = RAW_DIR.parent / "state" / "recheck.jsonl"
+# The agent runs on the 1st; a month plus a few days of slack before the brief
+# starts saying the reading is overdue (a missed wake, a vacation).
+RECHECK_STALE_DAYS = 35
 RECHECK_SQL = """
 select s.harness, count(distinct s.session) sessions, count(distinct e.session) used
 from sessions s left join edges e
@@ -6037,7 +6040,8 @@ def brief_inbox() -> dict:
 def brief_freshness() -> dict:
     """Last nightly report and index build, as ages in days."""
     out = {"last_report": None, "report_days": None, "report_ok": None,
-           "report_failed": [], "alarm": None, "index_built": None, "index_days": None}
+           "report_failed": [], "alarm": None, "index_built": None, "index_days": None,
+           "recheck_days": None}
     try:
         reports = sorted(p.stem for p in REPORTS.glob("*.md"))
     except OSError:
@@ -6077,6 +6081,17 @@ def brief_freshness() -> dict:
                 out["index_days"] = (dt.date.today() - dt.date.fromisoformat(built[:10])).days
             except ValueError:
                 pass
+    # The monthly reading is a launchd run and a notification, and a
+    # notification can be missed. Its age belongs in the one place every
+    # session reads, so an overdue check says so instead of waiting to be
+    # remembered.
+    last = recheck_last()
+    if last and last.get("ts"):
+        try:
+            stamp = dt.datetime.fromisoformat(str(last["ts"]))
+            out["recheck_days"] = (dt.datetime.now(dt.timezone.utc) - stamp).days
+        except ValueError:
+            pass
     return out
 
 
@@ -6137,6 +6152,9 @@ def brief_text(cwd: pathlib.Path, repo, learnings: list, inbox: dict, fresh: dic
             "and dst like '%x%'\"`; tables: sessions turns edges scent docs; "
             "`mem recall <q> --mode hybrid`; `mem show <anchor>` = the verbatim turn"
         )
+        days = fresh.get("recheck_days")
+        if days is not None and days > RECHECK_STALE_DAYS:
+            lines.append(f"recheck: last archive-use reading {days}d ago — `mem recheck`")
 
     if inbox["count"]:
         age = f", oldest {inbox['oldest_days']}d" if inbox["oldest_days"] is not None else ""

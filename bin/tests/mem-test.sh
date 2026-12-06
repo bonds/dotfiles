@@ -1203,6 +1203,39 @@ assert d["archive"] == {"sessions": 1, "turns": 7}, d["archive"]
 assert "archive: 1 sessions / 7 turns" in d["text"], d["text"][:80]
 JSON
 [ $? -eq 0 ] && ok "--json carries the archive size" || bad "json archive: $(head -3 "$T/out")"
+# The monthly reading is a launchd run and a notification, and a notification
+# can be missed; its age is in the brief because that is the one line every
+# session reads. Fresh: nothing to say. Overdue: say it.
+grep -q '^recheck:' "$T/out" && bad "no reading yet, yet it complains" \
+    || ok "no recheck snapshot, no line"
+mkdir -p "$T/state"
+python3 - "$T/state/recheck.jsonl" <<'PY'
+import datetime as dt, json, sys
+now = dt.datetime.now(dt.timezone.utc)
+with open(sys.argv[1], "w") as fh:
+    fh.write(json.dumps({"ts": now.isoformat(timespec="seconds"), "sessions": 3, "used": 1}) + "\n")
+PY
+run brief --cwd "$T/repo" > "$T/out" 2>&1
+grep -q '^recheck:' "$T/out" && bad "a fresh reading was called overdue" \
+    || ok "a fresh reading says nothing"
+python3 - "$T/state/recheck.jsonl" <<'PY'
+import datetime as dt, json, sys
+old = dt.datetime.now(dt.timezone.utc) - dt.timedelta(days=40)
+with open(sys.argv[1], "w") as fh:
+    fh.write(json.dumps({"ts": old.isoformat(timespec="seconds"), "sessions": 3, "used": 1}) + "\n")
+PY
+run brief --cwd "$T/repo" > "$T/out" 2>&1
+grep -q '^recheck: last archive-use reading 40d ago — `mem recheck`$' "$T/out" \
+    && ok "an overdue reading is named, with the command" \
+    || bad "no overdue line: $(grep recheck "$T/out")"
+run brief --cwd "$T/repo" --json > "$T/out" 2>&1
+python3 - "$T/out" <<'PY'
+import json, sys
+d = json.load(open(sys.argv[1]))
+assert d["nightly"]["recheck_days"] == 40, d["nightly"]
+PY
+[ $? -eq 0 ] && ok "--json carries the age" || bad "json age: $(head -3 "$T/out")"
+rm -f "$T/state/recheck.jsonl"
 rm -rf "$T/index"
 run brief --cwd "$T/repo" > "$T/out" 2>&1
 grep -q '^archive:' "$T/out" && bad "claimed an archive that is not indexed" \
