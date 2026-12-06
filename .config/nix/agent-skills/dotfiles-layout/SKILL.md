@@ -31,6 +31,13 @@ The git dir is `~/.local/share/dotfiles/bare`. Untracked files are hidden from
 `$HOME` it would stage every untracked file there. The nested repo is excluded by
 `.gitignore` (`.local/share/dotfiles/`), everything else is not. Stage explicit
 paths, and pass `-uall` to `status` when you need to see untracked files.
+`--showuntrackedfiles` is **not** a git flag — it exists only as the config key,
+so passing it dies with `fatal: unrecognized argument: --showuntrackedfiles`.
+
+An absolute `~/.config/nix/...` path resolves to the **apply** checkout, so an
+edit made through it is not in the repo and the next `nr` apply overwrites it.
+Prefix every tracked-file path with `~/.local/share/dotfiles/worktree/`; check
+with `git -C ~/.local/share/dotfiles/worktree status --short` before moving on.
 
 The `config` alias (`.config/fish/conf.d/10-aliases.fish`) wraps every git
 command with the right `--git-dir` and `--work-tree`. It resolves the git dir
