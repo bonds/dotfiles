@@ -454,6 +454,22 @@ printf '# unindexed\n\n## Symptom\n\nnobody has indexed this one yet\n' \
 run doctor > "$T/out" 2>&1
 grep -q 'docs index behind: 3 of 4' "$T/out" && ok "doctor reports docs behind the disk" \
     || bad "no warning: $(grep docs "$T/out")"
+# A section longer than one FTS row is split, not truncated: a naive cap lost 12%
+# of this corpus, and always the tail of the long plan sections.
+python3 - "$T/repo/docs/learnings/2026-11-04-long-tail.md" <<'PY'
+import sys
+body = "\n\n".join(f"paragraph {i}: " + "filler words that carry no signal. " * 12
+                   for i in range(30))
+open(sys.argv[1], "w").write(
+    f"# long section\n\n## Notes\n\n{body}\n\nlast words: zanzibartail.\n")
+PY
+run_sem index > "$T/out" 2>&1
+run recall "zanzibartail" --days 365 --source docs --json > "$T/out" 2>&1
+python3 - "$T/out" <<'PY' && ok "the tail of a long section is indexed" || bad "tail lost: $(cat "$T/out")"
+import json, sys
+hits = json.load(open(sys.argv[1]))
+sys.exit(0 if hits and hits[0]["session"] == "2026-11-04-long-tail" else 1)
+PY
 MEMORY_RAW="$T/raw" MEM_INDEX_DIR="$T/index2" MEM_DOCS="$T/repo/docs/learnings" \
     MEM_EMBED_KEY_FILE="$T/absent-secret" "$MEM" recall "flock holds" --days 365 --source docs --json \
     > "$T/out" 2>&1

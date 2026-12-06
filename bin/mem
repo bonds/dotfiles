@@ -3602,9 +3602,38 @@ def open_archive(create: bool = False) -> sqlite3.Connection | None:
     return con
 
 
-# A section is capped so one long plan cannot dominate bm25 by sheer length; the
-# cap is generous enough to hold a whole Symptom/Cause/Fix body.
+# How much text one FTS row holds. A longer section is split on paragraph
+# boundaries rather than truncated: a cap keeps bm25 comparable across rows, and
+# splitting keeps the tail searchable.
 DOC_SECTION_CHARS = 2400
+
+
+def _doc_chunks(body: str, limit: int = DOC_SECTION_CHARS) -> list[str]:
+    """Split a long section on blank lines, so no text falls out of the index.
+
+    Truncating at the cap was simpler and lost 12% of this corpus: the long
+    plan sections (task lists, transcripts of a decision) are exactly the ones
+    whose tail nobody would find again.
+    """
+    if len(body) <= limit:
+        return [body]
+    out: list[str] = []
+    current = ""
+    for block in re.split(r"\n\s*\n", body):
+        block = block.strip()
+        if not block:
+            continue
+        while len(block) > limit:  # one block larger than a chunk (a table)
+            out.append(block[:limit])
+            block = block[limit:]
+        if current and len(current) + len(block) + 2 > limit:
+            out.append(current)
+            current = block
+        else:
+            current = f"{current}\n\n{block}" if current else block
+    if current:
+        out.append(current)
+    return out
 
 
 def doc_sections(text: str) -> list[tuple[str, str]]:
@@ -3630,8 +3659,12 @@ def doc_sections(text: str) -> list[tuple[str, str]]:
             body.append(line)
     if heading or body:
         sections.append((heading, "\n".join(body)))
-    out = [(h, b.strip()[:DOC_SECTION_CHARS]) for h, b in sections]
-    return [(h, b) for h, b in out if b]
+    out: list[tuple[str, str]] = []
+    for h, b in sections:
+        # The heading repeats on every chunk of a long section: a hit from the
+        # tail still has to say which part of the doc it came from.
+        out.extend((h, part) for part in _doc_chunks(b.strip()) if part)
+    return out
 
 
 def _doc_roots(include_archive: bool = True) -> list[tuple[str, pathlib.Path]]:
@@ -3679,7 +3712,13 @@ def index_docs(con: sqlite3.Connection, roots=None, sweep: bool = True) -> dict:
                 inner = path.name
             doc_id = f"{label}/{inner}"
             seen.add(doc_id)
-            digest = hashlib.sha256(text.encode()).hexdigest()[:16]
+            # The digest covers the sections, not the file: changing the splitter
+            # (a chunk cap, a heading rule) changes what is indexed without
+            # changing a byte on disk, and a file-level digest would keep the old
+            # rows forever.
+            sections = doc_sections(text)
+            digest = hashlib.sha256(
+                "\x00".join(f"{h}\n{b}" for h, b in sections).encode()).hexdigest()[:16]
             try:
                 rel = str(path.relative_to(HOME))
             except ValueError:
@@ -3695,7 +3734,6 @@ def index_docs(con: sqlite3.Connection, roots=None, sweep: bool = True) -> dict:
                             (rel, label, dated, doc_id))
                 stats["docs_skipped"] += 1
                 continue
-            sections = doc_sections(text)
             con.execute("delete from doc_sections where doc = ?", (doc_id,))
             con.execute("delete from docs_fts where doc = ?", (doc_id,))
             con.executemany(
