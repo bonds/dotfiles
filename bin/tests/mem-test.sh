@@ -834,8 +834,10 @@ con = mem.open_archive(create=True)
 mem.index_docs(con, roots=roots)
 rows = con.execute("select id, rel from docs").fetchall()
 text = con.execute("select text from doc_sections where doc = 'learnings/x.md'").fetchall()
+units = {u["key"]: u["text"] for u in mem.index_units(roots=roots) if u["kind"] == "doc"}
 ok = (len(rows) == 1 and "edit" in rows[0][1]
-      and any("edit copy two" in r[0] for r in text))
+      and any("edit copy two" in r[0] for r in text)
+      and "edit copy two" in units.get("doc:learnings/x.md", ""))
 sys.exit(0 if ok else 1)
 PY
 MEM_INDEX_DIR="$T/index-docs" python3 - "$MEM" "$T" <<'PY' && ok "a checkout-only doc survives the sweep" \
@@ -852,6 +854,23 @@ mem.index_docs(con, roots=[("learnings", t / "built" / "docs" / "learnings"),
                            ("learnings", t / "edit" / "docs" / "learnings")])
 ids = {r[0] for r in con.execute("select id from docs")}
 sys.exit(0 if "learnings/x.md" in ids and "learnings/gone.md" not in ids else 1)
+PY
+
+printf '\n== index: a doc vector follows the docs sweep ==\n'
+orphan="$T/repo/docs/learnings/2026-11-05-orphan-vector.md"
+printf '# Orphan\n\n## Body\n\n%s\n' "$(printf 'orphan vector body %.0s' 1 2 3 4)" > "$orphan"
+run_sem index > "$T/out" 2>&1
+python3 - "$T/index/semantic.db" <<'PY' && ok "the doc vector is written" || bad "doc vector missing"
+import sqlite3, sys
+c = sqlite3.connect(sys.argv[1])
+sys.exit(0 if c.execute("select count(*) from vec where key like 'doc:%orphan-vector%'").fetchone()[0] == 1 else 1)
+PY
+rm -f "$orphan"
+run_sem index > "$T/out" 2>&1
+python3 - "$T/index/semantic.db" <<'PY' && ok "and swept with the doc" || bad "orphan vector survived"
+import sqlite3, sys
+c = sqlite3.connect(sys.argv[1])
+sys.exit(0 if c.execute("select count(*) from vec where key like 'doc:%orphan-vector%'").fetchone()[0] == 0 else 1)
 PY
 
 printf '\n== query: read-only SQL over the archive index ==\n'

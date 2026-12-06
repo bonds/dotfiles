@@ -22,22 +22,23 @@ the new commit, which reads as "the apply tree is current".
 
 Two separate things:
 
-- `bin/mem` collects curated docs with
-  `sorted((HOME / "docs" / "learnings").glob("*.md"))` — `$HOME/docs/learnings`,
-  the **apply** checkout. The edit checkout at
-  `~/.local/share/dotfiles/worktree` is never scanned, so a doc exists for the
-  index only after `nr`'s `bin/nr-guard` applies `main` into `$HOME`.
+- `bin/mem` collected curated docs from `$HOME/docs/learnings` only — the
+  **apply** checkout — so a doc existed for the index only after `nr`'s
+  `bin/nr-guard` applied `main` into `$HOME`. Fixed 2026-12-06: `doc_candidates()`
+  now walks the edit checkout as well and picks one copy per doc id, so the
+  ordering constraint below is gone.
 - `rev-parse HEAD` for the `$HOME` view reads the **bare** repo's `refs/heads/main`,
   which the worktree commit already moved. HEAD is a ref, not the files: it says
-  "current" while `$HOME/docs/learnings` is still one file short.
+  "current" while `$HOME/docs/learnings` is still one file short. That trap
+  remains — a commit is applied when the file is there, not when HEAD moved.
 
 The `1 to embed` was an unrelated new transcript turn, so the run looked like it
 had done the work.
 
 ## Fix / takeaway
 
-After adding a learnings entry: commit, push, `nr` (applies `main` into `$HOME`),
-*then* `mem index`. Verify with a `select … from vec where ref like '%<slug>%'`
-against `~/.local/share/agents/index/semantic.db` rather than trusting the
-`N/N embedded` line — and never conclude the apply tree is current from
-`rev-parse HEAD`; check that the file itself exists under `$HOME`.
+`mem index` no longer needs a preceding `nr`: a learning written to the edit
+checkout is indexed from there. Verify with a `select … from vec where ref like
+'%<slug>%'` against `~/.local/share/agents/index/semantic.db` rather than
+trusting the `N/N embedded` line — and never conclude the apply tree is current
+from `rev-parse HEAD`; check that the file itself exists under `$HOME`.

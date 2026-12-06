@@ -2925,7 +2925,7 @@ def open_index(create: bool = True) -> sqlite3.Connection | None:
     return con
 
 
-def index_units(days: int = INDEX_DAYS):
+def index_units(days: int = INDEX_DAYS, roots=None):
     """The units worth embedding: one per archived turn, one per curated doc."""
     cutoff = (dt.datetime.now() - dt.timedelta(days=days)).isoformat()[:19]
     for path in sorted(RAW_DIR.glob("sessions/*/*/*/*/turns.jsonl")):
@@ -2957,37 +2957,25 @@ def index_units(days: int = INDEX_DAYS):
                 "role": turn.get("role") or "",
                 "text": text,
             }
-    for label, root in DOC_ROOTS:
-        # rglob, not glob: MEM_DOCS points at a whole tree in the test fixtures,
-        # and recall_docs recurses through the same roots with rg.
-        paths = [root] if root.is_file() else sorted(root.rglob("*.md"))
-        for path in paths:
-            if path.name == "README.md" or not path.exists():
-                continue
-            try:
-                text = path.read_text()
-            except OSError:
-                continue
-            if len(text.strip()) < MIN_UNIT_CHARS:
-                continue
-            when = dt.datetime.fromtimestamp(path.stat().st_mtime).isoformat()[:19]
-            # The same id the docs FTS uses (`label/path-under-root`): docs/archive
-            # holds two `photos-direct-rsync.md`, and a name-only key made them one
-            # vector — one of the two was never searchable, in either index.
-            base = root if root.is_dir() else root.parent
-            try:
-                inner = path.relative_to(base).as_posix()
-            except ValueError:
-                inner = path.name
-            yield {
-                "key": f"doc:{label}/{inner}",
-                "kind": "doc",
-                "ref": path.stem,
-                "harness": label,
-                "when": when,
-                "role": "",
-                "text": text[:EMBED_CHARS],
-            }
+    for doc_id, (stamp, path, label) in sorted(doc_candidates(roots).items()):
+        try:
+            text = path.read_text()
+        except OSError:
+            continue
+        if len(text.strip()) < MIN_UNIT_CHARS:
+            continue
+        # The same id the docs FTS uses (`label/path-under-root`): docs/archive
+        # holds two `photos-direct-rsync.md`, and a name-only key made them one
+        # vector — one of the two was never searchable, in either index.
+        yield {
+            "key": f"doc:{doc_id}",
+            "kind": "doc",
+            "ref": path.stem,
+            "harness": label,
+            "when": dt.datetime.fromtimestamp(stamp).isoformat()[:19],
+            "role": "",
+            "text": text[:EMBED_CHARS],
+        }
 
 
 def cmd_index(args) -> int:
@@ -3020,6 +3008,19 @@ def cmd_index(args) -> int:
         con.execute("insert or replace into meta (k, v) values ('codec', ?)", (VECTOR_CODEC,))
         con.execute("insert or replace into meta (k, v) values ('model', ?)", (EMBED_MODEL,))
         con.commit()
+        # The docs sweep above deletes ids that left the disk; the vector table
+        # has no foreign key, so its rows must follow, or a semantic hit points
+        # at a file that is gone.
+        archive_con = open_archive()
+        live = {f"doc:{doc}" for (doc,) in archive_con.execute("select id from docs")} \
+            if archive_con else set()
+        if archive_con:
+            archive_con.close()
+        stale = [(key,) for (key,) in con.execute(
+            "select key from vec where key like 'doc:%'") if key not in live]
+        if stale:
+            con.executemany("delete from vec where key = ?", stale)
+            con.commit()
     todo = []
     for unit in units:
         digest = hashlib.sha256(unit["text"].encode()).hexdigest()[:16]
@@ -3942,19 +3943,16 @@ def _doc_roots(include_archive: bool = True) -> list[tuple[str, pathlib.Path]]:
     return roots
 
 
-def index_docs(con: sqlite3.Connection, roots=None, sweep: bool = True) -> dict:
-    """The curated markdown as FTS rows, one per section, incremental by file.
+def doc_candidates(roots=None) -> dict[str, tuple]:
+    """One file per doc id, across every curated root.
 
-    Keyed by `label/name`, not by path: the same lesson exists twice on this
-    machine (the edit checkout and the applied copy `nr` builds from it), and
-    two rows for one lesson would answer the same question twice. The copy
-    written last is indexed — an applied commit is newer than the checkout's
-    file, an uncommitted edit is newer than the applied copy — and on equal
-    mtimes the shorter path wins, which is the applied copy's `docs/...`
-    locator. `rel` is the locator a hit prints; either copy opens.
+    A lesson can exist twice: the edit checkout, and the applied copy `nr`
+    builds from it. The copy written last wins — an applied commit is newer than
+    the checkout's file, an uncommitted edit is newer than the applied copy —
+    and on equal mtimes the shorter path wins, which keeps the applied copy's
+    `docs/...` locator for the common case. Both indexes use this so the FTS
+    text and the vector are never taken from different copies.
     """
-    stats = {"docs": 0, "doc_sections": 0, "docs_skipped": 0}
-    seen: set[str] = set()
     chosen: dict[str, tuple] = {}
     for label, root in (_doc_roots() if roots is None else roots):
         paths = [root] if root.is_file() else sorted(root.rglob("*.md"))
@@ -3973,7 +3971,20 @@ def index_docs(con: sqlite3.Connection, roots=None, sweep: bool = True) -> dict:
             previous = chosen.get(doc_id)
             if previous is None or (stamp, -len(str(path))) > (previous[0], -len(str(previous[1]))):
                 chosen[doc_id] = (stamp, path, label)
-    for doc_id, (_stamp, path, label) in sorted(chosen.items()):
+    return chosen
+
+
+def index_docs(con: sqlite3.Connection, roots=None, sweep: bool = True) -> dict:
+    """The curated markdown as FTS rows, one per section, incremental by file.
+
+    Keyed by `label/name`, not by path: the same lesson exists twice on this
+    machine (the edit checkout and the applied copy `nr` builds from it), and
+    two rows for one lesson would answer the same question twice. `doc_candidates`
+    picks the copy, and `rel` is the locator a hit prints; either copy opens.
+    """
+    stats = {"docs": 0, "doc_sections": 0, "docs_skipped": 0}
+    seen: set[str] = set()
+    for doc_id, (_stamp, path, label) in sorted(doc_candidates(roots).items()):
         seen.add(doc_id)
         try:
             text = path.read_text(encoding="utf-8")
