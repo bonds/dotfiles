@@ -132,6 +132,10 @@ and the honest fix is a longer timeout.) The status variable differs by shell to
 (fish `$pipestatus`, bash `${PIPESTATUS[0]}`), which is why the recipe above
 reads the ref instead of trusting a pipeline.
 
+Rehearse an unfamiliar git recipe — reflog, gc, a remote rewrite — in a
+throwaway `/tmp` repo first: the dotfiles repo is live and shared, and a bad
+step there is not undone by a retry.
+
 ### Shell
 - `.zshrc` — minimal zsh entry point (sources nix, execs fish)
 - `.config/fish/config.fish` — entry point, delegates to `conf.d/`

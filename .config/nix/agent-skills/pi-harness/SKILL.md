@@ -62,6 +62,9 @@ handler blocks the tool). The footer is full: a new status segment must be
 conditional (absent when it has nothing to say) or replace an existing one —
 never add a line.
 
+Change behavior at the seam — the repo file, an extension, a provider profile —
+never inside a `/nix/store` path, where the edit vanishes on the next bump.
+
 ## Models and cost
 
 `models.json` is generated (read-only symlink) and is the **only** price

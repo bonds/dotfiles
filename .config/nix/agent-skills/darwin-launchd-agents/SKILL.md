@@ -114,6 +114,8 @@ environment gotchas that apply to any activation script, not just launchd ones.
 ## Verifying a fix
 
 The only proof is a real switch followed by the three checks above plus the
-service's own health (its port answering, its log advancing). Re-running `nr`
+service's own health (its port answering, its log advancing). A wrapper that
+prints "complete" is not evidence: read its exit status and the job's own log —
+a gate reporting success while its condition failed is a failure. Re-running `nr`
 when nothing needs building re-points the same closure and exercises nothing —
 the agent has to survive an activation that actually re-bootstraps it.
