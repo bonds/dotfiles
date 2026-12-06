@@ -102,4 +102,6 @@ lesson that was true once is still a lesson about why it changed.
 - [2026-12-05 — Hermes desktop chat runs the agent in the dashboard process, so a plugin loads once at its boot](2026-12-05-hermes-desktop-chat-runs-in-the-dashboard-process.md)
 - [2026-12-05 — Drive a real Hermes session over the /api/ws sidecar to prove a plugin hook fires end to end](2026-12-05-hermes-ws-sidecar-drives-a-real-session.md)
 - [2026-12-05 — nr builds a stale $HOME when a new tracked file already exists there byte-identical](2026-12-05-nr-guard-identical-home-files-read-as-local-edits.md)
-- [2026-12-06 — flock is not on macOS, and launchd's PATH hides what the shell found](2026-12-06-flock-missing-under-launchd.md)
+- [2026-12-06 — No flock holds a file across processes on macOS, and launchd's PATH hides what the shell found](2026-12-06-flock-missing-under-launchd.md)
+- [2026-12-06 — The minecraft server is a rootless podman user unit, and a stopped one stays stopped across an activation](2026-12-06-stopped-user-unit-not-restarted.md)
+- [2026-12-06 — The memory inbox is one file with several writers — append under a lock](2026-12-06-inbox-append-under-lock.md)

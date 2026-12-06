@@ -1,4 +1,4 @@
-# flock is not on macOS, and launchd's PATH hides what the shell found
+# No flock holds a file across processes on macOS, and launchd's PATH hides what the shell found
 
 **Date:** 2026-12-06
 
