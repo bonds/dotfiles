@@ -325,3 +325,8 @@ Run it from `pkgs/pi/extensions/`. The store puts `pi` in `bin/` and its
 dependencies in `lib/pi/node_modules`, so the path needs that `../lib/pi` hop.
 `--typeRoots` alone is not enough either: the `paths` mapping is what resolves
 `@earendil-works/pi-coding-agent`, and without it every import is an error.
+
+None of that proves a hook or hint *fires*: type-checking and a fake-`pi` test
+show the handler is correct, not that the harness emits the event in a real
+turn. Before calling a harness feature deployed, drive one live session and
+observe the hint/event itself.
