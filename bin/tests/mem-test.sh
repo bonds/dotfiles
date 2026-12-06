@@ -1117,6 +1117,39 @@ assert d["text"].startswith("repo: repo"), d["text"][:40]
 JSON
 [ $? -eq 0 ] && ok "--json carries the same facts" || bad "json shape: $(head -5 "$T/out")"
 
+# The archive is the one store a session cannot see into without a verb, so the
+# brief carries its size, its tables and one working query. Without an index it
+# says nothing rather than naming tables that are not there.
+python3 - "$T/index/archive.db" <<'DB'
+import pathlib, sqlite3, sys
+p = pathlib.Path(sys.argv[1])
+p.parent.mkdir(parents=True, exist_ok=True)
+con = sqlite3.connect(p)
+con.execute("create table sessions (harness text, session text, started text)")
+con.execute("create table turns (harness text, session text, i int)")
+con.execute("insert into sessions values ('pi', 's1', '2026-01-01')")
+con.executemany("insert into turns values ('pi', 's1', ?)", [(i,) for i in range(7)])
+con.commit()
+DB
+run brief --cwd "$T/repo" > "$T/out" 2>&1
+grep -q '^archive: 1 sessions / 7 turns — `mem query' "$T/out" \
+    && ok "the brief points at the archive and its shape" \
+    || bad "archive line: $(grep '^archive' "$T/out")"
+grep -q 'mem show <anchor>' "$T/out" && ok "and at the verbatim-turn hop" \
+    || bad "no show hint: $(grep '^archive' "$T/out")"
+run brief --cwd "$T/repo" --json > "$T/out" 2>&1
+python3 - "$T/out" <<'JSON'
+import json, sys
+d = json.load(open(sys.argv[1]))
+assert d["archive"] == {"sessions": 1, "turns": 7}, d["archive"]
+assert "archive: 1 sessions / 7 turns" in d["text"], d["text"][:80]
+JSON
+[ $? -eq 0 ] && ok "--json carries the archive size" || bad "json archive: $(head -3 "$T/out")"
+rm -rf "$T/index"
+run brief --cwd "$T/repo" > "$T/out" 2>&1
+grep -q '^archive:' "$T/out" && bad "claimed an archive that is not indexed" \
+    || ok "no index, no archive line"
+
 # The budget is what stops a big repo from filling the prompt: only the newest
 # eight are listed, and the rest are summarised as a count.
 setup
