@@ -620,6 +620,17 @@ import json, sys
 d = json.load(open(sys.argv[1]))
 sys.exit(0 if not d["seen"] else 1)
 PY
+# Every Python crash carries the same banner, so the banner is not the class:
+# two unrelated crashes would otherwise claim "you hit this before".
+run prior 'Traceback (most recent call last):
+  File "/tmp/x.py", line 3, in <module>
+    int("x")
+ValueError: invalid literal for int() with base 10: "x"' --json > "$T/out" 2>&1
+python3 - "$T/out" <<'PY' && ok "a traceback is classed by its exception" || bad "wrong class: $(cat "$T/out")"
+import json, sys
+d = json.load(open(sys.argv[1]))
+sys.exit(0 if d["class"].startswith("ValueError: invalid literal") else 1)
+PY
 # A class line with no specific word must not borrow a lesson: `permission
 # denied` appears in a dozen unrelated entries, and a confidently wrong fix is
 # worse than no hint.

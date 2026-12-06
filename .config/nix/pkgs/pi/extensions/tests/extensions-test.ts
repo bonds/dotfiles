@@ -568,6 +568,20 @@ const failing = (message: string, toolName = "bash") => ({
 }
 
 {
+	// Every Python crash carries the same banner, so the key is the exception
+	// it ends with: two crashes in one session are two classes.
+	const h = harness(failureHint, () => ({ code: 0, stdout: priorJson("x", true) }), { zod: {} });
+	await h.fire("session_start", {});
+	const first = 'Traceback (most recent call last):\n  File "/tmp/x.py", line 3, in <module>\n    int("x")\nValueError: invalid literal for int() with base 10: \'x\'';
+	const second = 'Traceback (most recent call last):\n  File "/tmp/y.py", line 1, in <module>\n    {}\nKeyError: \'k\'';
+	const a = String((await h.fire("tool_result", failing(first)))?.additionalContext ?? "");
+	const b = String((await h.fire("tool_result", failing(second)))?.additionalContext ?? "");
+	ok("fires on a traceback", a.includes("prior session hit"), a);
+	ok("classes each traceback by its exception", b.includes("prior session hit"), b);
+	ok("asks mem once per exception", h.calls.length === 2, JSON.stringify(h.calls));
+}
+
+{
 	// A negative exit with no error line is still a search's result: silence.
 	const h = harness(failureHint, () => ({ code: 0, stdout: priorJson("x", true) }), { zod: {} });
 	await h.fire("session_start", {});

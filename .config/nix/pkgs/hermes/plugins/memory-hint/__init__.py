@@ -48,6 +48,10 @@ ERROR_LINE = re.compile(
     re.M,
 )
 EXIT_RE = re.compile(r"exit(?:ed)?(?: with)?(?: code)?[:= ]+(-?\d+)", re.I)
+# A traceback's banner is the same for every Python crash; the failure is the
+# exception line it ends with.
+TRACEBACK = re.compile(r"(?i)^traceback \(most recent call last\):")
+EXCEPTION_LINE = re.compile(r"^[A-Za-z_][\w.]*: \S")
 
 # Per session: hints sent, classes answered, lookups already paid for (a miss is
 # cached too). Bounded by the session count of one process.
@@ -106,9 +110,14 @@ def _exit_code(result: Any) -> Optional[int]:
 def _failure_line(text: str, exit_code: Optional[int]) -> str:
     cleaned = re.sub(r"\x1b\[[0-9;]*m", "", str(text or ""))
     lines = [line.strip() for line in cleaned.splitlines() if line.strip()]
-    for line in lines:
-        if ERROR_LINE.search(line):
-            return line
+    for index, line in enumerate(lines):
+        if not ERROR_LINE.search(line):
+            continue
+        if TRACEBACK.match(line):
+            for candidate in reversed(lines[index + 1:]):
+                if EXCEPTION_LINE.match(candidate):
+                    return candidate
+        return line
     # Nothing error-shaped: on a negative exit the output is a search's result.
     if exit_code is not None and exit_code in NEGATIVE_EXIT:
         return ""

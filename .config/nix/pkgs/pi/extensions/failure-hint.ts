@@ -53,6 +53,11 @@ const EXIT = /(?:exited with code|exit code|exit status)\s+(\d+)/i;
 const ERROR_LINE =
 	/^(?!usage:)(?:[a-z][\w.+-]*:\s|Error:\s|[A-Z]\w*(?:Error|Exception):\s|Traceback \(most recent call last\)|panic:|FAIL(?:ED)?\b|npm ERR!|error\[[A-Z]\d+\]|Segmentation fault)|No such file or directory|Permission denied|command not found|operation not permitted|\b(?:unknown|unrecognized|invalid) (?:option|flag|argument)/im;
 
+/** A traceback's banner: every Python crash carries it, so it is no class. */
+const TRACEBACK = /^traceback \(most recent call last\):/i;
+/** The line a traceback ends with — the exception, at column 0. */
+const EXCEPTION_LINE = /^[A-Za-z_][\w.]*: \S/;
+
 // OMP is a pi fork and loads this same file, but its sessions are archived
 // under `omp`; a wrong harness would make `mem prior --session` exclude nothing.
 const HARNESS = (process.env.PI_CONFIG_DIR ?? "").includes("omp") ? "omp" : "pi";
@@ -115,6 +120,19 @@ function worthAsking(text: string): boolean {
 }
 
 /**
+ * A traceback names every Python crash with the same banner; the failure is
+ * the exception line that ends it. Anything else is returned unchanged.
+ */
+function advancePastTraceback(lines: string[], line: string): string {
+	if (!TRACEBACK.test(line)) return line;
+	const at = lines.indexOf(line);
+	for (let i = lines.length - 1; i > at; i -= 1) {
+		if (EXCEPTION_LINE.test(lines[i])) return lines[i];
+	}
+	return line;
+}
+
+/**
  * The cache/dedupe key: the error line with what varies per occurrence
  * stripped. Two retries of the same broken command share one key, so one
  * lookup serves both.
@@ -125,7 +143,7 @@ function signature(text: string): string {
 	// prints `FAIL` and a diff, `make: *** … Error 1` — the last line is the
 	// verdict, while the first is only the command that was run.
 	const line = lines.find((l) => ERROR_LINE.test(l)) ?? lines[lines.length - 1] ?? "";
-	return line
+	return advancePastTraceback(lines, line)
 		.toLowerCase()
 		.replace(/(?:\/[\w.@+-]+){2,}/g, "<path>")
 		.replace(/\b[0-9a-f]{8}-[0-9a-f-]{20,}\b/g, "<id>")

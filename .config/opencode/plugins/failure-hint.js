@@ -31,6 +31,10 @@ const NEGATIVE_EXIT = new Set([1, 141]);
 // verdict (`FAIL`, `FAILED`, `npm ERR!`), or a stock phrase.
 const ERROR_LINE =
 	/^[a-z][\w.+-]*:\s|fatal:|error:|Error:|panic:|Traceback|Exception|No such file|Permission denied|command not found|operation not permitted|unrecognized|invalid option|unknown option|FAIL(?:ED)?\b|npm ERR!|error\[[A-Z]\d+\]/m;
+// A traceback's banner is the same for every Python crash; the failure is the
+// exception line it ends with.
+const TRACEBACK = /^traceback \(most recent call last\):/i;
+const EXCEPTION_LINE = /^[A-Za-z_][\w.]*: \S/;
 const EXIT = /exit(?:ed)?(?: with)?(?: code)?[:= ]+(-?\d+)/i;
 
 function textOf(result) {
@@ -66,7 +70,15 @@ function failureLine(text, exit) {
 		.map((line) => line.trim())
 		.filter((line) => line.length > 0);
 	const errorLine = lines.find((line) => ERROR_LINE.test(line));
-	if (errorLine) return errorLine;
+	if (errorLine) {
+		const at = lines.indexOf(errorLine);
+		if (TRACEBACK.test(errorLine)) {
+			for (let i = lines.length - 1; i > at; i -= 1) {
+				if (EXCEPTION_LINE.test(lines[i])) return lines[i];
+			}
+		}
+		return errorLine;
+	}
 	// Nothing error-shaped: on a negative exit the output is a search's result.
 	if (Number.isFinite(exit) && NEGATIVE_EXIT.has(exit)) return "";
 	return lines[0] ?? "";

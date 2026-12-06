@@ -1422,10 +1422,26 @@ def unwrap_output(text: str) -> str:
     return text
 
 
+_TRACEBACK = re.compile(r"(?i)^\s*traceback \(most recent call last\):")
+# The line that ends a traceback: `TypeError: …`, `KeyError: 'x'`. The frames
+# are indented, and a chained traceback has a prose separator, so neither
+# matches — the last match is the exception the traceback was about.
+_EXCEPTION_LINE = re.compile(r"^[A-Za-z_][\w.]*: \S")
+
+
 def first_error_line(text: str) -> str:
-    for line in str(text or "").splitlines():
-        if _ERROR_PHRASE.search(line):
-            return line.strip()[:160]
+    lines = str(text or "").splitlines()
+    for index, line in enumerate(lines):
+        if not _ERROR_PHRASE.search(line):
+            continue
+        if _TRACEBACK.match(line):
+            # `Traceback (most recent call last):` is the banner, not the
+            # failure: every Python crash has it, so a class of it would claim
+            # "you hit this before" for unrelated bugs.
+            for candidate in reversed(lines[index + 1:]):
+                if _EXCEPTION_LINE.match(candidate.strip()):
+                    return candidate.strip()[:160]
+        return line.strip()[:160]
     return ""
 
 
