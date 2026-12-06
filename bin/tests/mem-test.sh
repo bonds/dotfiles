@@ -817,6 +817,43 @@ MEMORY_RAW="$T/raw" MEM_INDEX_DIR="$T/index2" MEM_DOCS="$T/repo/docs/learnings" 
 check_rc 0 $? "docs recall without an index still runs"
 grep -q 'flock-holds' "$T/out" && ok "the rg fallback still answers" || bad "fallback lost it: $(cat "$T/out")"
 
+printf '\n== index: one doc id across the applied copy and the edit checkout ==\n'
+mkdir -p "$T/built/docs/learnings" "$T/edit/docs/learnings"
+printf '# Alpha\n\n## Body\n\nbuilt copy one, padded past the minimum unit length so the indexer keeps it.\n' > "$T/built/docs/learnings/x.md"
+printf '# Alpha\n\n## Body\n\nedit copy two, padded past the minimum unit length so the indexer keeps it.\n' > "$T/edit/docs/learnings/x.md"
+touch -t 202601010000 "$T/built/docs/learnings/x.md"
+touch -t 202601020000 "$T/edit/docs/learnings/x.md"
+MEM_INDEX_DIR="$T/index-docs" python3 - "$MEM" "$T" <<'PY' && ok "one row per doc id, newer copy wins" \
+    || bad "two-copy index resolution broken"
+import importlib.machinery, pathlib, sys
+mem = importlib.machinery.SourceFileLoader("mem", sys.argv[1]).load_module()
+t = pathlib.Path(sys.argv[2])
+roots = [("learnings", t / "built" / "docs" / "learnings"),
+         ("learnings", t / "edit" / "docs" / "learnings")]
+con = mem.open_archive(create=True)
+mem.index_docs(con, roots=roots)
+rows = con.execute("select id, rel from docs").fetchall()
+text = con.execute("select text from doc_sections where doc = 'learnings/x.md'").fetchall()
+ok = (len(rows) == 1 and "edit" in rows[0][1]
+      and any("edit copy two" in r[0] for r in text))
+sys.exit(0 if ok else 1)
+PY
+MEM_INDEX_DIR="$T/index-docs" python3 - "$MEM" "$T" <<'PY' && ok "a checkout-only doc survives the sweep" \
+    || bad "the sweep deleted the edit checkout's doc"
+import importlib.machinery, pathlib, sys
+mem = importlib.machinery.SourceFileLoader("mem", sys.argv[1]).load_module()
+t = pathlib.Path(sys.argv[2])
+con = mem.open_archive(create=True)
+mem.index_docs(con, roots=[("learnings", t / "edit" / "docs" / "learnings")])
+con.execute("insert into docs (id, label, name, slug, dated, rel, digest, sections) "
+            "values ('learnings/gone.md', 'learnings', 'gone.md', 'gone', '2026-01-01', "
+            "'x', 'd', 0)")
+mem.index_docs(con, roots=[("learnings", t / "built" / "docs" / "learnings"),
+                           ("learnings", t / "edit" / "docs" / "learnings")])
+ids = {r[0] for r in con.execute("select id from docs")}
+sys.exit(0 if "learnings/x.md" in ids and "learnings/gone.md" not in ids else 1)
+PY
+
 printf '\n== query: read-only SQL over the archive index ==\n'
 run query "select count(*) as n from turns" > "$T/out" 2>&1
 check_rc 0 $? "query runs"

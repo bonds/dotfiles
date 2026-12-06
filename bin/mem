@@ -2483,9 +2483,28 @@ def recall_archive(words, days, limit) -> list[dict]:
 
 # MEM_DOCS points the curated search at a fixture, the same way MEMORY_RAW does.
 _DOC_ENV = os.environ.get("MEM_DOCS")
+
+
+def _learnings_roots() -> tuple:
+    """The applied learnings copy, and the edit checkout when it differs.
+
+    `mem learn` writes to the edit checkout, which `nr` has not applied yet, so a
+    walk of the applied copy alone sweeps that row out of the index on the next
+    full run. Both are walked and `index_docs` keeps one row per doc id: the
+    newer file wins, so an uncommitted edit beats the applied copy and an
+    applied commit beats a checkout that has not pulled it.
+    """
+    built = HOME / "docs" / "learnings"
+    tree = dotfiles_edit_tree()
+    edit = tree / "docs" / "learnings" if tree else None
+    if edit and edit != built:
+        return (("learnings", built), ("learnings", edit))
+    return (("learnings", built),)
+
+
 DOC_ROOTS = (
     (("docs", pathlib.Path(_DOC_ENV)),) if _DOC_ENV else (
-        ("learnings", HOME / "docs" / "learnings"),
+        *_learnings_roots(),
         ("plans", HOME / "docs" / "plans"),
         ("decisions", HOME / "DECISIONS.md"),
     )
@@ -2508,6 +2527,7 @@ def recall_docs(words, days, limit, include_archive=False) -> list:
     pattern = "|".join(re.escape(w) for w in words)
     cutoff = (dt.date.today() - dt.timedelta(days=days)).isoformat()
     hits = []
+    seen: set[tuple[str, str]] = set()
     for label, root in roots:
         proc = subprocess.run(
             ["rg", "-l", "-i", "--no-messages", "--", pattern, str(root)],
@@ -2520,6 +2540,11 @@ def recall_docs(words, days, limit, include_archive=False) -> list:
             # without being one.
             if path.name == "README.md":
                 continue
+            # The edit checkout and the applied copy hold the same lesson; the
+            # applied one is walked first, so it wins the locator here too.
+            if (label, path.name) in seen:
+                continue
+            seen.add((label, path.name))
             stamped = re.match(r"(\d{4}-\d{2}-\d{2})", path.name)
             when = stamped.group(1) if stamped else dt.date.fromtimestamp(
                 path.stat().st_mtime).isoformat()
@@ -3921,72 +3946,78 @@ def index_docs(con: sqlite3.Connection, roots=None, sweep: bool = True) -> dict:
     """The curated markdown as FTS rows, one per section, incremental by file.
 
     Keyed by `label/name`, not by path: the same lesson exists twice on this
-    machine (`~/docs/learnings` is a home-manager copy of the repo's), and two
-    rows for one lesson would answer the same question twice. `rel` is the
-    locator the hit prints — whichever copy was walked last, both open.
+    machine (the edit checkout and the applied copy `nr` builds from it), and
+    two rows for one lesson would answer the same question twice. The copy
+    written last is indexed — an applied commit is newer than the checkout's
+    file, an uncommitted edit is newer than the applied copy — and on equal
+    mtimes the shorter path wins, which is the applied copy's `docs/...`
+    locator. `rel` is the locator a hit prints; either copy opens.
     """
     stats = {"docs": 0, "doc_sections": 0, "docs_skipped": 0}
     seen: set[str] = set()
+    chosen: dict[str, tuple] = {}
     for label, root in (_doc_roots() if roots is None else roots):
         paths = [root] if root.is_file() else sorted(root.rglob("*.md"))
         for path in paths:
             # An index file is a list of links; a hit there points at a lesson
             # without being one.
-            if path.name == "README.md" or not path.exists():
+            if path.name == "README.md":
                 continue
-            try:
-                text = path.read_text(encoding="utf-8")
-            except (OSError, UnicodeDecodeError):
-                continue
-            if len(text.strip()) < MIN_UNIT_CHARS:
-                continue
-            # `label/path-under-root`, not `label/name`: docs/archive holds two
-            # `photos-direct-rsync.md` (drafts and plans), and a name-only id
-            # would silently merge them into one row.
             base = root if root.is_dir() else root.parent
             try:
                 inner = path.relative_to(base).as_posix()
-            except ValueError:
-                inner = path.name
-            doc_id = f"{label}/{inner}"
-            seen.add(doc_id)
-            # The digest covers the sections, not the file: changing the splitter
-            # (a chunk cap, a heading rule) changes what is indexed without
-            # changing a byte on disk, and a file-level digest would keep the old
-            # rows forever.
-            sections = doc_sections(text)
-            digest = hashlib.sha256(
-                "\x00".join(f"{h}\n{b}" for h, b in sections).encode()).hexdigest()[:16]
-            try:
-                rel = str(path.relative_to(HOME))
-            except ValueError:
-                rel = str(path)
-            stamped = re.match(r"(\d{4}-\d{2}-\d{2})", path.name)
-            dated = stamped.group(1) if stamped else dt.date.fromtimestamp(
-                path.stat().st_mtime).isoformat()
-            row = con.execute("select digest from docs where id = ?", (doc_id,)).fetchone()
-            if row and row["digest"] == digest:
-                # Same text, but the locator can differ between the repo copy
-                # and the home-manager one; keep the last one walked.
-                con.execute("update docs set rel = ?, label = ?, dated = ? where id = ?",
-                            (rel, label, dated, doc_id))
-                stats["docs_skipped"] += 1
+                stamp = path.stat().st_mtime
+            except OSError:
                 continue
-            con.execute("delete from doc_sections where doc = ?", (doc_id,))
-            con.execute("delete from docs_fts where doc = ?", (doc_id,))
-            con.executemany(
-                "insert into doc_sections (doc, idx, heading, text) values (?,?,?,?)",
-                [(doc_id, i, h, b) for i, (h, b) in enumerate(sections)])
-            con.executemany(
-                "insert into docs_fts (heading, text, doc, idx, label) values (?,?,?,?,?)",
-                [(h, b, doc_id, i, label) for i, (h, b) in enumerate(sections)])
-            con.execute(
-                "insert or replace into docs (id, label, name, slug, dated, rel, digest, "
-                "sections) values (?,?,?,?,?,?,?,?)",
-                (doc_id, label, path.name, path.stem, dated, rel, digest, len(sections)))
-            con.commit()
-            stats["docs"] += 1
-            stats["doc_sections"] += len(sections)
+            doc_id = f"{label}/{inner}"
+            previous = chosen.get(doc_id)
+            if previous is None or (stamp, -len(str(path))) > (previous[0], -len(str(previous[1]))):
+                chosen[doc_id] = (stamp, path, label)
+    for doc_id, (_stamp, path, label) in sorted(chosen.items()):
+        seen.add(doc_id)
+        try:
+            text = path.read_text(encoding="utf-8")
+        except (OSError, UnicodeDecodeError):
+            continue
+        if len(text.strip()) < MIN_UNIT_CHARS:
+            continue
+        # The digest covers the sections, not the file: changing the splitter
+        # (a chunk cap, a heading rule) changes what is indexed without
+        # changing a byte on disk, and a file-level digest would keep the old
+        # rows forever.
+        sections = doc_sections(text)
+        digest = hashlib.sha256(
+            "\x00".join(f"{h}\n{b}" for h, b in sections).encode()).hexdigest()[:16]
+        try:
+            rel = str(path.relative_to(HOME))
+        except ValueError:
+            rel = str(path)
+        stamped = re.match(r"(\d{4}-\d{2}-\d{2})", path.name)
+        dated = stamped.group(1) if stamped else dt.date.fromtimestamp(
+            path.stat().st_mtime).isoformat()
+        row = con.execute("select digest from docs where id = ?", (doc_id,)).fetchone()
+        if row and row["digest"] == digest:
+            # Same text: refresh the locator and label in case the chosen copy
+            # moved (an apply rewrites the built one), and keep the row.
+            con.execute("update docs set rel = ?, label = ?, dated = ? where id = ?",
+                        (rel, label, dated, doc_id))
+            stats["docs_skipped"] += 1
+            continue
+        con.execute("delete from doc_sections where doc = ?", (doc_id,))
+        con.execute("delete from docs_fts where doc = ?", (doc_id,))
+        con.executemany(
+            "insert into doc_sections (doc, idx, heading, text) values (?,?,?,?)",
+            [(doc_id, i, h, b) for i, (h, b) in enumerate(sections)])
+        con.executemany(
+            "insert into docs_fts (heading, text, doc, idx, label) values (?,?,?,?,?)",
+            [(h, b, doc_id, i, label) for i, (h, b) in enumerate(sections)])
+        con.execute(
+            "insert or replace into docs (id, label, name, slug, dated, rel, digest, "
+            "sections) values (?,?,?,?,?,?,?,?)",
+            (doc_id, label, path.name, path.stem, dated, rel, digest, len(sections)))
+        con.commit()
+        stats["docs"] += 1
+        stats["doc_sections"] += len(sections)
     if sweep:
         # A doc deleted from disk must stop answering.
         for (doc_id,) in con.execute("select id from docs").fetchall():
