@@ -138,7 +138,10 @@ expect_out "deletion announces the apply" 'nr: applying'
 [ -z "$(g status --porcelain --untracked-files=no)" ] && ok "deletion leaves the apply checkout clean" || bad "deletion left the apply checkout dirty: $(g status --porcelain --untracked-files=no | tr '\n' ' ')"
 [ "$(cat "$T/a.conf")" = a1 ] && ok "deletion left the other files alone" || bad "deletion disturbed a.conf"
 
-# 3. Local edits to tracked files: refuse to apply, name them, build anyway.
+# 3. A local edit to one tracked file must not freeze the others: the paths an
+#    older position explains are still applied, the edit is kept and named.
+#    (2026-12-06: an edited learning note held ~/bin/mem at an older main for a
+#    day, because the whole apply was skipped on the set's verdict.)
 setup
 main_from sub/b.conf 'b2
 '
@@ -147,9 +150,36 @@ guard
 expect_exit "local edits still build" 0
 expect_out "local edits warn" 'has local edits to tracked files'
 expect_out "local edits name the path" 'd\.txt'
-expect_no_out "local edits do not apply" 'nr: applying'
+expect_out "the stale path is applied anyway" 'nr: applying [0-9a-f]+ to'
+expect_out "the apply says what it kept" 'keeping 1 local edit'
 [ "$(cat "$T/d.txt")" = MINE ] && ok "local edit survives" || bad "local edit was clobbered"
-[ "$(cat "$T/sub/b.conf")" = b1 ] && ok "local edits leave the checkout alone" || bad "local edits applied main anyway"
+[ "$(cat "$T/sub/b.conf")" = b2 ] && ok "a local edit does not freeze a stale path" \
+	|| bad "local edit left sub/b.conf at b1"
+[ "$(cat "$T/a.conf")" = a1 ] && ok "the apply leaves untouched files alone" || bad "a.conf moved"
+
+# 3b. Same rule for a path main DELETED: the deletion is applied while the local
+#     edit stays, or the dropped file stays on disk and in the built tree.
+setup
+main_delete sub/c.conf
+printf 'MINE\n' >"$T/d.txt"
+guard
+expect_out "deletion with a local edit warns" 'has local edits to tracked files'
+[ ! -e "$T/sub/c.conf" ] && ok "deletion applied despite a local edit" || bad "deletion skipped with a local edit"
+[ "$(cat "$T/d.txt")" = MINE ] && ok "local edit survives a deletion apply" || bad "deletion apply clobbered d.txt"
+
+# 3c. A path whose content already equals main (a cp'd copy) needs no file write,
+#     only an index entry: without it `git status` reports the path forever and
+#     the apply gate never closes. This is the exact shape ~/bin/mem was left in.
+setup
+main_from a.conf 'a2
+'
+printf 'a2\n' >"$T/a.conf" # work tree already at main; the index still holds a1
+printf 'MINE\n' >"$T/d.txt"
+guard
+expect_out "index heal still names the local edit" 'd\.txt'
+[ "$(g status --porcelain --untracked-files=no)" = ' M d.txt' ] \
+	&& ok "index healed for the path equal to main" \
+	|| bad "index still dirty: $(g status --porcelain --untracked-files=no | tr '\n' ' ')"
 
 # 4. A file main just ADDED, hand-edited in $HOME: history lacks it, so no older
 #    position explains the content — it must be protected like any other edit.

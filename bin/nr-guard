@@ -4,11 +4,13 @@
 # `nr` builds $HOME, which is also the apply checkout of the bare dotfiles repo.
 # Two things have to be true before it builds:
 #
-#   $HOME        up to date with main. If it is merely BEHIND, apply main to it.
-#                If it holds content that appears nowhere in main's history,
-#                refuse to touch it -- that is local work (a hand-edit to look
-#                at, or an `nr --update` retry's uncommitted bumps, which must
-#                survive) -- and build what is there.
+#   $HOME        up to date with main, PATH BY PATH. A path holding an older
+#                committed state is brought to main even while other paths are
+#                edited; a path holding content that appears nowhere in main's
+#                history is local work (a hand-edit to look at, or an
+#                `nr --update` retry's uncommitted bumps, which must survive) and
+#                is never touched. One local edit must not freeze the rest: that
+#                is how `~/bin/mem` sat at an older main for a day.
 #   worktree/    the edit checkout. It rots silently: the pre-2026-10-19 `live/`
 #                worktree reached 69 staged files behind main. Say so when it
 #                differs from main, and distinguish real edits from a tree that
@@ -183,21 +185,25 @@ if [ "$edit_only" = no ] && [ -n "$(g status --porcelain --untracked-files=no 2>
 		fi
 	done
 
-	# Applying is safe only while EVERY present path holds an OLDER committed
-	# state. Per path, not as a group: a checkout several commits behind may match
-	# no single position, and testing the set would call that local work.
-	# Anything a path cannot explain is local work.
-	stale=yes
+	# Per path, not as a group: one hand-edited learning note must not freeze a
+	# program that is merely an older main. `bin/mem` went stale that way on
+	# 2026-12-06 -- an unrelated local edit made the set look like local work, so
+	# the whole apply was skipped, including the file nr itself executes. Each
+	# present path is either explained by an older position (safe to reset) or
+	# holds content of its own (never touched).
+	stale=()
+	local_work=()
 	for p in ${present[@]+"${present[@]}"}; do
-		if ! find_position "$p" >/dev/null; then
-			stale=no
-			break
+		if find_position "$p" >/dev/null; then
+			stale[${#stale[@]}]=$p
+		else
+			local_work[${#local_work[@]}]=$p
 		fi
 	done
 
-	if [ "$stale" = yes ]; then
-		# `:/` is anchored at the top of the work tree, so this works from any
-		# cwd; a bare `.` would resolve against the caller's.
+	if [ "${#local_work[@]}" -eq 0 ]; then
+		# Nothing local: `:/` is anchored at the top of the work tree, so this
+		# works from any cwd; a bare `.` would resolve against the caller's.
 		printf 'nr: applying %s to %s\n' "$(g rev-parse --short main)" "$root"
 		log=${TMPDIR:-/tmp}/nr-guard-apply.$$
 		# Not `checkout main -- ':/'`: that writes only the paths main has, so a
@@ -216,18 +222,47 @@ if [ "$edit_only" = no ] && [ -n "$(g status --porcelain --untracked-files=no 2>
 			exit 1
 		fi
 	else
+		# Some paths hold work of their own. Apply the rest path by path and
+		# leave those alone: `read-tree` would clobber them, and skipping the
+		# apply entirely leaves tracked programs (bin/*) frozen at an older main.
+		if [ "${#stale[@]}" -gt 0 ]; then
+			printf 'nr: applying %s to %s (keeping %d local edit%s)\n' \
+				"$(g rev-parse --short main)" "$root" "${#local_work[@]}" \
+				"$([ "${#local_work[@]}" -eq 1 ] || echo s)"
+			failed=no
+			for p in "${stale[@]}"; do
+				if tracks main "$p"; then
+					g checkout main -- "$p" >/dev/null 2>&1 || failed=yes
+				else
+					# main deleted it: drop it from disk and index, or $HOME keeps
+					# looking locally edited and the dropped file stays built.
+					rm -f "$root/$p" || failed=yes
+					g update-index --force-remove -- "$p" >/dev/null 2>&1 || true
+				fi
+			done
+			if [ "$failed" = yes ]; then
+				printf 'nr: ERROR could not apply main to %s -- refusing to build\n' "$root" >&2
+				exit 1
+			fi
+			# A path whose content already equals main has nothing to lose, but its
+			# index entry may still be an older blob (a cp'd copy does exactly
+			# this); record it so the next run's status gate is honest.
+			for p in $(g diff --name-only --cached main 2>/dev/null); do
+				if tracks main "$p" && g diff --quiet main -- "$p" 2>/dev/null; then
+					g update-index --add -- "$p" >/dev/null 2>&1 || true
+				fi
+			done
+		fi
 		# Never clobber. Name the paths whose content appears nowhere in history
 		# -- those are the local edits -- and build what is there: an
 		# `nr --update` retry has to rebuild the uncommitted bumps it just left in
 		# $HOME, so stopping here would deadlock that path.
-		say 'nr: WARNING %s has local edits to tracked files -- not applying main:\n' "$root"
+		say 'nr: WARNING %s has local edits to tracked files -- not applying those:\n' "$root"
 		shown=0
-		for p in ${present[@]+"${present[@]}"}; do
-			if ! find_position "$p" >/dev/null; then
-				say 'nr:           %s\n' "$p"
-				shown=$((shown + 1))
-				[ "$shown" -lt 8 ] || break
-			fi
+		for p in "${local_work[@]}"; do
+			say 'nr:           %s\n' "$p"
+			shown=$((shown + 1))
+			[ "$shown" -lt 8 ] || break
 		done
 		say '%s\n' 'nr:           building what is there; to discard them: config read-tree -u --reset main'
 	fi
