@@ -1,0 +1,16 @@
+# Hermes plugin: answer a failed tool call from the shared memory archive.
+#
+# Why a plugin and not a shell hook: `post_tool_call` shell hooks are observers —
+# their stdout JSON is parsed (`_parse_response`) and then dropped by
+# `_emit_post_tool_call_hook`, which ignores `invoke_hook`'s return value. The one
+# injection point is `transform_tool_result`: it runs after `post_tool_call` and
+# before the result enters context, and a plugin may replace the result string
+# ("first string return wins"). A shell hook cannot use it either — its parsed
+# result is a dict, and only a `str` replaces the result.
+name: memory-hint
+version: 1.0.0
+description: "Answers a failed tool call from the shared memory archive (mem prior) by appending the prior fix to the tool result, before the model sees it."
+author: "Scott"
+kind: standalone
+provides_hooks:
+  - transform_tool_result

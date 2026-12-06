@@ -246,8 +246,10 @@ is read once, only when a matching path appears; `MEM_LEARNINGS_DIR` points it a
 a fixture in the tests, and reading a learnings entry never hints at itself.
 
 `bun ~/.config/nix/pkgs/pi/extensions/tests/extensions-test.ts` covers all four
-against a fake `pi` (75 cases): the gating, the invisibility, the once-per-
-session rule, the failure cap, and the shapes that must stay silent.
+against a fake `pi` (80 cases): the gating, the invisibility, the once-per-
+session rule, the failure cap, and the shapes that must stay silent. The other
+two harnesses get the same gates, tested against a fake `mem`:
+`bun ~/bin/tests/hint-test.mjs` and `python3 ~/bin/tests/hermes-plugin-test.py`.
 
 `mem prior <failure text>` is the CLI behind the hook, and it is worth running by
 hand when a command fails for the second time:
@@ -410,9 +412,28 @@ so the guard is the fix and a regeneration is honestly a fresh pass.
 |---|---|---|---|
 | pi | AGENTS.md + skills | `learnings-capture.ts`, `corrections-capture.ts` (both write the shared inbox) | `failure-hint.ts` at `turn_end` |
 | omp | AGENTS.md + skills (same files as pi) | the same capture extensions, linked into `~/.config/omp/agent/extensions` by `omp.nix` (OMP's config root is `PI_CONFIG_DIR=.config/omp`, not `~/.omp`); `mem brief` is injected and its sessions are ingested as source `omp` | `failure-hint.ts` as `additionalContext`, before the next request |
-| opencode | AGENTS.md from the working directory upward, `instructions:` in `opencode.jsonc`, skills | `~/.config/opencode/plugins/memory-capture.js` | no — the V2 plugin API exposes an event stream, not an injection point; the model can still run `mem prior` |
-| hermes | skills (`~/.hermes/skills/dotfiles/`); it does **not** read AGENTS.md — `SOUL.md` and `~/.hermes/memories/` are its own | shell hook in `~/.hermes/config.yaml` (`post_tool_call`) | unverified — a hook's stdout is not documented as injected, so nothing claims it |
+| opencode | AGENTS.md from the working directory upward, `instructions:` in `opencode.jsonc`, skills | `~/.config/opencode/plugins/memory-capture.js` | `~/.config/opencode/plugins/failure-hint.js`: `tool.execute.after` sees the failure, `session.hook("context")` pushes the hint onto the next request's system parts |
+| hermes | skills (`~/.hermes/skills/dotfiles/`); it does **not** read AGENTS.md — `SOUL.md` and `~/.hermes/memories/` are its own | shell hook in `~/.hermes/config.yaml` (`post_tool_call`) | the `memory-hint` plugin (`transform_tool_result`), installed by `modules/home/hermes.nix` and enabled in `~/.hermes/config.yaml` |
 | osaurus | `~/AGENTS.md` | no hooks; a custom agent can run `mem` in its sandbox | no hook; a custom agent can run `mem prior` |
+
+Two of those answer through a different mechanism than pi and omp, and the
+mechanism is the whole reason the code differs:
+
+- **opencode** has no hook that rewrites a tool result. It has two that together
+  are the same thing: `tool.execute.after` (a shell command that exits non-zero
+  *completes* in V2, with the code in `result.metadata.exit`) and
+  `session.hook("context")`, which can push a text part onto the outgoing
+  request's `system` array. The hint is computed in the first and attached in
+  the second, once.
+- **hermes** has exactly one: `transform_tool_result` runs after
+  `post_tool_call` and before the result enters context, and a plugin may
+  replace the result string. A shell hook cannot use it — `post_tool_call`'s
+  stdout JSON is parsed and then dropped, and `transform_tool_result` takes only
+  a `str` return. So the plugin (`pkgs/hermes/plugins/memory-hint`, symlinked
+  into `~/.hermes/plugins/` by `modules/home/hermes.nix`) appends the hint to
+  the result itself, and hermes needs `memory-hint` under `plugins.enabled` in
+  `~/.hermes/config.yaml` — that file is machine-local and hermes refuses to
+  write it on a nix-managed install, so the line is added by hand once.
 
 The hermes hook lives in hermes' own (untracked) config, so it is machine-local
 and has to be re-added elsewhere:
