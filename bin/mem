@@ -639,15 +639,26 @@ def git_toplevel(start: pathlib.Path | None = None) -> pathlib.Path | None:
 # apply over the local edit. Restricted to a cwd under $HOME so that running
 # `mem learn` from /tmp or an unrelated tree still fails loudly instead of
 # silently filing the lesson in the dotfiles repo.
-def dotfiles_edit_checkout() -> pathlib.Path | None:
-    cwd = pathlib.Path.cwd()
-    if cwd != HOME and HOME not in cwd.parents:
-        return None
+def dotfiles_edit_tree() -> pathlib.Path | None:
+    """The dotfiles EDIT checkout, when this machine has one.
+
+    $HOME is the apply tree `nr` builds; a write there is a local edit the guard
+    refuses to apply over. The edit checkout is the tree that gets committed, so
+    every writer resolves here first and falls back to $HOME only where the
+    layout has no worktree (a plain checkout, or a fixture).
+    """
     worktree = pathlib.Path(
         os.environ.get("MEM_DOTFILES_WORKTREE")
         or HOME / ".local" / "share" / "dotfiles" / "worktree"
     ).expanduser()
     return worktree if (worktree / "docs" / "learnings").is_dir() else None
+
+
+def dotfiles_edit_checkout() -> pathlib.Path | None:
+    cwd = pathlib.Path.cwd()
+    if cwd != HOME and HOME not in cwd.parents:
+        return None
+    return dotfiles_edit_tree()
 
 
 def cmd_learn(args) -> int:
@@ -6160,7 +6171,11 @@ LEARNINGS = HOME / "docs" / "learnings"
 
 
 def learnings_root() -> pathlib.Path:
-    return pathlib.Path(_DOC_ENV) if _DOC_ENV else LEARNINGS
+    if _DOC_ENV:
+        return pathlib.Path(_DOC_ENV)
+    # backfill-evidence writes here; the apply tree is not the place to write.
+    tree = dotfiles_edit_tree()
+    return tree / "docs" / "learnings" if tree else LEARNINGS
 
 
 def _anchor_preview(anchor: str, lines: int = 6) -> str:
