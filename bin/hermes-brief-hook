@@ -1,0 +1,129 @@
+#!/usr/bin/env python3
+"""hermes-brief-hook — put `mem brief` in front of a hermes session, once.
+
+Hermes runs shell hooks declared in `~/.hermes/config.yaml`. A `pre_llm_call`
+hook that answers `{"context": …}` has that text injected into the user message
+of the turn (`agent/turn_context.py::_collect_pre_llm_call_context`); every
+other event's `context` is parsed and then dropped, so `on_session_start` is
+not an option. The brief is a snapshot of what this machine already knows, so
+it goes in on the first turn of a session and never again — a marker per
+session, because `is_first_turn` is false for every turn of a resumed session.
+
+The cwd comes from hermes' own session row, not from the hook payload: the
+payload carries the gateway process's cwd (`~` under the dashboard), which
+would answer "no git repository" for a session working in a repo.
+
+Never blocks and never fails a turn: any error, timeout or missing `mem` exits
+0 with no output. Payload on stdin, answer on stdout.
+
+    {"hook_event_name": "pre_llm_call", "session_id": …, "cwd": …}
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import pathlib
+import re
+import shutil
+import sqlite3
+import subprocess
+import sys
+import time
+
+TIMEOUT_SECONDS = 4
+MAX_CHARS = 4000
+# Long enough that a resumed session is not re-briefed, short enough that the
+# markers cannot pile up: one file per session, pruned on write.
+MARKER_DAYS = 30
+PRUNE_AT = 500
+
+HOME = pathlib.Path.home()
+HERMES_HOME = pathlib.Path(os.environ.get("HERMES_HOME") or HOME / ".hermes")
+STATE = pathlib.Path(os.environ.get("MEM_STATE_DIR") or HOME / ".local/share/agents/state") / "brief"
+
+
+def marker_path(session: str) -> pathlib.Path:
+    safe = re.sub(r"[^A-Za-z0-9._-]", "_", session)[:120] or "unnamed"
+    return STATE / f"{safe}.json"
+
+
+def session_cwd(session: str) -> str | None:
+    db = HERMES_HOME / "state.db"
+    if not db.exists():
+        return None
+    try:
+        con = sqlite3.connect(f"file:{db}?mode=ro", uri=True, timeout=2)
+        try:
+            row = con.execute("select cwd from sessions where id = ?", (session,)).fetchone()
+        finally:
+            con.close()
+    except sqlite3.Error:
+        return None
+    return str(row[0]) if row and row[0] else None
+
+
+def prune(now: float | None = None) -> None:
+    """Best effort: drop markers older than MARKER_DAYS once there are many."""
+    now = time.time() if now is None else now
+    try:
+        entries = [(p.stat().st_mtime, p) for p in STATE.glob("*.json")]
+    except OSError:
+        return
+    if len(entries) <= PRUNE_AT:
+        return
+    for mtime, path in entries:
+        if now - mtime > MARKER_DAYS * 86400:
+            try:
+                path.unlink()
+            except OSError:
+                pass
+
+
+def brief(cwd: str) -> str:
+    mem = os.environ.get("MEM_BIN") or shutil.which("mem") or str(HOME / "bin/mem")
+    try:
+        proc = subprocess.run(
+            [mem, "brief", "--cwd", cwd],
+            capture_output=True, timeout=TIMEOUT_SECONDS, check=False,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return ""
+    if proc.returncode != 0:
+        return ""
+    return proc.stdout.decode("utf-8", "replace").strip()[:MAX_CHARS]
+
+
+def main() -> int:
+    try:
+        payload = json.load(sys.stdin)
+    except (ValueError, OSError):
+        return 0
+    if not isinstance(payload, dict) or payload.get("hook_event_name") != "pre_llm_call":
+        return 0
+    session = str(payload.get("session_id") or "")
+    if not session:
+        return 0
+    path = marker_path(session)
+    if path.exists():
+        return 0
+    cwd = session_cwd(session) or payload.get("cwd") or os.getcwd()
+    text = brief(str(cwd))
+    if not text:
+        return 0
+    try:
+        STATE.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps({
+            "session": session,
+            "at": time.strftime("%Y-%m-%dT%H:%M:%S%z"),
+            "chars": len(text),
+        }) + "\n", encoding="utf-8")
+        prune()
+    except OSError:
+        pass
+    print(json.dumps({"context": text}))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

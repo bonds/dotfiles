@@ -17,6 +17,7 @@ HERE="$(cd "$(dirname "$0")" && pwd)"
 
 if command -v python3 > /dev/null 2>&1; then
     python3 "$HERE/hermes-hook-test.py" || exit 1
+    python3 "$HERE/hermes-brief-hook-test.py" || exit 1
 else
     printf 'SKIP  hermes-hook-test: python3 is not on PATH\n'
 fi
