@@ -19,6 +19,7 @@ Subcommands:
   mem prior <failure text> [--json]  what the archive knows: the fix, and who hit it before
   mem query [SQL] [--limit N]     read-only SQL over the archive index; no SQL prints the schema
   mem recheck [--json] [--notify] [--no-save]   is the archive used? per-harness, saved per run
+  mem hot [--refresh] [--json]    the questions asked more than once, with their archive anchors
   mem index [--days N] [--docs-only] [--rebuild]
   mem show session://<harness>/<id>[#turn-N]
   mem decisions
@@ -48,6 +49,7 @@ import operator
 import os
 import pathlib
 import re
+import shlex
 import sqlite3
 import subprocess
 import sys
@@ -2877,6 +2879,8 @@ def cmd_index(args) -> int:
     print(f"mem: archive.db {archive['sessions']} session(s), {archive['turns']} turn(s), "
           f"{archive['summaries']} summary(ies), {archive['skipped']} unchanged", flush=True)
     if not getattr(args, "dry_run", False):
+        hot = hot_refresh()
+        print(f"mem: hot {hot['hot']} question(s) from {hot['commands']} command(s)", flush=True)
         print(f"mem: docs {archive['docs']} doc(s), {archive['doc_sections']} section(s), "
               f"{archive['docs_skipped']} unchanged", flush=True)
     units = list(index_units(getattr(args, "days", INDEX_DAYS)))
@@ -3628,6 +3632,9 @@ create index if not exists edges_kind on edges (kind);
 create virtual table if not exists scent using fts5(
   harness unindexed, session unindexed, kind unindexed, i unindexed, ts unindexed,
   text, chunk unindexed, tokenize='porter unicode61');
+create table if not exists hot (
+  key text primary key, kind text, query text, n integer, sessions integer,
+  payload text, rev integer, built text);
 create table if not exists meta (k text primary key, v text);
 create table if not exists docs (
   id text primary key, label text, name text, slug text, dated text,
@@ -4013,8 +4020,14 @@ def index_archive(dry_run: bool = False) -> dict:
         con.commit()
         stats["sessions"] += 1
         stats["turns"] += len(rows)
+        stats["changed"] = stats.get("changed", 0) + 1
     if con is not None:
         stats.update(index_docs(con))
+        if stats.get("changed"):
+            # Anything derived from the log — `hot` is the first — is keyed to
+            # this number, so a new event invalidates it without a scan.
+            con.execute("insert into meta (k, v) values ('rev', '1') "
+                        "on conflict(k) do update set v = cast(v as integer) + 1")
         con.execute("insert or replace into meta (k, v) values ('built', ?)",
                     (dt.datetime.now().isoformat(timespec="seconds"),))
         con.commit()
@@ -4514,6 +4527,197 @@ def check_sql(sql: str) -> str:
     if not ARCHIVE_DB.exists():
         raise ValueError("no archive index yet — run `mem index` (or `mem catchup`)")
     return sql
+
+
+# --------------------------------------------------------------------- hot --
+#
+# The blog's L0: a materialised view of the questions this machine actually
+# asks, so a repeat costs one hop instead of a ranked search over 324 MB. The
+# query log is `edges` — every `mem recall`/`mem query` a session ran is a
+# command edge — so the view is built from data the archive already keeps.
+#
+# Measured 2026-12-06: 26 memory commands, 19 distinct questions, and none
+# asked in two different sessions. The view exists to make that visible and to
+# answer it once it grows; `mem hot` says the count plainly rather than
+# pretending a cache of one-shot commands is doing work.
+#
+# Invalidation is the archive's own revision counter, bumped by `index_archive`
+# whenever a session changes: a hot answer is a function of the log, so a new
+# event makes it stale, and the nightly index rebuilds it.
+
+HOT_VERBS = ("recall", "query")
+HOT_TOP = 8
+HOT_MIN = 2
+HOT_MAX_QUERY = 160
+
+
+def archive_rev(con: sqlite3.Connection) -> int:
+    try:
+        row = con.execute("select v from meta where k = 'rev'").fetchone()
+        return int(row[0]) if row else 0
+    except (sqlite3.Error, TypeError, ValueError):
+        return 0
+
+
+def hot_parse(line: str) -> tuple[str, str] | None:
+    """The (verb, question) a shell line asked, or None if it asked nothing.
+
+    Command edges hold whole shell lines (`cd ~; ~/bin/mem recall "x" | head`),
+    so the verb is found anywhere in the line and the question runs to the
+    first flag or pipe. A `$var` is not a question — it is a loop the shell had
+    not expanded yet — and neither is a pasted blob.
+    """
+    try:
+        toks = shlex.split(line)
+    except ValueError:
+        return None
+    for n, tok in enumerate(toks):
+        if tok.rsplit("/", 1)[-1] != "mem" or n + 1 >= len(toks):
+            continue
+        verb = toks[n + 1]
+        if verb not in HOT_VERBS:
+            return None
+        words = []
+        for tok in toks[n + 2:]:
+            if tok in (";", "|", "&&", "||", ">", ">>") or tok.startswith("-"):
+                break
+            words.append(tok)
+        text = " ".join(words).strip()
+        if not text or len(text) > HOT_MAX_QUERY or "$" in text or "`" in text:
+            return None
+        return verb, " ".join(text.split())
+    return None
+
+
+def hot_questions(con: sqlite3.Connection) -> tuple[dict, dict, int]:
+    """(counts, sessions, commands) over the memory commands in `edges`."""
+    counts: dict = {}
+    sessions: dict = {}
+    commands = 0
+    for session, dst in con.execute("select session, dst from edges where kind = 'command'"):
+        parsed = hot_parse(dst or "")
+        if not parsed:
+            continue
+        verb, text = parsed
+        key = (verb, text.lower() if verb == "recall" else text)
+        counts[key] = counts.get(key, 0) + 1
+        sessions.setdefault(key, set()).add(session)
+        commands += 1
+    return counts, sessions, commands
+
+
+def hot_answer(kind: str, question: str) -> list[dict]:
+    """What the archive knows about a question: short anchors, not an answer."""
+    if kind == "recall":
+        hits = recall_archive(_words(question), 0, 3) or []
+        # One anchor per session and three in all: the view is a pointer, and a
+        # single eval transcript repeating the question must not fill it.
+        seen, out = set(), []
+        for hit in hits:
+            if hit["session"] in seen:
+                continue
+            seen.add(hit["session"])
+            out.append({"anchor": hit["anchor"],
+                        "text": " ".join((hit["text"] or "").replace("…", "").split())[:160]})
+            if len(out) == 3:
+                break
+        return out
+    try:
+        rows = archive_sql(question, 3)
+    except ValueError as exc:
+        return [{"anchor": "", "text": f"query failed: {exc}"}]
+    return [{"anchor": "", "text": " | ".join(f"{k}={v}" for k, v in row.items())[:160]}
+            for row in rows]
+
+
+def hot_refresh(top: int = HOT_TOP, min_count: int = HOT_MIN) -> dict:
+    """Rebuild `hot` from the command edges. Safe to run on every index."""
+    con = open_archive(create=True)
+    if con is None:
+        return {"hot": 0, "questions": 0, "commands": 0, "rev": 0}
+    try:
+        if not con.execute("select count(*) from sessions").fetchone()[0]:
+            # A freshly dropped archive has nothing to answer with yet.
+            return {"hot": 0, "questions": 0, "commands": 0, "rev": 0}
+        counts, sessions, commands = hot_questions(con)
+        rev = archive_rev(con)
+        rows = []
+        for (kind, question), n in sorted(counts.items(), key=lambda kv: -kv[1]):
+            if n < min_count or len(rows) >= top:
+                break
+            rows.append((f"{kind}\x1f{question}", kind, question, n,
+                         len(sessions[(kind, question)]),
+                         json.dumps(hot_answer(kind, question)), rev,
+                         dt.datetime.now().isoformat(timespec="seconds")))
+        con.execute("delete from hot")
+        con.executemany("insert or replace into hot "
+                        "(key, kind, query, n, sessions, payload, rev, built) "
+                        "values (?,?,?,?,?,?,?,?)", rows)
+        for key, value in (("hot_commands", commands), ("hot_questions", len(counts))):
+            con.execute("insert or replace into meta (k, v) values (?, ?)", (key, str(value)))
+        con.commit()
+    finally:
+        con.close()
+    return {"hot": len(rows), "questions": len(counts), "commands": commands, "rev": rev}
+
+
+def hot_view() -> dict:
+    con = open_archive()
+    if con is None:
+        return {"available": False, "rev": 0, "stale": False, "rows": [],
+                "commands": 0, "questions": 0}
+    try:
+        rev = archive_rev(con)
+        meta = dict(con.execute("select k, v from meta"))
+        try:
+            rows = con.execute("select kind, query, n, sessions, payload, rev, built "
+                               "from hot order by n desc, query").fetchall()
+        except sqlite3.OperationalError:
+            rows = []
+    finally:
+        con.close()
+    out = []
+    stale = False
+    for row in rows:
+        if row["rev"] != rev:
+            stale = True
+        try:
+            answers = json.loads(row["payload"] or "[]")
+        except ValueError:
+            answers = []
+        out.append({"kind": row["kind"], "query": row["query"], "n": row["n"],
+                    "sessions": row["sessions"], "built": row["built"],
+                    "answers": answers})
+    return {"available": True, "rev": rev, "stale": stale, "rows": out,
+            "commands": int(meta.get("hot_commands") or 0),
+            "questions": int(meta.get("hot_questions") or 0)}
+
+
+def cmd_hot(args) -> int:
+    if args.refresh:
+        stats = hot_refresh()
+        print(f"mem: hot {stats['hot']} question(s) from {stats['commands']} command(s)",
+              flush=True)
+    view = hot_view()
+    if args.json:
+        print(json.dumps(view, indent=2))
+        return 0
+    if not view["available"]:
+        print("mem: no archive index — run `mem index`")
+        return 0
+    if not view["rows"]:
+        print(f"mem: no question asked twice yet ({view['commands']} memory command(s), "
+              f"{view['questions']} distinct) — nothing to cache")
+        return 0
+    for row in view["rows"]:
+        print(f"{row['n']}x  ({row['sessions']} session(s))  mem {row['kind']} "
+              f"\"{row['query']}\"")
+        for answer in row["answers"] or [{"anchor": "", "text": "(no archive hits)"}]:
+            where = f"  {answer['anchor']}" if answer["anchor"] else ""
+            print(f"    {answer['text']}{where}")
+    if view["stale"]:
+        print("stale: the archive changed since this view was built — `mem hot --refresh`")
+    return 0
 
 
 def archive_sql(sql: str, limit: int) -> list[dict]:
@@ -6239,7 +6443,8 @@ def brief_text(cwd: pathlib.Path, repo, learnings: list, inbox: dict, fresh: dic
             f"archive: {archive['sessions']:,} sessions / {archive['turns']:,} turns — "
             "`mem query \"select session,ts,dst from edges where kind='error' "
             "and dst like '%x%'\"`; tables: sessions turns edges scent docs; "
-            "`mem recall <q> --mode hybrid`; `mem show <anchor>` = the verbatim turn"
+            "`mem recall <q> --mode hybrid`; `mem show <anchor>` = the verbatim turn; "
+            "`mem hot` = the questions you repeat"
         )
         days = fresh.get("recheck_days")
         if days is not None and days > RECHECK_STALE_DAYS:
@@ -6420,6 +6625,11 @@ def main(argv: list[str]) -> int:
     rec.add_argument("--no-save", action="store_true",
                      help="print without appending to the history (an ad-hoc look)")
     rec.set_defaults(fn=cmd_recheck)
+
+    hot = sub.add_parser("hot", help="the questions asked more than once, with their archive anchors")
+    hot.add_argument("--refresh", action="store_true", help="rebuild from the command edges first")
+    hot.add_argument("--json", action="store_true", help="emit records instead of text")
+    hot.set_defaults(fn=cmd_hot)
 
     ing = sub.add_parser("ingest", help="copy a harness's sessions into the archive")
     ing.add_argument("harness", nargs="?", default="pi", choices=["pi", "omp", "opencode", "hermes", "osaurus"])

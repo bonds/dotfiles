@@ -352,6 +352,73 @@ grep -q 'predates this schema' "$T/out" && ok "and it names the fix" \
 run recall anything --days 365 --source archive --json > "$T/out" 2>&1
 check_rc 0 $? "recall still runs on a stale index"
 
+printf '\n== hot: questions asked twice are materialised from the edges ==\n'
+setup
+mkdir -p "$T/raw/sessions/pi/2026/11/sess-h1" "$T/raw/sessions/pi/2026/11/sess-h2" \
+    "$T/raw/messages/aa" "$T/raw/messages/bb"
+printf '{"role":"user","content":[{"type":"text","text":"flock across processes is the syscall"}]}' \
+    > "$T/raw/messages/aa/aa.json"
+printf '{"role":"user","content":[{"type":"text","text":"flock across processes: fcntl holds the lock"}]}' \
+    > "$T/raw/messages/bb/bb.json"
+NOW="$(date -u +%Y-%m-%dT%H:%M:%S+00:00)"
+printf '{"harness":"pi","id":"sess-h1","started":"%s","ended":"%s","cwd":"/tmp","turns":1}\n' \
+    "$NOW" "$NOW" > "$T/raw/sessions/pi/2026/11/sess-h1/session.json"
+printf '{"harness":"pi","id":"sess-h2","started":"%s","ended":"%s","cwd":"/tmp","turns":1}\n' \
+    "$NOW" "$NOW" > "$T/raw/sessions/pi/2026/11/sess-h2/session.json"
+printf '{"i":0,"msg":"aa","role":"user","ts":"%s"}\n' "$NOW" \
+    >> "$T/raw/sessions/pi/2026/11/sess-h1/turns.jsonl"
+printf '{"i":0,"msg":"bb","role":"user","ts":"%s"}\n' "$NOW" \
+    >> "$T/raw/sessions/pi/2026/11/sess-h2/turns.jsonl"
+# Two sessions asked the same question (one through a shell wrapper); a third
+# command asked a one-off, and a fourth looped over a shell variable, which is
+# not a question yet.
+printf '{"turn":0,"ts":"%s","kind":"command","dst":"mem recall \\"flock across processes\\" --days 90"}\n' \
+    "$NOW" >> "$T/raw/sessions/pi/2026/11/sess-h1/edges.jsonl"
+printf '{"turn":0,"ts":"%s","kind":"command","dst":"cd ~; ~/bin/mem recall \\"flock across processes\\" | head -3"}\n' \
+    "$NOW" >> "$T/raw/sessions/pi/2026/11/sess-h2/edges.jsonl"
+printf '{"turn":0,"ts":"%s","kind":"command","dst":"mem recall \\"one-off question\\" --days 5"}\n' \
+    "$NOW" >> "$T/raw/sessions/pi/2026/11/sess-h2/edges.jsonl"
+printf '{"turn":0,"ts":"%s","kind":"command","dst":"for q in a b; do mem recall \\"$q\\"; done"}\n' \
+    "$NOW" >> "$T/raw/sessions/pi/2026/11/sess-h2/edges.jsonl"
+run_sem index > "$T/out" 2>&1
+check_rc 0 $? "index builds and materialises"
+grep -q 'mem: hot 1 question(s) from 3 command(s)' "$T/out" \
+    && ok "only the repeated question is hot" || bad "hot line: $(grep 'mem: hot' "$T/out")"
+run hot > "$T/out" 2>&1
+check_rc 0 $? "hot runs"
+grep -q '2x  (2 session(s))  mem recall "flock across processes"' "$T/out" \
+    && ok "it names the count and the question" || bad "hot view: $(cat "$T/out")"
+grep -q 'session://pi/sess-h1#turn-0' "$T/out" && ok "and carries the archive anchor" \
+    || bad "no anchor: $(cat "$T/out")"
+grep -Eq 'one-off|\$q' "$T/out" && bad "a one-off or a shell variable became hot" \
+    || ok "one-offs and shell variables stay out"
+run hot --json > "$T/out" 2>&1
+python3 - "$T/out" <<'PY'
+import json, sys
+d = json.load(open(sys.argv[1]))
+assert d["stale"] is False, d
+assert len(d["rows"]) == 1, d["rows"]
+row = d["rows"][0]
+assert row["query"] == "flock across processes" and row["n"] == 2 and row["sessions"] == 2, row
+anchors = {a["anchor"] for a in row["answers"]}
+assert anchors == {"session://pi/sess-h1#turn-0", "session://pi/sess-h2#turn-0"}, anchors
+PY
+[ $? -eq 0 ] && ok "--json carries the view" || bad "json: $(head -5 "$T/out")"
+# A new event bumps the archive's revision; the view must say so instead of
+# presenting yesterday's anchors as today's.
+python3 - "$T/index/archive.db" <<'DB'
+import sqlite3, sys
+con = sqlite3.connect(sys.argv[1])
+con.execute("update meta set v = cast(v as integer) + 1 where k = 'rev'")
+con.commit()
+DB
+run hot > "$T/out" 2>&1
+grep -q 'stale: the archive changed' "$T/out" && ok "a new event marks the view stale" \
+    || bad "not marked stale: $(cat "$T/out")"
+run hot --refresh > "$T/out" 2>&1
+grep -q 'stale:' "$T/out" && bad "refresh left it stale" \
+    || ok "--refresh makes it current again"
+
 printf '\n== recall: the archive requires every word when there is no index ==\n'
 setup
 mkdir -p "$T/raw/sessions/pi/2026/11/sess-c" "$T/raw/messages/aa" \

@@ -138,6 +138,17 @@ Rebuild cost is per session, not per turn: `index_archive` stores a digest of
 `turns.jsonl` plus the summary, so only sessions that changed are re-read. The
 nightly `index` stage builds it before embedding, and needs no embedder to do so.
 
+**Repeated questions are materialised: `mem hot`.** The command edges are the
+query log, so `mem hot` lists every question asked more than once (a `$var` or a
+pasted blob is not a question) with up to three archive anchors each, one per
+session. The nightly `index` refreshes it, and it is invalidated by the
+archive's `rev` counter — any session that changes bumps it, and a view built
+before that bump prints `stale: the archive changed` instead of passing old
+anchors off as current. Measured 2026-12-06: 24 memory commands, 19 distinct
+questions, 3 asked more than once, all repeats inside a single session. So the
+view is currently a measurement, not a cache that saves work; it becomes one
+when the same question shows up in different sessions, which is what to watch.
+
 **A summary is an index entry, not an answer.** `mem summarize` spends a model
 call per session, and the archive indexes the result as the episode's scent
 (`kind='summary'` in `scent`, anchored to the session). That is the whole job it
