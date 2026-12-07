@@ -41,7 +41,7 @@ complete -c mem -n '__fish_seen_subcommand_from inbox; and not __fish_seen_subco
 complete -c mem -n '__fish_seen_subcommand_from inbox; and not __fish_seen_subcommand_from add show' -a show -d 'print the inbox'
 complete -c mem -n '__fish_seen_subcommand_from inbox' -s h -l help -d 'show this help'
 complete -c mem -n '__fish_seen_subcommand_from inbox; and __fish_seen_subcommand_from add' -s h -l help -d 'show this help'
-complete -c mem -n '__fish_seen_subcommand_from inbox; and __fish_seen_subcommand_from add' -x -a '(mem __complete kind (commandline -ct))'
+complete -c mem -n '__fish_seen_subcommand_from inbox; and __fish_seen_subcommand_from add; and __fish_is_nth_token 3; and not __fish_prev_arg_in --session --harness' -x -a '(mem __complete kind (commandline -ct))'
 complete -c mem -n '__fish_seen_subcommand_from inbox; and __fish_seen_subcommand_from add' -l session -x
 complete -c mem -n '__fish_seen_subcommand_from inbox; and __fish_seen_subcommand_from add' -l harness -x -a 'pi omp opencode hermes osaurus' -d 'with --session: write a resolvable session://<harness>/<id> anchor'
 complete -c mem -n '__fish_seen_subcommand_from inbox; and __fish_seen_subcommand_from add' -l allow-secret -d 'store text that looks like a credential (it is a pattern, not a key)'
@@ -87,7 +87,7 @@ complete -c mem -n '__fish_seen_subcommand_from hot' -s h -l help -d 'show this 
 complete -c mem -n '__fish_seen_subcommand_from hot' -l refresh -d 'rebuild from the command edges first'
 complete -c mem -n '__fish_seen_subcommand_from hot' -l json -d 'emit records instead of text'
 complete -c mem -n '__fish_seen_subcommand_from ingest' -s h -l help -d 'show this help'
-complete -c mem -n '__fish_seen_subcommand_from ingest' -x -a 'pi omp opencode hermes osaurus'
+complete -c mem -n '__fish_seen_subcommand_from ingest; and __fish_is_nth_token 2' -x -a 'pi omp opencode hermes osaurus'
 complete -c mem -n '__fish_seen_subcommand_from ingest' -l dry-run -d 'parse and report, write nothing'
 complete -c mem -n '__fish_seen_subcommand_from nightly' -s h -l help -d 'show this help'
 complete -c mem -n '__fish_seen_subcommand_from nightly' -l budget -x -d 'spend cap for summarizing (USD, default 0.25)'
@@ -111,7 +111,7 @@ complete -c mem -n '__fish_seen_subcommand_from brief' -s h -l help -d 'show thi
 complete -c mem -n '__fish_seen_subcommand_from brief' -l cwd -x -a '(__fish_complete_directories)' -d 'directory to describe (default: the process cwd)'
 complete -c mem -n '__fish_seen_subcommand_from brief' -l json
 complete -c mem -n '__fish_seen_subcommand_from why' -s h -l help -d 'show this help'
-complete -c mem -n '__fish_seen_subcommand_from why' -x -a '(mem __complete why (commandline -ct))'
+complete -c mem -n '__fish_seen_subcommand_from why; and __fish_is_nth_token 2' -x -a '(mem __complete why (commandline -ct))'
 complete -c mem -n '__fish_seen_subcommand_from backfill-evidence' -s h -l help -d 'show this help'
 complete -c mem -n '__fish_seen_subcommand_from backfill-evidence' -l dry-run
 complete -c mem -n '__fish_seen_subcommand_from backfill-evidence' -l verbose
@@ -139,8 +139,8 @@ complete -c mem -n '__fish_seen_subcommand_from summarize' -l force -d 'redo exi
 complete -c mem -n '__fish_seen_subcommand_from summarize' -l jobs -x -d 'concurrent requests (default 4)'
 complete -c mem -n '__fish_seen_subcommand_from summarize' -l dry-run -d 'list what would be done'
 complete -c mem -n '__fish_seen_subcommand_from show' -s h -l help -d 'show this help'
-complete -c mem -n '__fish_seen_subcommand_from show' -x -a '(mem __complete anchor (commandline -ct))'
+complete -c mem -n '__fish_seen_subcommand_from show; and __fish_is_nth_token 2' -x -a '(mem __complete anchor (commandline -ct))'
 complete -c mem -n '__fish_seen_subcommand_from show' -l all -d 'print every turn of a session anchor, not the first 20'
 complete -c mem -n '__fish_seen_subcommand_from decisions' -s h -l help -d 'show this help'
 complete -c mem -n '__fish_seen_subcommand_from completions' -s h -l help -d 'show this help'
-complete -c mem -n '__fish_seen_subcommand_from completions' -x -a 'fish bash'
+complete -c mem -n '__fish_seen_subcommand_from completions; and __fish_is_nth_token 2' -x -a 'fish bash'
