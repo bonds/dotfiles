@@ -19,7 +19,7 @@ Subcommands:
   mem prior <failure text> [--json]  what the archive knows: the fix, and who hit it before
   mem query [SQL] [--limit N]     read-only SQL over the archive index; no SQL prints the schema
   mem recheck [--json] [--notify] [--no-save]   is the archive used? per-harness, saved per run
-  mem hot [--refresh] [--json]    the questions asked more than once, with their archive anchors
+  mem hot [--refresh] [--json]    the questions asked in more than one session, with archive anchors
   mem index [--days N] [--docs-only] [--rebuild]
   mem show session://<harness>/<id>[#turn-N]
   mem decisions
@@ -4942,10 +4942,12 @@ def check_sql(sql: str) -> str:
 # query log is `edges` — every `mem recall`/`mem query` a session ran is a
 # command edge — so the view is built from data the archive already keeps.
 #
-# Measured 2026-12-06: 26 memory commands, 19 distinct questions, and none
-# asked in two different sessions. The view exists to make that visible and to
-# answer it once it grows; `mem hot` says the count plainly rather than
-# pretending a cache of one-shot commands is doing work.
+# Measured 2026-12-06: 26 memory commands, 19 distinct questions, all repeats
+# inside one session. Those are not the cache this view exists for: a second
+# ask in the same session still has the first answer in context, while only a
+# new session has to search again. So a question becomes hot when it is asked
+# in at least two different sessions; repeats inside one session are the test
+# and benchmark fixtures that used to fill the list with `xyzzy plugh`.
 #
 # Invalidation is the archive's own revision counter, bumped by `index_archive`
 # whenever a session changes: a hot answer is a function of the log, so a new
@@ -4954,7 +4956,9 @@ def check_sql(sql: str) -> str:
 HOT_VERBS = ("recall", "query")
 HOT_TOP = 8
 HOT_MIN = 2
+HOT_MIN_SESSIONS = 2
 HOT_MAX_QUERY = 160
+HOT_REDIRECT = re.compile(r"^(?:\d*[<>]|&>>?)")
 
 
 def archive_rev(con: sqlite3.Connection) -> int:
@@ -4970,8 +4974,10 @@ def hot_parse(line: str) -> tuple[str, str] | None:
 
     Command edges hold whole shell lines (`cd ~; ~/bin/mem recall "x" | head`),
     so the verb is found anywhere in the line and the question runs to the
-    first flag or pipe. A `$var` is not a question — it is a loop the shell had
-    not expanded yet — and neither is a pasted blob.
+    first flag, pipe, or redirection. A `$var` is not a question — it is a loop
+    the shell had not expanded yet — and neither is a pasted blob. A bare `mem
+    query 2>&1` is not a question either: `2>&1` is an fd redirection, and the
+    same rule keeps `>/dev/null` and `<<<` out.
     """
     try:
         toks = shlex.split(line)
@@ -4985,7 +4991,8 @@ def hot_parse(line: str) -> tuple[str, str] | None:
             return None
         words = []
         for tok in toks[n + 2:]:
-            if tok in (";", "|", "&&", "||", ">", ">>") or tok.startswith("-"):
+            if tok in (";", "|", "&&", "||") or tok.startswith("-") \
+                    or HOT_REDIRECT.match(tok):
                 break
             words.append(tok)
         text = " ".join(words).strip()
@@ -5036,7 +5043,8 @@ def hot_answer(kind: str, question: str) -> list[dict]:
             for row in rows]
 
 
-def hot_refresh(top: int = HOT_TOP, min_count: int = HOT_MIN) -> dict:
+def hot_refresh(top: int = HOT_TOP, min_count: int = HOT_MIN,
+                min_sessions: int = HOT_MIN_SESSIONS) -> dict:
     """Rebuild `hot` from the command edges. Safe to run on every index."""
     con = open_archive(create=True)
     if con is None:
@@ -5048,8 +5056,14 @@ def hot_refresh(top: int = HOT_TOP, min_count: int = HOT_MIN) -> dict:
         counts, sessions, commands = hot_questions(con)
         rev = archive_rev(con)
         rows = []
-        for (kind, question), n in sorted(counts.items(), key=lambda kv: -kv[1]):
-            if n < min_count or len(rows) >= top:
+        ordered = sorted(counts.items(),
+                         key=lambda kv: (-kv[1], -len(sessions[kv[0]])))
+        for (kind, question), n in ordered:
+            if n < min_count:
+                continue
+            if len(sessions[(kind, question)]) < min_sessions:
+                continue
+            if len(rows) >= top:
                 break
             rows.append((f"{kind}\x1f{question}", kind, question, n,
                          len(sessions[(kind, question)]),
@@ -6109,10 +6123,10 @@ def cmd_doctor(args) -> int:
     # not in the index is invisible to the ranked recall path, and that failure
     # is silent — the answer just does not appear.
     if ARCHIVE_DB.exists():
-        on_disk = 0
-        for _label, root in _doc_roots():
-            paths = [root] if root.is_file() else list(root.rglob("*.md"))
-            on_disk += sum(1 for path in paths if path.name != "README.md" and path.exists())
+        # Count doc ids, not files: `_doc_roots()` lists the edit checkout and
+        # the applied copy of every lesson, and `index_docs` keeps one row per
+        # `label/inner`. Counting files made a fresh index look 82 docs behind.
+        on_disk = len(doc_candidates())
         try:
             con = open_archive()
             try:
@@ -7208,7 +7222,7 @@ Ask — the closed loop; a new question starts here
   show <anchor>        one turn, verbatim: session://omp/<id>#turn-3
   why <slug|anchor>    the evidence behind a learning, or who used an anchor
   prior <failure>      what the archive knows about this failure (the hooks call it)
-  hot                  the questions asked more than once, with their anchors
+  hot                  the questions asked in more than one session, with their anchors
   recheck              is the archive actually used? per harness, saved per run
 
 Capture — at the moment it is learned
@@ -7370,7 +7384,7 @@ def main(argv: list[str]) -> int:
                      help="print without appending to the history (an ad-hoc look)")
     rec.set_defaults(fn=cmd_recheck)
 
-    hot = sub.add_parser("hot", help="the questions asked more than once, with their archive anchors")
+    hot = sub.add_parser("hot", help="the questions asked in more than one session, with archive anchors")
     hot.add_argument("--refresh", action="store_true", help="rebuild from the command edges first")
     hot.add_argument("--json", action="store_true", help="emit records instead of text")
     hot.set_defaults(fn=cmd_hot)

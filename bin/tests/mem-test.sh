@@ -460,6 +460,20 @@ printf '{"turn":1,"ts":"%s","kind":"command","dst":"mem recall \\"photo backup s
     "$NOW" >> "$T/raw/sessions/pi/2026/11/sess-h1/edges.jsonl"
 printf '{"turn":1,"ts":"%s","kind":"command","dst":"mem recall \\"photo backup silently\\" --mode hybrid"}\n' \
     "$NOW" >> "$T/raw/sessions/pi/2026/11/sess-h2/edges.jsonl"
+# A bare `mem query 2>&1` asks nothing: the token after the verb is an fd
+# redirection, not the question "2>&1".
+printf '{"turn":2,"ts":"%s","kind":"command","dst":"mem query 2>&1 | head -5"}\n' \
+    "$NOW" >> "$T/raw/sessions/pi/2026/11/sess-h2/edges.jsonl"
+printf '{"turn":3,"ts":"%s","kind":"command","dst":"cd ~ && mem query 2>&1"}\n' \
+    "$NOW" >> "$T/raw/sessions/pi/2026/11/sess-h2/edges.jsonl"
+printf '{"turn":4,"ts":"%s","kind":"command","dst":"mem query 2>&1 | sed -n 1,10p"}\n' \
+    "$NOW" >> "$T/raw/sessions/pi/2026/11/sess-h2/edges.jsonl"
+# Repeats inside one session are not hot: the first answer is still in that
+# session's context, and a benchmark query such as "xyzzy plugh" is not work.
+printf '{"turn":5,"ts":"%s","kind":"command","dst":"mem recall \\"xyzzy plugh\\" --days 365"}\n' \
+    "$NOW" >> "$T/raw/sessions/pi/2026/11/sess-h2/edges.jsonl"
+printf '{"turn":6,"ts":"%s","kind":"command","dst":"mem recall \\"xyzzy plugh\\" --mode semantic"}\n' \
+    "$NOW" >> "$T/raw/sessions/pi/2026/11/sess-h2/edges.jsonl"
 # One learning claims the flock question in its slug and heading; nothing
 # claims the photo one.
 cat > "$T/repo/docs/learnings/2026-01-01-flock-across-processes.md" <<'MD'
@@ -480,10 +494,13 @@ Lock with `mkdir` instead: it is atomic on every filesystem and needs no PATH.
 MD
 run_sem index > "$T/out" 2>&1
 check_rc 0 $? "index builds and materialises"
-grep -q 'mem: hot 2 question(s) from 5 command(s)' "$T/out" \
+grep -q 'mem: hot 2 question(s) from 7 command(s)' "$T/out" \
     && ok "only the repeated questions are hot" || bad "hot line: $(grep 'mem: hot' "$T/out")"
 run hot > "$T/out" 2>&1
 check_rc 0 $? "hot runs"
+grep -Eq 'xyzzy|2>&1' "$T/out" \
+    && bad "a redirection or a single-session repeat became hot" \
+    || ok "redirections and single-session repeats stay out"
 grep -q '2x  (2 session(s))  mem recall "flock across processes"' "$T/out" \
     && ok "it names the count and the question" || bad "hot view: $(cat "$T/out")"
 grep -q 'session://pi/sess-h1#turn-0' "$T/out" && ok "and carries the archive anchor" \

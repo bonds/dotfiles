@@ -140,15 +140,17 @@ Rebuild cost is per session, not per turn: `index_archive` stores a digest of
 nightly `index` stage builds it before embedding, and needs no embedder to do so.
 
 **Repeated questions are materialised: `mem hot`.** The command edges are the
-query log, so `mem hot` lists every question asked more than once (a `$var` or a
-pasted blob is not a question) with up to three archive anchors each, one per
-session. The nightly `index` refreshes it, and it is invalidated by the
-archive's `rev` counter — any session that changes bumps it, and a view built
-before that bump prints `stale: the archive changed` instead of passing old
-anchors off as current. Measured 2026-12-06: 24 memory commands, 19 distinct
-questions, 3 asked more than once, all repeats inside a single session. So the
-view is currently a measurement, not a cache that saves work; it becomes one
-when the same question shows up in different sessions, which is what to watch.
+query log, so `mem hot` lists every question asked in more than one session (a
+`$var`, a pasted blob, or a `2>&1` redirection is not a question) with up to
+three archive anchors each, one per session. A repeat inside one session stays
+out: the first answer is still in that session's context, while only a new
+session has to search again — and the single-session repeats were the test and
+benchmark fixtures (`xyzzy plugh`) that used to fill the list. The nightly
+`index` refreshes it, and it is invalidated by the archive's `rev` counter —
+any session that changes bumps it, and a view built before that bump prints
+`stale: the archive changed` instead of passing old anchors off as current.
+Measured 2026-12-06 after the cross-session rule: 63 memory commands, 2 hot
+questions (`flock`, the Photos-permission one), both already curated.
 
 **A repeated question with no curated answer is the one cache miss worth filling.**
 Each row says whether the curated layer claims it: `curated: <doc>` when two of
@@ -157,9 +159,10 @@ one-word question), `curated: none` otherwise. Body mentions do not count —
 `DECISIONS.md` says `flock` once in a paragraph about agents, and counting that
 would hide the gap. `mem distill` lists the `none` rows, and the nightly report
 carries the count, so a question asked twice that no learning answers shows up
-as work rather than as a curiosity. Measured 2026-12-06: 4 of 6 hot questions
-have no curated answer, including `flock` — asked in two sessions, fixed in one
-of them, never distilled.
+as work rather than as a curiosity. After the cross-session rule both hot rows
+are curated, so the list is empty; `flock`, asked across two sessions and then
+written up in `2026-12-06-flock-missing-under-launchd.md`, is the shape of one
+that would have appeared.
 
 **A summary is an index entry, not an answer.** `mem summarize` spends a model
 call per session, and the archive indexes the result as the episode's scent
