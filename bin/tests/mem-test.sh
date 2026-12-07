@@ -272,6 +272,47 @@ MEM_EMBED_CMD=false run index --rebuild > "$T/out" 2>&1
 check_rc 1 $? "a failing embedder is an error"
 grep -q 'no embedder' "$T/out" && ok "names the way out" || bad "no guidance: $(cat "$T/out")"
 
+printf '\n== embeddings: the retry schedule outlasts a resolver outage ==\n'
+# The night of 2026-12-06 lost its vector stage to 14 s of EAI_NONAME. The
+# schedule is the protection, so count the attempts a 500 actually draws; the
+# env override is what keeps the test from sleeping through 185 s.
+setup
+mkdir -p "$T/raw/messages/r1" "$T/raw/sessions/pi/2026/11/sess-r"
+printf '{"role":"user","content":[{"type":"text","text":"retry schedule fixture, padded past the index floor with filler words"}]}' \
+    > "$T/raw/messages/r1/r1.json"
+printf '{"i":0,"msg":"r1","role":"user","ts":"%s"}\n' "$(date -u -Iseconds)" \
+    > "$T/raw/sessions/pi/2026/11/sess-r/turns.jsonl"
+python3 - "$T" <<'PY' &
+import http.server, sys, time
+seen = []
+class H(http.server.BaseHTTPRequestHandler):
+    def do_POST(self):
+        self.rfile.read(int(self.headers.get("content-length") or 0))
+        seen.append(1)
+        self.send_response(500)
+        self.end_headers()
+    def log_message(self, *a):
+        pass
+srv = http.server.HTTPServer(("127.0.0.1", 0), H)
+srv.timeout = 20
+open(sys.argv[1] + "/port", "w").write(str(srv.server_address[1]))
+deadline = time.time() + 20
+while len(seen) < 4 and time.time() < deadline:
+    srv.handle_request()
+open(sys.argv[1] + "/attempts", "w").write(str(len(seen)))
+PY
+server=$!
+for _ in $(seq 200); do [ -s "$T/port" ] && break; sleep 0.05; done
+port=$(cat "$T/port")
+MEM_EMBED_URL="http://127.0.0.1:$port/v1/embeddings" MEM_EMBED_KEY=x \
+MEM_EMBED_BACKOFF=0.01,0.01,0.01 run index > "$T/out" 2>&1
+check_rc 1 $? "a 500 still exits 1 after the schedule"
+grep -q 'embeddings unavailable' "$T/out" && ok "and reports the last error" \
+    || bad "silent: $(cat "$T/out")"
+wait "$server" 2>/dev/null
+[ "$(cat "$T/attempts" 2>/dev/null)" = 4 ] && ok "one initial try plus three retries" \
+    || bad "attempts: $(cat "$T/attempts" 2>/dev/null)"
+
 printf '\n== semantic: the similarity floor ==\n'
 setup
 mkdir -p "$T/raw/messages"

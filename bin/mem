@@ -2904,6 +2904,13 @@ ARCHIVE_DB = INDEX_DIR / "archive.db"
 EMBED_MODEL = os.environ.get("MEM_EMBED_MODEL", "BAAI/bge-m3")
 EMBED_URL = os.environ.get("MEM_EMBED_URL", "https://api.deepinfra.com/v1/openai/embeddings")
 EMBED_BATCH = 64
+# A resolver can be down for minutes, not seconds: on 2026-12-06 four attempts
+# inside 14 s all failed with EAI_NONAME and the night lost its vector stage
+# while the same call two minutes later embedded fine. ~3 minutes of schedule,
+# env-tunable so the test can prove the loop without sleeping through it.
+EMBED_BACKOFF = tuple(
+    float(x) for x in os.environ.get("MEM_EMBED_BACKOFF", "5,15,45,120").split(",") if x.strip()
+)
 # A cold build is one request per batch and the endpoint's latency dominates:
 # four at a time turns an hour into minutes. Insertion still happens in order.
 EMBED_JOBS = 4
@@ -3000,7 +3007,7 @@ def embed_texts(texts: list[str]) -> list[list[float]] | None:
             # A cold build is ~1600 requests; one transient timeout must not
             # throw away the batches already committed.
             last = exc
-            for attempt, delay in enumerate((2, 4, 8), start=1):
+            for delay in EMBED_BACKOFF:
                 time.sleep(delay)
                 try:
                     with urllib.request.urlopen(request, timeout=120) as response:
