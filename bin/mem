@@ -2484,14 +2484,7 @@ def message_path(digest: str) -> pathlib.Path:
     return _MESSAGES / digest[:2] / f"{digest}.json"
 
 
-def message_text(digest: str) -> str:
-    path = message_path(digest)
-    if not path.exists():
-        return ""
-    try:
-        doc = json.loads(path.read_text())
-    except (OSError, json.JSONDecodeError):
-        return ""
+def doc_text(doc: dict) -> str:
     content = doc.get("content")
     if isinstance(content, str):
         # Older records and hand-written fixtures keep the text flat; treating it
@@ -2506,6 +2499,60 @@ def message_text(digest: str) -> str:
             args = part.get("arguments") or part.get("input")
             chunks.append(f"{part.get('name')}({args if isinstance(args, str) else canonical(args)})")
     return "\n".join(c for c in chunks if c)
+
+
+def message_text(digest: str) -> str:
+    path = message_path(digest)
+    if not path.exists():
+        return ""
+    try:
+        doc = json.loads(path.read_text())
+    except (OSError, json.JSONDecodeError):
+        return ""
+    return doc_text(doc)
+
+
+def doc_tool_status(doc: dict) -> tuple[str, str]:
+    """(tool names, status) for one message: the result's tool, or the calls' names.
+
+    A tool *result* is one tool and one verdict, which is the row a "which tool
+    failed" query wants. An assistant row can call several tools; its status is
+    an error only when a call says so, because pi and omp record the verdict on
+    the result, not the call.
+    """
+    if doc.get("role") == "tool":
+        return str(doc.get("tool_name") or ""), ("error" if doc.get("is_error") else "ok")
+    names: list[str] = []
+    flagged = False
+    for part in doc.get("content") or []:
+        if not isinstance(part, dict) or part.get("type") != "tool_call":
+            continue
+        name = part.get("name")
+        if name and name not in names:
+            names.append(name)
+        if str(part.get("status") or "").lower() in ("error", "failed"):
+            flagged = True
+    # Hermes keeps its calls beside `content`, not inside it.
+    for call in doc.get("tool_calls") or []:
+        name = (call.get("function") or {}).get("name") if isinstance(call, dict) else None
+        if name and name not in names:
+            names.append(name)
+    if not names:
+        return "", ""
+    return ",".join(names)[:120], ("error" if flagged else "")
+
+
+def message_meta(digest: str) -> tuple[str, str, str]:
+    """(text, tool, status) in one read: the index needs all three per turn."""
+    path = message_path(digest)
+    if not path.exists():
+        return "", "", ""
+    try:
+        doc = json.loads(path.read_text())
+    except (OSError, json.JSONDecodeError):
+        return "", "", ""
+    tool, status = doc_tool_status(doc)
+    return doc_text(doc), tool, status
 
 
 def archive_index() -> dict:
@@ -3421,7 +3468,7 @@ MCP_TOOLS = [
         "description": (
             "Run one read-only SELECT/WITH statement over the archive index: "
             "sessions(harness, session, started, ended, cwd, turns, models, summary), "
-            "turns(harness, session, i, ts, role, digest, text), "
+            "turns(harness, session, i, ts, role, digest, tool, status, model, text), "
             "edges(harness, session, i, ts, kind, dst) with kind file|command|error, "
             "scent (FTS5: where scent match 'words'). Use it for what text search cannot "
             "answer — which sessions touched a path, where a command failed, which repos "
@@ -3912,7 +3959,7 @@ def cmd_summarize(args) -> int:
 SCENT_CHARS = MESSAGE_CHARS
 # Bumped whenever SCHEMA changes shape: the archive is derived, so the cheapest
 # migration is to throw it away and let the next `mem index` rebuild from raw/.
-SCHEMA_VERSION = 2
+SCHEMA_VERSION = 3
 SCHEMA = """
 create table if not exists sessions (
   harness text not null, session text not null, started text, ended text,
@@ -3920,7 +3967,8 @@ create table if not exists sessions (
   built text, primary key (harness, session));
 create table if not exists turns (
   harness text not null, session text not null, i integer, ts text, role text,
-  digest text, text text, primary key (harness, session, i));
+  digest text, tool text, status text, model text, text text,
+  primary key (harness, session, i));
 create table if not exists edges (
   harness text, session text, i integer, ts text, kind text, dst text);
 create index if not exists edges_dst on edges (dst);
@@ -4294,10 +4342,10 @@ def index_archive(dry_run: bool = False) -> dict:
             except ValueError:
                 continue
             digest = turn.get("msg") or ""
-            body = message_text(digest)
+            body, tool, status = message_meta(digest)
             rows[turn.get("i")] = (harness, session, turn.get("i"), turn.get("ts") or "",
-                                   turn.get("role") or "", digest,
-                                   body[:SCENT_CHARS], body)
+                                   turn.get("role") or "", digest, tool, status,
+                                   turn.get("model") or "", body[:SCENT_CHARS], body)
         rows = list(rows.values())
         edges = []
         try:
@@ -4312,15 +4360,16 @@ def index_archive(dry_run: bool = False) -> dict:
         con.execute("delete from turns where harness=? and session=?", (harness, session))
         con.execute("delete from edges where harness=? and session=?", (harness, session))
         con.execute("delete from scent where harness=? and session=?", (harness, session))
-        con.executemany("insert into turns (harness, session, i, ts, role, digest, text) "
-                        "values (?,?,?,?,?,?,?)", [row[:7] for row in rows])
+        con.executemany("insert into turns (harness, session, i, ts, role, digest, "
+                        "tool, status, model, text) values (?,?,?,?,?,?,?,?,?,?)",
+                        [row[:10] for row in rows])
         con.executemany("insert into edges (harness, session, i, ts, kind, dst) "
                         "values (?,?,?,?,?,?)", edges)
         con.executemany(
             "insert into scent (harness, session, kind, i, ts, text, chunk) "
             "values (?,?,?,?,?,?,?)",
             [(h, s, "turn", i, ts, piece, n)
-             for h, s, i, ts, _role, _digest, _preview, body in rows
+             for h, s, i, ts, _role, _digest, _tool, _status, _model, _preview, body in rows
              for n, piece in enumerate(_turn_chunks(body))])
         if summary:
             con.execute("insert into scent (harness, session, kind, i, ts, text, chunk) "
@@ -4798,7 +4847,9 @@ QUERY_SCHEMA = """\
 mem query — read-only SQL over the archive index (`mem index` builds it).
 
   sessions(harness, session, started, ended, cwd, turns, models, summary)
-  turns(harness, session, i, ts, role, digest, text)   text = the first 1,400 chars
+  turns(harness, session, i, ts, role, digest, tool, status, model, text)
+      text = the first 1,400 chars; tool/status are the result's tool and verdict
+      (status: ok | error) or, on an assistant row, the tools it called
   edges(harness, session, i, ts, kind, dst)     kind: file | command | error
   scent(harness, session, kind, i, ts, text, chunk)    FTS5, one row per 1,400-char
       window of a turn body (kind='turn', chunk=0..n) and per session summary;
@@ -4815,6 +4866,10 @@ Answers that `recall` cannot:
 
   -- every session where a build failed, newest first
   select session, ts, dst from edges where kind='error' and dst like '%xcodebuild%'
+   order by ts desc limit 20;
+
+  -- every failed call of one tool, with the session to `show`
+  select harness, session, i, ts from turns where tool='bash' and status='error'
    order by ts desc limit 20;
 
   -- which repos did I actually work in last month

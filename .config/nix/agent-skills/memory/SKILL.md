@@ -67,7 +67,7 @@ rebuildable, and both are outside the archive's git repo because they are derive
 | Table | Holds |
 |---|---|
 | `sessions` | harness, session, started/ended, cwd, turns, models, summary |
-| `turns` | one row per turn: `i`, `ts`, `role`, `digest`, text capped at 1.4 KB |
+| `turns` | one row per turn: `i`, `ts`, `role`, `digest`, `tool`, `status`, `model`, text capped at 1.4 KB |
 | `edges` | the file/command/error entities ingest already derives, per turn |
 | `scent` | FTS5 over turn text **and** session summaries, BM25-ranked |
 | `docs` | the curated markdown: label, name, slug, date, locator, digest |
@@ -90,6 +90,7 @@ WITH, no ATTACH/PRAGMA/DML, a row cap and a token budget:
 
 ```bash
 mem query "select session, ts, dst from edges where kind='error' and dst like '%codesign%' order by ts desc"
+mem query "select harness, session, i, ts from turns where tool='bash' and status='error' order by ts desc limit 20"
 mem query "select cwd, count(*) n from sessions where started > date('now','-30 day') group by cwd order by n desc"
 mem query          # prints the schema and examples
 ```

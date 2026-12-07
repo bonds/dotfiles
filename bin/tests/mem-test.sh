@@ -936,6 +936,43 @@ MEMORY_RAW="$T/nothing" MEM_INDEX_DIR="$T/index2" "$MEM" query "select 1" > "$T/
 check_rc 2 $? "a missing index is an error, not a crash"
 grep -q 'mem index' "$T/out" && ok "and it says how to build one" || bad "no hint: $(cat "$T/out")"
 
+printf '\n== query: tool and status columns ==\n'
+# The verdict lives on the tool result, not the call: pi and omp record
+# is_error there, opencode records a part status. A "which tool failed" query
+# needs both facts as columns, or it is a text guess.
+setup
+mkdir -p "$T/raw/messages/t1" "$T/raw/messages/t2" "$T/raw/messages/t3" \
+    "$T/raw/sessions/pi/2026/11/sess-t"
+printf '{"role":"tool","tool_name":"bash","is_error":true,"content":[{"type":"text","text":"make failed: linker command failed"}]}' \
+    > "$T/raw/messages/t1/t1.json"
+printf '{"role":"tool","tool_name":"read","content":[{"type":"text","text":"file body"}]}' \
+    > "$T/raw/messages/t2/t2.json"
+printf '{"role":"assistant","content":[{"type":"tool_call","name":"bash","status":"completed","arguments":{"command":"ls"}},{"type":"tool_call","name":"edit","arguments":{"path":"/tmp/x"}}]}' \
+    > "$T/raw/messages/t3/t3.json"
+NOW="$(date -u +%Y-%m-%dT%H:%M:%S+00:00)"
+printf '{"harness":"pi","id":"sess-t","started":"%s","ended":"%s","cwd":"/tmp","turns":3}\n' \
+    "$NOW" "$NOW" > "$T/raw/sessions/pi/2026/11/sess-t/session.json"
+printf '{"i":0,"msg":"t1","role":"tool","ts":"%s"}\n' "$NOW" \
+    >> "$T/raw/sessions/pi/2026/11/sess-t/turns.jsonl"
+printf '{"i":1,"msg":"t2","role":"tool","ts":"%s"}\n' "$NOW" \
+    >> "$T/raw/sessions/pi/2026/11/sess-t/turns.jsonl"
+printf '{"i":2,"msg":"t3","role":"assistant","model":"m1","ts":"%s"}\n' "$NOW" \
+    >> "$T/raw/sessions/pi/2026/11/sess-t/turns.jsonl"
+run_sem index > "$T/out" 2>&1
+check_rc 0 $? "index builds the tool turns"
+run query "select tool || ':' || status from turns where session='sess-t' order by i" \
+    > "$T/out" 2>&1
+grep -qx 'bash:error' "$T/out" && ok "a failed result is tool=+status=error" \
+    || bad "no error row: $(cat "$T/out")"
+grep -qx 'read:ok' "$T/out" && ok "a clean result is status=ok" || bad "no ok row: $(cat "$T/out")"
+grep -qx 'bash,edit:' "$T/out" && ok "an assistant row names the calls it made" \
+    || bad "no call row: $(cat "$T/out")"
+[ "$(run query "select count(*) c from turns where tool='bash' and status='error'" | tail -1)" = 1 ] \
+    && ok "the failing-tool query is one row" \
+    || bad "wrong count: $(run query "select count(*) from turns where tool='bash' and status='error'")"
+[ "$(run query "select model from turns where session='sess-t' and i=2" | tail -1)" = m1 ] \
+    && ok "and the model is a column" || bad "no model: $(cat "$T/out")"
+
 printf '\n== edges: re-extraction classes a traceback ==\n'
 # Edges are derived from the messages, so a better extractor must be able to
 # repair the log without re-ingesting it — and the archive must follow even
