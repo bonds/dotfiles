@@ -23,6 +23,7 @@ Subcommands:
   mem index [--days N] [--docs-only] [--rebuild]
   mem show session://<harness>/<id>[#turn-N]
   mem decisions
+  mem completions fish|bash
   mem help
 
 `recall` ranks through the archive index (FTS5 over turn text and session
@@ -7248,6 +7249,7 @@ Operate
   doctor               budget, skills, and reference audit
   store-commit         commit the curated store; --push also pushes
   mcp                  serve the store over MCP on stdio
+  completions fish|bash  shell completion, generated from this parser
 
 Examples
   mem recall "flock across processes" --days 90 --mode hybrid
@@ -7270,21 +7272,344 @@ See also: man mem · skill://memory · docs/learnings/README.md
 """
 
 
-def main(argv: list[str]) -> int:
-    # One curated page, not argparse's: the command set is large enough that
-    # the flat usage line, the positional list and the epilog each repeated it.
-    # `mem help <command>` keeps the per-command flags, which are argparse's.
-    if argv and argv[0] == "help":
-        if len(argv) == 1:
-            sys.stdout.write(HELP_PAGE)
-            return 0
-        argv = [argv[1], "--help"]
-    if argv and argv[0] in ("-h", "--help"):
-        sys.stdout.write(HELP_PAGE)
-        return 0
-    if not argv:
-        sys.stderr.write(HELP_PAGE)
-        return 2
+# ------------------------------------------------------------ completions --
+#
+# One parser, two shells. The command surface is generated from the argparse
+# tree below rather than written out twice, so a flag added here is completable
+# the moment it parses. `mem completions fish|bash` prints the script; the
+# tracked copies under .config/ are exactly that output (bin/tests/mem-test.sh
+# diffs them), and fish loads its copy from its completions dir. Slots whose
+# values live in the store are filled at TAB time by the hidden
+# `mem __complete <kind> [prefix]`.
+
+_COMPLETE_HARNESSES = ("pi", "omp", "opencode", "hermes", "osaurus")
+_COMPLETE_KINDS = ("bash", "correction", "learning", "note")
+# (subcommand path, option or positional dest) -> __complete kind, for a value
+# the parser cannot list itself.
+_COMPLETE_SLOTS = {
+    ("why", "target"): "why",
+    ("show", "anchor"): "anchor",
+    ("principles", "--mark"): "proposal-slug",
+    ("principles", "--status"): "status",
+    ("learn", "--evidence"): "anchor",
+    ("inbox", "add", "kind"): "kind",
+}
+_COMPLETE_DIRS = {("learn", "--repo"), ("brief", "--cwd")}
+_COMPLETE_FILES = {("principles", "--file"), ("principles", "--audit")}
+
+
+def _subparsers(parser) -> dict:
+    for action in parser._actions:
+        if isinstance(action, argparse._SubParsersAction):
+            return {name: p for name, p in action.choices.items() if not name.startswith("__")}
+    return {}
+
+
+def _iter_parsers(parser, path=()):
+    yield path, parser
+    for name, child in _subparsers(parser).items():
+        yield from _iter_parsers(child, path + (name,))
+
+
+def _subparser_helps(parser) -> dict:
+    for action in parser._actions:
+        if isinstance(action, argparse._SubParsersAction):
+            return {a.dest: (a.help or "") for a in action._choices_actions}
+    return {}
+
+
+def _is_subparsers(action) -> bool:
+    return isinstance(action, argparse._SubParsersAction)
+
+
+def _opt_key(action) -> str:
+    longs = [s for s in action.option_strings if s.startswith("--")]
+    return longs[0] if longs else (action.option_strings[0] if action.option_strings else action.dest)
+
+
+def _takes_value(action) -> bool:
+    return action.nargs != 0
+
+
+def _learning_slugs() -> list:
+    root = learnings_root()
+    if not root.is_dir():
+        return []
+    return sorted({p.stem for p in root.glob("*.md") if p.name != "README.md"})
+
+
+def _proposal_slugs() -> list:
+    files = sorted(PRINCIPLES.glob("proposed-*.md"))
+    if not files:
+        return []
+    try:
+        text = files[-1].read_text(errors="replace")
+    except OSError:
+        return []
+    return [slug for slug, _ in principle_sections(text)]
+
+
+def _anchor_candidates(prefix: str) -> list:
+    """`session://` prefixes: harness names, then that harness's session ids.
+
+    Nothing is offered until `session://` is typed — a bare `mem show <TAB>`
+    listing every session would be noise, and the anchor grammar is the point.
+    """
+    if not prefix.startswith("session://"):
+        return []
+    rest = prefix[len("session://"):]
+    if "/" not in rest:
+        return [f"session://{h}" for h in _COMPLETE_HARNESSES
+                if f"session://{h}".startswith(prefix)]
+    harness, _, session = rest.partition("/")
+    if harness not in _COMPLETE_HARNESSES or not ARCHIVE_DB.exists():
+        return []
+    try:
+        con = sqlite3.connect(f"file:{ARCHIVE_DB}?mode=ro", uri=True)
+        try:
+            rows = con.execute(
+                "select session from sessions where harness = ? and session like ? "
+                "order by started desc limit 50",
+                (harness, session + "%"),
+            ).fetchall()
+        finally:
+            con.close()
+    except sqlite3.Error:
+        return []
+    return [f"session://{harness}/{row[0]}" for row in rows]
+
+
+def cmd_complete(args) -> int:
+    kind, prefix = args.kind, args.prefix or ""
+    if kind == "kind":
+        candidates = list(_COMPLETE_KINDS)
+    elif kind == "status":
+        candidates = ["promoted:", "rejected:"]
+    elif kind == "why":
+        candidates = _learning_slugs() + _anchor_candidates(prefix)
+    elif kind == "anchor":
+        candidates = _anchor_candidates(prefix)
+    elif kind == "proposal-slug":
+        candidates = _proposal_slugs()
+    else:
+        candidates = []
+    for candidate in candidates:
+        if candidate.startswith(prefix):
+            print(candidate)
+    return 0
+
+
+def _fish_quote(text: str) -> str:
+    return "'" + text.replace("\\", "\\\\").replace("'", "\\'") + "'"
+
+
+def _fish_cond(text: str) -> str:
+    # fish_indent (the repo's pre-commit hook) drops the quotes around a bare
+    # word; emitting it unquoted keeps `mem completions fish` byte-identical
+    # to the tracked, formatted file.
+    return text if re.fullmatch(r"[A-Za-z0-9_.-]+", text) else _fish_quote(text)
+
+
+def _fish_seen(path) -> str:
+    if not path:
+        return "__fish_use_subcommand"
+    return "; and ".join(f"__fish_seen_subcommand_from {name}" for name in path)
+
+
+def _fish_value(kind: str) -> str:
+    # Single-quoted: the substitution must run when the user hits TAB, not
+    # while this script is sourced.
+    return f"'(mem __complete {kind} (commandline -ct))'"
+
+
+def completions_fish(parser) -> str:
+    lines = [
+        "# fish completion for mem — generated by `mem completions fish`.",
+        "# Do not edit: change bin/mem and regenerate (bin/tests/mem-test.sh checks).",
+        "complete -c mem -f",
+        "complete -c mem -n __fish_use_subcommand -a help -d 'show help for a command'",
+    ]
+    for path, sub in _iter_parsers(parser):
+        cond = _fish_seen(path)
+        children = _subparsers(sub)
+        if children:
+            child_cond = cond + "; and not __fish_seen_subcommand_from " + " ".join(children) if path else cond
+            helps = _subparser_helps(sub)
+            for name, child in children.items():
+                desc = helps.get(name, "")
+                lines.append(f"complete -c mem -n {_fish_cond(child_cond)} "
+                             f"-a {name} -d {_fish_quote(desc)}")
+        for action in sub._actions:
+            if _is_subparsers(action):
+                continue
+            if isinstance(action, argparse._HelpAction):
+                lines.append(f"complete -c mem -n {_fish_cond(cond)} -s h -l help "
+                             "-d 'show this help'")
+                continue
+            key = _opt_key(action)
+            slot = _COMPLETE_SLOTS.get(path + (key,))
+            if action.option_strings:
+                parts = ["complete", "-c", "mem", "-n", _fish_cond(cond)]
+                for opt in action.option_strings:
+                    if opt.startswith("--"):
+                        parts += ["-l", opt[2:]]
+                    else:
+                        parts += ["-s", opt[1:]]
+                if _takes_value(action):
+                    if action.choices:
+                        parts += ["-x", "-a", _fish_quote(" ".join(action.choices))]
+                    elif slot:
+                        parts += ["-x", "-a", _fish_value(slot)]
+                    elif path + (key,) in _COMPLETE_DIRS:
+                        parts += ["-x", "-a", "'(__fish_complete_directories)'"]
+                    elif path + (key,) in _COMPLETE_FILES:
+                        parts += ["-r"]
+                    else:
+                        parts += ["-x"]
+                if action.help:
+                    parts += ["-d", _fish_quote(action.help)]
+                lines.append(" ".join(parts))
+            elif slot or action.choices:
+                if action.choices:
+                    parts = ["complete", "-c", "mem", "-n", _fish_cond(cond),
+                             "-x", "-a", _fish_quote(" ".join(action.choices))]
+                else:
+                    parts = ["complete", "-c", "mem", "-n", _fish_cond(cond),
+                             "-x", "-a", _fish_value(slot)]
+                lines.append(" ".join(parts))
+    return "\n".join(lines) + "\n"
+
+
+def completions_bash(parser) -> str:
+    children: dict = {}
+    options: dict = {}
+    values: dict = {}
+    positionals: dict = {}
+    transitions = []
+    for path, sub in _iter_parsers(parser):
+        key = " ".join(path)
+        kids = _subparsers(sub)
+        children[key] = list(kids)
+        for name in kids:
+            transitions.append((key, name, f"{key} {name}".strip()))
+            if not key:
+                # `mem help <command>` is special-cased in main(), so its
+                # argument is a top-level command, not a positional.
+                transitions.append(("help", name, name))
+        opts = []
+        for action in sub._actions:
+            if _is_subparsers(action):
+                continue
+            if isinstance(action, argparse._HelpAction):
+                opts += ["-h", "--help"]
+                continue
+            if not action.option_strings:
+                continue
+            opts += action.option_strings
+            if not _takes_value(action):
+                continue
+            option = _opt_key(action)
+            slot = _COMPLETE_SLOTS.get(path + (option,))
+            if action.choices:
+                values[f"{key}|{option}"] = " ".join(action.choices)
+            elif slot:
+                values[f"{key}|{option}"] = f"@mem {slot}"
+            elif path + (option,) in _COMPLETE_DIRS:
+                values[f"{key}|{option}"] = "@dirs"
+            elif path + (option,) in _COMPLETE_FILES:
+                values[f"{key}|{option}"] = "@files"
+        options[key] = opts
+        pos = []
+        for action in sub._actions:
+            if _is_subparsers(action) or action.option_strings:
+                continue
+            slot = _COMPLETE_SLOTS.get(path + (action.dest,))
+            if action.choices:
+                pos += list(action.choices)
+            elif slot:
+                pos.append(f"@mem {slot}")
+        if pos:
+            positionals[key] = pos
+
+    def command(spec: str) -> str:
+        if spec == "@dirs":
+            return '$(compgen -d -- "$cur")'
+        if spec == "@files":
+            return '$(compgen -f -- "$cur")'
+        if spec.startswith("@mem "):
+            return f'$(mem __complete {spec[5:]} "$cur" 2>/dev/null)'
+        return f'$(compgen -W \'{spec}\' -- "$cur")'
+
+    out = [
+        "# bash completion for mem — generated by `mem completions bash`.",
+        "# Do not edit: change bin/mem and regenerate (bin/tests/mem-test.sh checks).",
+        "_mem_completions() {",
+        "    local cur prev path i w",
+        '    cur="${COMP_WORDS[COMP_CWORD]}"',
+        '    prev="${COMP_WORDS[COMP_CWORD-1]}"',
+        '    path=""',
+        "    i=1",
+        '    while [ "$i" -lt "$COMP_CWORD" ]; do',
+        '        w="${COMP_WORDS[$i]}"',
+        '        case "$path|$w" in',
+    ]
+    for parent, name, full in transitions:
+        out.append(f'            "{parent}|{name}") path="{full}" ;;')
+    out += [
+        '            "|help") path="help" ;;',
+        "        esac",
+        "        i=$((i + 1))",
+        "    done",
+        '    case "$path" in',
+        '        "help") path="" ;;',
+        "    esac",
+        '    case "$path|$prev" in',
+    ]
+    for key, spec in values.items():
+        out.append(f'        "{key}") COMPREPLY=( {command(spec)} ); return 0 ;;')
+    out += [
+        "    esac",
+        '    case "$cur" in',
+        "        -*)",
+        '            case "$path" in',
+    ]
+    for key, opts in options.items():
+        out.append(f'                "{key}") COMPREPLY=( $(compgen -W \'{' '.join(opts)}\' -- "$cur") ) ;;')
+    out += [
+        "            esac",
+        "            return 0",
+        "            ;;",
+        "    esac",
+        '    case "$path" in',
+    ]
+    for key, kids in children.items():
+        if key and kids:
+            out.append(f'        "{key}") COMPREPLY=( $(compgen -W \'{' '.join(kids)}\' -- "$cur") ) ;;')
+    for key, specs in positionals.items():
+        words = [spec for spec in specs if not spec.startswith("@")]
+        commands = [spec for spec in specs if spec.startswith("@")]
+        if words:
+            out.append(f'        "{key}") COMPREPLY=( $(compgen -W \'{' '.join(words)}\' -- "$cur") ) ;;')
+        elif commands:
+            out.append(f'        "{key}") COMPREPLY=( {command(commands[0])} ) ;;')
+    root_words = " ".join(children.get("", []) + ["help"])
+    out += [
+        f'        "") COMPREPLY=( $(compgen -W \'{root_words}\' -- "$cur") ) ;;',
+        "        *) COMPREPLY=() ;;",
+        "    esac",
+        "}",
+        "complete -F _mem_completions mem",
+    ]
+    return "\n".join(out) + "\n"
+
+
+def cmd_completions(args) -> int:
+    parser = build_parser()
+    sys.stdout.write(completions_fish(parser) if args.shell == "fish" else completions_bash(parser))
+    return 0
+
+
+def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(prog="mem", add_help=True, description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = p.add_subparsers(dest="cmd", required=True)
 
@@ -7485,7 +7810,35 @@ def main(argv: list[str]) -> int:
     dec = sub.add_parser("decisions", help="print ~/DECISIONS.md")
     dec.set_defaults(fn=cmd_decisions)
 
-    args = p.parse_args(argv)
+    comp = sub.add_parser("completions", help="print a shell completion script")
+    comp.add_argument("shell", choices=["fish", "bash"])
+    comp.set_defaults(fn=cmd_completions)
+
+    # Called by the completion scripts, never typed.
+    hidden = sub.add_parser("__complete", help=argparse.SUPPRESS)
+    hidden.add_argument("kind", help=argparse.SUPPRESS)
+    hidden.add_argument("prefix", nargs="?", default="", help=argparse.SUPPRESS)
+    hidden.set_defaults(fn=cmd_complete)
+
+    return p
+
+
+def main(argv: list[str]) -> int:
+    # One curated page, not argparse's: the command set is large enough that
+    # the flat usage line, the positional list and the epilog each repeated it.
+    # `mem help <command>` keeps the per-command flags, which are argparse's.
+    if argv and argv[0] == "help":
+        if len(argv) == 1:
+            sys.stdout.write(HELP_PAGE)
+            return 0
+        argv = [argv[1], "--help"]
+    if argv and argv[0] in ("-h", "--help"):
+        sys.stdout.write(HELP_PAGE)
+        return 0
+    if not argv:
+        sys.stderr.write(HELP_PAGE)
+        return 2
+    args = build_parser().parse_args(argv)
     return args.fn(args)
 
 
@@ -7494,3 +7847,7 @@ if __name__ == "__main__":
         raise SystemExit(main(sys.argv[1:]))
     except KeyboardInterrupt:
         raise SystemExit(130)
+    except BrokenPipeError:
+        # `mem __complete slug | head` is a normal way to look at it.
+        os.dup2(os.open(os.devnull, os.O_WRONLY), sys.stdout.fileno())
+        raise SystemExit(0)

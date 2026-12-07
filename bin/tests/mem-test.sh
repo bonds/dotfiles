@@ -1936,5 +1936,23 @@ grep -q 'recorded decision' "$T/out" && ok "says why" || bad "no reason: $(cat "
 [ "$(grep -c '^### ' "$T/mem/principles/proposed-$(date +%F).md")" -eq 1 ] \
     && ok "and left the decisions in place" || bad "clobbered it anyway"
 
+# Completion is generated from the parser, so the tracked scripts are an
+# artifact: when a flag is added and they are not regenerated, TAB silently
+# stops offering it. Diffing is the whole check.
+for shell in fish bash; do
+    case "$shell" in
+    fish) script="$HERE/../.config/fish/completions/mem.fish" ;;
+    bash) script="$HERE/../.config/bash/completions/mem.bash" ;;
+    esac
+    if "$MEM" completions "$shell" > "$T/completion.$shell" 2>/dev/null \
+        && diff -q "$T/completion.$shell" "$script" > /dev/null; then
+        ok "$shell completion matches the parser"
+    else
+        bad "$shell completion is stale: mem completions $shell > $script"
+    fi
+done
+[ "$("$MEM" __complete status | tr '\n' ' ')" = "promoted: rejected: " ] \
+    && ok "__complete lists a slot's candidates" || bad "__complete status is wrong"
+
 printf '\n== summarized: %d passed, %d failed ==\n' "$pass" "$fail"
 [ "$fail" -eq 0 ]

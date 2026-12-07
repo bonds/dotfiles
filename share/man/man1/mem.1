@@ -170,6 +170,11 @@ Commit the curated store. \-\-push pushes to the remote (TouchID).
 .B mcp
 Serve the store over MCP on stdio, for a harness that speaks MCP.
 .TP
+.B completions fish|bash
+Print a completion script generated from the command parser. Fish loads the
+tracked copy from its completions directory; bash sources it from
+\fI~/.config/bash/completions/mem.bash\fR.
+.TP
 .B help [\fIcommand\fR]
 The grouped help page, or one command's flags.
 .SH ENVIRONMENT
