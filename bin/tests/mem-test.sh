@@ -1468,7 +1468,7 @@ fixture_session() { # one 2-turn session, old enough that min-age-hours lets it 
 printf 'DEEPINFRA_API_KEY=test-key-not-a-secret\n' > "$T/sumkey"
 summarize_against() { # summarize_against <url> [extra args]
     url="$1"; shift
-    MEM_SUMMARY_URL="$url" MEM_SUMMARY_BACKOFF=0 MEM_DEEPINFRA_KEY_FILE="$T/sumkey" \
+    MEM_SUMMARY_URL="$url" MEM_SUMMARY_BACKOFF=0,0,0,0 MEM_DEEPINFRA_KEY_FILE="$T/sumkey" \
         run summarize --jobs 1 "$@"
 }
 
@@ -1496,6 +1496,17 @@ grep -q '1 failed' "$T/out" && ok "the failure is counted in the summary line" \
     || bad "not counted: $(cat "$T/out")"
 [ -f "$T/mem/summaries/pi/s1.md" ] && bad "wrote a summary it never got" || ok "wrote nothing"
 stop_server
+
+# A resolver or connection failure is the same class of transient as a 429 and
+# used to be fatal on the first attempt: no retry line, no second chance.
+printf '\n== summarize: a connection failure is retried like a 429 ==\n'
+rm -rf "$T/raw" "$T/mem/summaries"
+fixture_session
+summarize_against "http://127.0.0.1:1/v1/chat/completions" > "$T/out" 2>&1
+check_rc 1 $? "an unreachable endpoint still fails the stage"
+grep -q 'retry 1/4' "$T/out" && ok "but only after the schedule" \
+    || bad "no retry: $(cat "$T/out")"
+grep -q 'Connection refused' "$T/out" && ok "and names the cause" || bad "no cause: $(cat "$T/out")"
 
 printf '\n== nightly health: a report nobody reads still has to be read ==\n'
 # `mem nightly` exits 0 when only doctor fails, so the report's stage headings

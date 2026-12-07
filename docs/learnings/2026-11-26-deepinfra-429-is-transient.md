@@ -12,4 +12,4 @@ api.deepinfra.com returns 429 for a momentary capacity spike, and `chat()` in bi
 
 ## Fix
 
-`chat()` retries 429/500/502/503/504 with exponential backoff, honouring `Retry-After` (MEM_SUMMARY_ATTEMPTS, default 4; MEM_SUMMARY_BACKOFF, default 3s), and a worker `die` is counted as a failure instead of aborting the batch, so the stage exits 1 only after the rest of the sessions ran. Repair a bad night with `mem summarize --jobs 2` — never `--force`, which re-bills every session in the archive.
+`chat()` retries 429/500/502/503/504, honouring `Retry-After`, and the same schedule covers a resolver or connection failure — `URLError`/`OSError` used to die on the first attempt, which is the 2026-12-06 embedder failure wearing a different hat. The schedule is `MEM_SUMMARY_BACKOFF` (default `5,15,45,120`, i.e. four waits, ~3 minutes), and a worker `die` is counted as a failure instead of aborting the batch, so the stage exits 1 only after the rest of the sessions ran. Repair a bad night with `mem summarize --jobs 2` — never `--force`, which re-bills every session in the archive.
