@@ -21,6 +21,7 @@ mem learn nix-flock --title … --symptom … --cause … --fix …
 mem recall "flock" --days 30 --source pi                # past sessions, all harnesses
 mem recall "holds a file across processes" --mode hybrid  # vectors + keywords
 mem query "select session, ts from edges where kind='error' and dst like '%xcodebuild%'"
+mem graph --json                                        # provenance nodes, evidence edges, audit gaps
 mem show session://pi/01a247e7-…#turn-12                 # the verbatim turn behind a hit
 mem index                                               # rebuild archive.db + vectors (nightly too)
 mem store-commit [--push]                               # commit the curated store

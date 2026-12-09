@@ -50,6 +50,8 @@ _mem_completions() {
                 "help|brief") path="brief"; matched=1 ;;
                 "|why") path="why"; matched=1 ;;
                 "help|why") path="why"; matched=1 ;;
+                "|graph") path="graph"; matched=1 ;;
+                "help|graph") path="graph"; matched=1 ;;
                 "|backfill-evidence") path="backfill-evidence"; matched=1 ;;
                 "help|backfill-evidence") path="backfill-evidence"; matched=1 ;;
                 "|mcp") path="mcp"; matched=1 ;;
@@ -101,6 +103,7 @@ _mem_completions() {
                     "store-commit|--message") skip=1 ;;
                     "doctor|--budget") skip=1 ;;
                     "brief|--cwd") skip=1 ;;
+                    "graph|--repo") skip=1 ;;
                     "backfill-evidence|--window-days") skip=1 ;;
                     "principles|--min-sessions") skip=1 ;;
                     "principles|--max-clusters") skip=1 ;;
@@ -164,6 +167,7 @@ _mem_completions() {
         "nightly|--budget") return 0 ;;
         "store-commit|--message") return 0 ;;
         "doctor|--budget") return 0 ;;
+        "graph|--repo") return 0 ;;
         "backfill-evidence|--window-days") return 0 ;;
         "principles|--min-sessions") return 0 ;;
         "principles|--max-clusters") return 0 ;;
@@ -197,6 +201,7 @@ _mem_completions() {
                 "doctor") COMPREPLY=( $(compgen -W '-h --help --budget --json' -- "$cur") ) ;;
                 "brief") COMPREPLY=( $(compgen -W '-h --help --cwd --json' -- "$cur") ) ;;
                 "why") COMPREPLY=( $(compgen -W '-h --help' -- "$cur") ) ;;
+                "graph") COMPREPLY=( $(compgen -W '-h --help --json --repo' -- "$cur") ) ;;
                 "backfill-evidence") COMPREPLY=( $(compgen -W '-h --help --dry-run --verbose --window-days' -- "$cur") ) ;;
                 "mcp") COMPREPLY=( $(compgen -W '-h --help' -- "$cur") ) ;;
                 "principles") COMPREPLY=( $(compgen -W '-h --help --min-sessions --max-clusters --budget --cluster-only --generate --force --audit --dry-run --mark --status --file' -- "$cur") ) ;;
@@ -240,7 +245,7 @@ _mem_completions() {
                 *) COMPREPLY=() ;;
             esac
             ;;
-        "") COMPREPLY=( $(compgen -W 'learn inbox distill recall prior index reextract-edges query recheck hot ingest nightly catchup store-commit doctor brief why backfill-evidence mcp principles summarize show decisions completions help' -- "$cur") ) ;;
+        "") COMPREPLY=( $(compgen -W 'learn inbox distill recall prior index reextract-edges query recheck hot ingest nightly catchup store-commit doctor brief why graph backfill-evidence mcp principles summarize show decisions completions help' -- "$cur") ) ;;
         *) COMPREPLY=() ;;
     esac
 }

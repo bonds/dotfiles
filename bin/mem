@@ -20,6 +20,7 @@ Subcommands:
   mem query [SQL] [--limit N]     read-only SQL over the archive index; no SQL prints the schema
   mem recheck [--json] [--notify] [--no-save]   is the archive used? per-harness, saved per run
   mem hot [--refresh] [--json]    the questions asked in more than one session, with archive anchors
+  mem graph [--json]      the provenance graph: nodes, evidence edges and audit gaps
   mem index [--days N] [--docs-only] [--rebuild]
   mem show session://<harness>/<id>[#turn-N]
   mem decisions
@@ -7197,6 +7198,279 @@ def cmd_brief(args) -> int:
     return 0
 
 
+# -------------------------------------------------------------------- graph --
+#
+# The Atlas needs the same store the brief reads, but in the other direction:
+# not "what might help this task" but "where did this belief come from". The
+# graph is derived on demand from the curated files and their Evidence anchors;
+# it is not a second store and it writes nothing. A learning with no anchor is
+# a gap, not a plausible edge.
+
+_GRAPH_ANCHOR_RE = re.compile(
+    r"session://([A-Za-z0-9_.-]+)/([^\s,)\]`#]+)(?:#turn-(\d+))?"
+)
+_GRAPH_KIND_GROUP = {
+    "session": 0,
+    "evidence": 1,
+    "candidate": 2,
+    "learning": 3,
+    "decision": 4,
+    "principle": 5,
+    "skill": 6,
+}
+_GRAPH_COVERAGE_KINDS = {"learning", "decision", "principle", "skill"}
+_GRAPH_INBOX_LINE = re.compile(r"^- \[(\d{4}-\d{2}-\d{2})[^\]]*\]\s*(.*)$")
+
+
+def _graph_display_path(path: pathlib.Path) -> str:
+    try:
+        return str(path.relative_to(HOME))
+    except ValueError:
+        return str(path)
+
+
+def _graph_learnings_root(repo: str | None = None) -> pathlib.Path:
+    if repo:
+        return pathlib.Path(repo).expanduser().resolve() / "docs" / "learnings"
+    if _DOC_ENV:
+        return pathlib.Path(_DOC_ENV)
+    return learnings_root()
+
+
+def _graph_paragraph(text: str) -> str:
+    for block in re.split(r"\n\s*\n", text):
+        line = " ".join(block.split())
+        if not line or line.startswith(("#", "---", "**Date")):
+            continue
+        return line[:180]
+    return ""
+
+
+def _graph_node(nodes: dict, ident: str, kind: str, title: str, subtitle: str,
+                anchor: str, date: str | None = None, confidence: float = 0.5,
+                is_gap: bool = False) -> None:
+    nodes.setdefault(ident, {
+        "id": ident,
+        "kind": kind,
+        "title": title.strip()[:140],
+        "subtitle": subtitle.strip()[:180],
+        "anchor": anchor,
+        "date": date,
+        "confidence": round(float(confidence), 3),
+        "is_gap": bool(is_gap),
+        "group": _GRAPH_KIND_GROUP.get(kind, 6),
+    })
+
+
+def _graph_edge(edges: dict, source: str, target: str, kind: str,
+                evidence: str, confidence: float = 0.95) -> None:
+    if not source or not target:
+        return
+    key = (source, target, kind)
+    edges.setdefault(key, {
+        "source": source,
+        "target": target,
+        "kind": kind,
+        "evidence": evidence,
+        "confidence": round(float(confidence), 3),
+    })
+
+
+def _graph_add_evidence(nodes: dict, edges: dict, source: str,
+                        anchors: list[tuple[str, str, str | None]],
+                        kind: str = "derived_from") -> None:
+    for harness, session, turn in anchors:
+        sid = f"session:{harness}/{session}"
+        _graph_node(
+            nodes, sid, "session",
+            f"session {harness} {session[:12]}",
+            "archived session evidence",
+            f"session://{harness}/{session}",
+            confidence=0.99,
+        )
+        if turn:
+            tid = f"turn:{harness}/{session}#turn-{turn}"
+            _graph_node(
+                nodes, tid, "evidence",
+                f"turn {turn} · {harness}",
+                "verbatim tool conversation",
+                f"session://{harness}/{session}#turn-{turn}",
+                confidence=0.99,
+            )
+            _graph_edge(edges, source, tid, kind,
+                        f"session://{harness}/{session}#turn-{turn}", 0.99)
+            _graph_edge(edges, tid, sid, "captured_in",
+                        f"session://{harness}/{session}#turn-{turn}", 0.99)
+        else:
+            _graph_edge(edges, source, sid, kind,
+                        f"session://{harness}/{session}", 0.95)
+
+
+def _graph_learning_nodes(root: pathlib.Path, nodes: dict, edges: dict) -> None:
+    if not root.is_dir():
+        return
+    entries = []
+    index = root / "README.md"
+    try:
+        for line in index.read_text(errors="replace").splitlines():
+            match = _BRIEF_ENTRY.match(line.strip())
+            if match:
+                entries.append(match.groups())
+    except OSError:
+        pass
+    if not entries:
+        for path in sorted(root.glob("*.md")):
+            if path.name == "README.md":
+                continue
+            match = re.match(r"(\d{4}-\d{2}-\d{2})-(.+)\.md$", path.name)
+            entries.append((match.group(1), match.group(2).replace("-", " "), path.name)
+                           if match else ("", path.stem.replace("-", " "), path.name))
+
+    for date, title, name in entries:
+        path = root / name
+        if not path.is_file():
+            continue
+        body = path.read_text(errors="replace")
+        heading = re.search(r"(?m)^#\s+(.+)$", body)
+        if heading:
+            title = heading.group(1).strip()
+        stem = path.stem
+        anchors = list(dict.fromkeys(_GRAPH_ANCHOR_RE.findall(body)))
+        ident = f"learning:{stem}"
+        _graph_node(
+            nodes, ident, "learning", title,
+            _graph_paragraph(re.search(r"(?ms)^## Symptom\s*(.*?)(?=^## |\Z)", body).group(1)
+                             if re.search(r"(?ms)^## Symptom\s*(.*?)(?=^## |\Z)", body)
+                             else body),
+            _graph_display_path(path), date or None,
+            0.96 if anchors else 0.45, not anchors,
+        )
+        _graph_add_evidence(nodes, edges, ident, anchors)
+
+
+def _graph_candidate_nodes(nodes: dict, edges: dict) -> None:
+    try:
+        lines = INBOX.read_text(errors="replace").splitlines()
+    except OSError:
+        return
+    for line in lines:
+        match = _GRAPH_INBOX_LINE.match(line.strip())
+        if not match:
+            continue
+        date, rest = match.groups()
+        text = re.sub(r"<!--.*?-->", "", rest).strip()
+        if not text:
+            continue
+        anchors = list(dict.fromkeys(_GRAPH_ANCHOR_RE.findall(text)))
+        digest = hashlib.sha1(text.encode("utf-8")).hexdigest()[:10]
+        ident = f"candidate:{digest}"
+        _graph_node(
+            nodes, ident, "candidate", text[:130],
+            "inbox candidate · not yet promoted",
+            f"inbox.md · {date}", date,
+            0.7 if anchors else 0.3, not anchors,
+        )
+        _graph_add_evidence(nodes, edges, ident, anchors, "captured_in")
+
+
+def _graph_decision_nodes(nodes: dict, edges: dict) -> None:
+    try:
+        text = DECISIONS.read_text(errors="replace")
+    except OSError:
+        return
+    section = ""
+    for block in re.split(r"\n\s*\n", text):
+        block = block.strip()
+        heading = re.match(r"^##\s+(.+)$", block)
+        if heading:
+            section = heading.group(1).strip()
+            continue
+        bold = re.match(r"^\*\*(.+?)\*\*", block)
+        if not bold or not section:
+            continue
+        title = bold.group(1).strip().rstrip(".")
+        if title.lower() in {"status", "evidence", "date"}:
+            continue
+        slug = slugify(title)[:64] or hashlib.sha1(title.encode()).hexdigest()[:10]
+        ident = f"decision:{slug}"
+        if ident in nodes:
+            ident += "-" + hashlib.sha1(block.encode()).hexdigest()[:6]
+        _graph_node(
+            nodes, ident, "decision", title,
+            f"{section} · settled decision",
+            f"DECISIONS.md · {section}", None, 0.9, False,
+        )
+
+
+def _graph_principle_nodes(nodes: dict, edges: dict) -> None:
+    files = sorted(PRINCIPLES.glob("proposed-*.md"))
+    if not files:
+        return
+    path = files[-1]
+    try:
+        text = path.read_text(errors="replace")
+    except OSError:
+        return
+    for slug, section in principle_sections(text):
+        statement = re.search(r"\*\*Statement\*\*:\s*(.+)", section)
+        title = statement.group(1).strip() if statement else slug
+        status = principle_status(section)
+        anchors = list(dict.fromkeys(_GRAPH_ANCHOR_RE.findall(section)))
+        ident = f"principle:{slug}"
+        _graph_node(
+            nodes, ident, "principle", title,
+            f"principle · {status}",
+            f"{_graph_display_path(path)}#{slug}", None,
+            0.9 if status.startswith("promoted") else 0.65,
+            not anchors,
+        )
+        _graph_add_evidence(nodes, edges, ident, anchors)
+
+
+def build_graph(root: pathlib.Path) -> dict:
+    nodes: dict = {}
+    edges: dict = {}
+    _graph_learning_nodes(root, nodes, edges)
+    _graph_candidate_nodes(nodes, edges)
+    _graph_decision_nodes(nodes, edges)
+    _graph_principle_nodes(nodes, edges)
+
+    scoped = [node for node in nodes.values() if node["kind"] in _GRAPH_COVERAGE_KINDS]
+    traced = sum(1 for node in scoped if not node["is_gap"])
+    gaps = len(scoped) - traced
+    stats = {
+        "nodes": len(nodes),
+        "edges": len(edges),
+        "traced": traced,
+        "gaps": gaps,
+        "coverage": round(traced / len(scoped), 3) if scoped else 0.0,
+    }
+    return {
+        "version": 1,
+        "generated_at": dt.datetime.now().isoformat(timespec="seconds"),
+        "root": str(root),
+        "nodes": sorted(nodes.values(), key=lambda n: (n["group"], n["title"].lower(), n["id"])),
+        "edges": sorted(edges.values(), key=lambda e: (e["source"], e["target"], e["kind"])),
+        "stats": stats,
+    }
+
+
+def cmd_graph(args) -> int:
+    root = _graph_learnings_root(args.repo)
+    graph = build_graph(root)
+    if args.json:
+        print(json.dumps(graph, indent=2))
+        return 0
+    stats = graph["stats"]
+    print(f"graph: {stats['nodes']} nodes · {stats['edges']} edges · "
+          f"{stats['traced']}/{stats['traced'] + stats['gaps']} traced · "
+          f"{stats['gaps']} gap(s)")
+    for node in graph["nodes"]:
+        if node["is_gap"]:
+            print(f"  gap  {node['kind']:9} {node['title'][:72]}  {node['anchor']}")
+    return 0
+
+
 # --------------------------------------------------------------------- main --
 
 
@@ -7225,6 +7499,7 @@ Ask — the closed loop; a new question starts here
   prior <failure>      what the archive knows about this failure (the hooks call it)
   hot                  the questions asked in more than one session, with their anchors
   recheck              is the archive actually used? per harness, saved per run
+  graph [--json]       provenance graph: nodes, evidence edges, and audit gaps
 
 Capture — at the moment it is learned
   learn <slug> --title … --symptom … --cause … --fix … [--repo DIR]
@@ -7858,6 +8133,11 @@ def build_parser() -> argparse.ArgumentParser:
     why = sub.add_parser("why", help="trace a learning to its evidence, or an anchor to its users")
     why.add_argument("target", help="a docs/learnings slug, or session://<harness>/<id>#turn-N")
     why.set_defaults(fn=cmd_why)
+
+    graph = sub.add_parser("graph", help="the provenance graph: nodes, evidence edges and audit gaps")
+    graph.add_argument("--json", action="store_true", help="emit the graph as JSON")
+    graph.add_argument("--repo", help="read <repo>/docs/learnings instead of the shared store")
+    graph.set_defaults(fn=cmd_graph)
 
     back = sub.add_parser("backfill-evidence", help="add Evidence anchors to learnings entries")
     back.add_argument("--dry-run", action="store_true")

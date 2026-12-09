@@ -50,6 +50,7 @@ complete -c mem -n __fish_use_subcommand -a store-commit -d 'commit the curated 
 complete -c mem -n __fish_use_subcommand -a doctor -d 'audit the budget, skills and skill references'
 complete -c mem -n __fish_use_subcommand -a brief -d 'print the session-start context for a harness to inject'
 complete -c mem -n __fish_use_subcommand -a why -d 'trace a learning to its evidence, or an anchor to its users'
+complete -c mem -n __fish_use_subcommand -a graph -d 'the provenance graph: nodes, evidence edges and audit gaps'
 complete -c mem -n __fish_use_subcommand -a backfill-evidence -d 'add Evidence anchors to learnings entries'
 complete -c mem -n __fish_use_subcommand -a mcp -d 'serve memory over MCP on stdio (for Osaurus)'
 complete -c mem -n __fish_use_subcommand -a principles -d 'cluster summaries into principle proposals'
@@ -143,6 +144,9 @@ complete -c mem -n '__fish_seen_subcommand_from brief' -l cwd -x -a '(__fish_com
 complete -c mem -n '__fish_seen_subcommand_from brief' -l json
 complete -c mem -n '__fish_seen_subcommand_from why' -s h -l help -d 'show this help'
 complete -c mem -n '__fish_seen_subcommand_from why; and __mem_at_positional 0 \'why\'' -x -a '(mem __complete why (commandline -ct))'
+complete -c mem -n '__fish_seen_subcommand_from graph' -s h -l help -d 'show this help'
+complete -c mem -n '__fish_seen_subcommand_from graph' -l json -d 'emit the graph as JSON'
+complete -c mem -n '__fish_seen_subcommand_from graph' -l repo -x -d 'read <repo>/docs/learnings instead of the shared store'
 complete -c mem -n '__fish_seen_subcommand_from backfill-evidence' -s h -l help -d 'show this help'
 complete -c mem -n '__fish_seen_subcommand_from backfill-evidence' -l dry-run
 complete -c mem -n '__fish_seen_subcommand_from backfill-evidence' -l verbose

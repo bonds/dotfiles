@@ -92,6 +92,58 @@ grep -qF "[$(date +%Y-%m-%d) — flock is not on macOS](2026" "$T/repo/docs/lear
 run learn flock-gap --repo "$T/repo" --title "again" --symptom s --cause c --fix f > /dev/null 2>&1
 check_rc 1 $? "refuses to overwrite an existing entry"
 
+printf '\n== graph: learning evidence, candidates, principles, gaps ==\n'
+setup
+mkdir -p "$T/mem/principles"
+cat > "$T/repo/docs/learnings/2026-12-09-flock-gap.md" <<'EOF'
+# flock is not on macOS
+
+## Symptom
+
+command -v flock exits 1.
+
+## Evidence
+
+- `session://pi/sess-graph#turn-4`
+EOF
+cat > "$T/repo/docs/learnings/2026-12-09-no-evidence.md" <<'EOF'
+# No evidence yet
+
+## Symptom
+
+A memory with no provenance.
+
+## Cause
+
+Written before evidence was required.
+EOF
+cat > "$T/mem/principles/proposed-2026-12-09.md" <<'EOF'
+# Proposed principles
+
+### graph-without-provenance
+**Statement**: A graph without provenance is a vibe, not a memory.
+**Evidence**: session://omp/sess-graph#turn-9
+EOF
+printf -- '- [2026-12-09 10:00] note — candidate with evidence — session://omp/sess-graph#turn-2\n' \
+    >> "$T/mem/inbox.md"
+run graph --json > "$T/out" 2>&1
+check_rc 0 $? "graph --json succeeds"
+jq -e '.nodes[] | select(.kind=="learning" and .title=="flock is not on macOS") | select(.is_gap == false) | .id' \
+    "$T/out" > /dev/null && ok "learning with Evidence is traced" || bad "traced learning missing"
+jq -e '.nodes[] | select(.kind=="learning" and .title=="No evidence yet") | select(.is_gap == true) | .id' \
+    "$T/out" > /dev/null && ok "learning without Evidence is a gap" || bad "gap not marked"
+jq -e '.edges[] | select(.kind=="derived_from" and (.target | contains("#turn-4"))) | .source' \
+    "$T/out" > /dev/null && ok "learning points at the verbatim turn" || bad "no derived_from edge"
+jq -e '.nodes[] | select(.kind=="principle") | .id' "$T/out" > /dev/null \
+    && ok "principle proposal is a node" || bad "principle missing"
+jq -e '.nodes[] | select(.kind=="candidate") | .id' "$T/out" > /dev/null \
+    && ok "inbox candidate is a node" || bad "candidate missing"
+jq -e '.stats.gaps >= 1 and .stats.nodes >= 6 and .stats.edges >= 3' "$T/out" > /dev/null \
+    && ok "stats count nodes, edges and gaps" || bad "bad stats: $(cat "$T/out")"
+run graph > "$T/out" 2>&1
+check_rc 0 $? "graph text output succeeds"
+grep -q 'gap  learning  No evidence yet' "$T/out" && ok "text output names the gap" || bad "no gap line"
+
 printf '\n== learn: refuses outside a repo, accepts --repo ==\n'
 setup
 ( cd /tmp && MEMORY_DIR="$T/mem" "$MEM" learn nope --title t --symptom s --cause c --fix f ) > "$T/out" 2>&1
