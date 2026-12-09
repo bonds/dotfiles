@@ -52,6 +52,10 @@ _mem_completions() {
                 "help|why") path="why"; matched=1 ;;
                 "|graph") path="graph"; matched=1 ;;
                 "help|graph") path="graph"; matched=1 ;;
+                "|trace") path="trace"; matched=1 ;;
+                "help|trace") path="trace"; matched=1 ;;
+                "|thread") path="thread"; matched=1 ;;
+                "help|thread") path="thread"; matched=1 ;;
                 "|backfill-evidence") path="backfill-evidence"; matched=1 ;;
                 "help|backfill-evidence") path="backfill-evidence"; matched=1 ;;
                 "|mcp") path="mcp"; matched=1 ;;
@@ -68,6 +72,12 @@ _mem_completions() {
                 "help|completions") path="completions"; matched=1 ;;
                 "inbox|add") path="inbox add"; matched=1 ;;
                 "inbox|show") path="inbox show"; matched=1 ;;
+                "thread|list") path="thread list"; matched=1 ;;
+                "thread|show") path="thread show"; matched=1 ;;
+                "thread|save") path="thread save"; matched=1 ;;
+                "thread|link") path="thread link"; matched=1 ;;
+                "thread|unlink") path="thread unlink"; matched=1 ;;
+                "thread|remove") path="thread remove"; matched=1 ;;
                 "|help") path="help"; matched=1 ;;
             esac
             if [ "$matched" = 1 ]; then
@@ -104,6 +114,18 @@ _mem_completions() {
                     "doctor|--budget") skip=1 ;;
                     "brief|--cwd") skip=1 ;;
                     "graph|--repo") skip=1 ;;
+                    "trace|--depth") skip=1 ;;
+                    "trace|--repo") skip=1 ;;
+                    "thread save|--id") skip=1 ;;
+                    "thread save|--title") skip=1 ;;
+                    "thread save|--note") skip=1 ;;
+                    "thread save|--tag") skip=1 ;;
+                    "thread save|--repo") skip=1 ;;
+                    "thread link|--kind") skip=1 ;;
+                    "thread link|--note") skip=1 ;;
+                    "thread link|--repo") skip=1 ;;
+                    "thread unlink|--kind") skip=1 ;;
+                    "thread unlink|--repo") skip=1 ;;
                     "backfill-evidence|--window-days") skip=1 ;;
                     "principles|--min-sessions") skip=1 ;;
                     "principles|--max-clusters") skip=1 ;;
@@ -138,6 +160,8 @@ _mem_completions() {
         "recall|--mode") COMPREPLY=( $(compgen -W 'keyword semantic hybrid' -- "$cur") ); return 0 ;;
         "catchup|--harness") COMPREPLY=( $(compgen -W 'pi omp opencode hermes osaurus' -- "$cur") ); return 0 ;;
         "brief|--cwd") COMPREPLY=( $(compgen -d -- "$cur") ); return 0 ;;
+        "thread link|--kind") COMPREPLY=( $(compgen -W 'captured_in cites contradicts corrects derived_from evidence promoted_to proposed supersedes supports used_in' -- "$cur") ); return 0 ;;
+        "thread unlink|--kind") COMPREPLY=( $(compgen -W 'captured_in cites contradicts corrects derived_from evidence promoted_to proposed supersedes supports used_in' -- "$cur") ); return 0 ;;
         "principles|--audit") COMPREPLY=( $(compgen -f -- "$cur") ); return 0 ;;
         "principles|--mark") COMPREPLY=( $(mem __complete proposal-slug "$cur" 2>/dev/null) ); return 0 ;;
         "principles|--status") COMPREPLY=( $(mem __complete status "$cur" 2>/dev/null) ); return 0 ;;
@@ -168,6 +192,16 @@ _mem_completions() {
         "store-commit|--message") return 0 ;;
         "doctor|--budget") return 0 ;;
         "graph|--repo") return 0 ;;
+        "trace|--depth") return 0 ;;
+        "trace|--repo") return 0 ;;
+        "thread save|--id") return 0 ;;
+        "thread save|--title") return 0 ;;
+        "thread save|--note") return 0 ;;
+        "thread save|--tag") return 0 ;;
+        "thread save|--repo") return 0 ;;
+        "thread link|--note") return 0 ;;
+        "thread link|--repo") return 0 ;;
+        "thread unlink|--repo") return 0 ;;
         "backfill-evidence|--window-days") return 0 ;;
         "principles|--min-sessions") return 0 ;;
         "principles|--max-clusters") return 0 ;;
@@ -202,6 +236,14 @@ _mem_completions() {
                 "brief") COMPREPLY=( $(compgen -W '-h --help --cwd --json' -- "$cur") ) ;;
                 "why") COMPREPLY=( $(compgen -W '-h --help' -- "$cur") ) ;;
                 "graph") COMPREPLY=( $(compgen -W '-h --help --json --repo' -- "$cur") ) ;;
+                "trace") COMPREPLY=( $(compgen -W '-h --help --depth --json --repo' -- "$cur") ) ;;
+                "thread") COMPREPLY=( $(compgen -W '-h --help' -- "$cur") ) ;;
+                "thread list") COMPREPLY=( $(compgen -W '-h --help --json' -- "$cur") ) ;;
+                "thread show") COMPREPLY=( $(compgen -W '-h --help --json' -- "$cur") ) ;;
+                "thread save") COMPREPLY=( $(compgen -W '-h --help --id --title --note --tag --force --json --repo' -- "$cur") ) ;;
+                "thread link") COMPREPLY=( $(compgen -W '-h --help --kind --note --json --repo' -- "$cur") ) ;;
+                "thread unlink") COMPREPLY=( $(compgen -W '-h --help --kind --json --repo' -- "$cur") ) ;;
+                "thread remove") COMPREPLY=( $(compgen -W '-h --help --json' -- "$cur") ) ;;
                 "backfill-evidence") COMPREPLY=( $(compgen -W '-h --help --dry-run --verbose --window-days' -- "$cur") ) ;;
                 "mcp") COMPREPLY=( $(compgen -W '-h --help' -- "$cur") ) ;;
                 "principles") COMPREPLY=( $(compgen -W '-h --help --min-sessions --max-clusters --budget --cluster-only --generate --force --audit --dry-run --mark --status --file' -- "$cur") ) ;;
@@ -215,6 +257,7 @@ _mem_completions() {
     esac
     case "$path" in
         "inbox") COMPREPLY=( $(compgen -W 'add show' -- "$cur") ) ;;
+        "thread") COMPREPLY=( $(compgen -W 'list show save link unlink remove' -- "$cur") ) ;;
         "inbox add")
             case "$npos" in
                 0) COMPREPLY=( $(mem __complete kind "$cur" 2>/dev/null) ) ;;
@@ -233,6 +276,44 @@ _mem_completions() {
                 *) COMPREPLY=() ;;
             esac
             ;;
+        "trace")
+            case "$npos" in
+                0) COMPREPLY=( $(mem __complete why "$cur" 2>/dev/null) ) ;;
+                *) COMPREPLY=() ;;
+            esac
+            ;;
+        "thread show")
+            case "$npos" in
+                0) COMPREPLY=( $(mem __complete thread "$cur" 2>/dev/null) ) ;;
+                *) COMPREPLY=() ;;
+            esac
+            ;;
+        "thread save")
+            case "$npos" in
+                0) COMPREPLY=( $(mem __complete why "$cur" 2>/dev/null) ) ;;
+                *) COMPREPLY=() ;;
+            esac
+            ;;
+        "thread link")
+            case "$npos" in
+                0) COMPREPLY=( $(mem __complete thread "$cur" 2>/dev/null) ) ;;
+                1) COMPREPLY=( $(mem __complete why "$cur" 2>/dev/null) ) ;;
+                2) COMPREPLY=( $(mem __complete why "$cur" 2>/dev/null) ) ;;
+                *) COMPREPLY=() ;;
+            esac
+            ;;
+        "thread unlink")
+            case "$npos" in
+                0) COMPREPLY=( $(mem __complete thread "$cur" 2>/dev/null) ) ;;
+                *) COMPREPLY=() ;;
+            esac
+            ;;
+        "thread remove")
+            case "$npos" in
+                0) COMPREPLY=( $(mem __complete thread "$cur" 2>/dev/null) ) ;;
+                *) COMPREPLY=() ;;
+            esac
+            ;;
         "show")
             case "$npos" in
                 0) COMPREPLY=( $(mem __complete anchor "$cur" 2>/dev/null) ) ;;
@@ -245,7 +326,7 @@ _mem_completions() {
                 *) COMPREPLY=() ;;
             esac
             ;;
-        "") COMPREPLY=( $(compgen -W 'learn inbox distill recall prior index reextract-edges query recheck hot ingest nightly catchup store-commit doctor brief why graph backfill-evidence mcp principles summarize show decisions completions help' -- "$cur") ) ;;
+        "") COMPREPLY=( $(compgen -W 'learn inbox distill recall prior index reextract-edges query recheck hot ingest nightly catchup store-commit doctor brief why graph trace thread backfill-evidence mcp principles summarize show decisions completions help' -- "$cur") ) ;;
         *) COMPREPLY=() ;;
     esac
 }

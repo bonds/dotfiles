@@ -51,6 +51,8 @@ complete -c mem -n __fish_use_subcommand -a doctor -d 'audit the budget, skills 
 complete -c mem -n __fish_use_subcommand -a brief -d 'print the session-start context for a harness to inject'
 complete -c mem -n __fish_use_subcommand -a why -d 'trace a learning to its evidence, or an anchor to its users'
 complete -c mem -n __fish_use_subcommand -a graph -d 'the provenance graph: nodes, evidence edges and audit gaps'
+complete -c mem -n __fish_use_subcommand -a trace -d 'the evidence chain upstream and forward from a memory'
+complete -c mem -n __fish_use_subcommand -a thread -d 'curated provenance threads: saved roots, notes and links'
 complete -c mem -n __fish_use_subcommand -a backfill-evidence -d 'add Evidence anchors to learnings entries'
 complete -c mem -n __fish_use_subcommand -a mcp -d 'serve memory over MCP on stdio (for Osaurus)'
 complete -c mem -n __fish_use_subcommand -a principles -d 'cluster summaries into principle proposals'
@@ -147,6 +149,48 @@ complete -c mem -n '__fish_seen_subcommand_from why; and __mem_at_positional 0 \
 complete -c mem -n '__fish_seen_subcommand_from graph' -s h -l help -d 'show this help'
 complete -c mem -n '__fish_seen_subcommand_from graph' -l json -d 'emit the graph as JSON'
 complete -c mem -n '__fish_seen_subcommand_from graph' -l repo -x -d 'read <repo>/docs/learnings instead of the shared store'
+complete -c mem -n '__fish_seen_subcommand_from trace' -s h -l help -d 'show this help'
+complete -c mem -n '__fish_seen_subcommand_from trace; and __mem_at_positional 0 \'trace\' --depth --repo; and not __fish_prev_arg_in --depth --repo' -x -a '(mem __complete why (commandline -ct))'
+complete -c mem -n '__fish_seen_subcommand_from trace' -l depth -x -d 'maximum undirected hops (default 6)'
+complete -c mem -n '__fish_seen_subcommand_from trace' -l json -d 'emit the trace as JSON'
+complete -c mem -n '__fish_seen_subcommand_from trace' -l repo -x -d 'read <repo>/docs/learnings instead of the shared store'
+complete -c mem -n '__fish_seen_subcommand_from thread; and not __fish_seen_subcommand_from list show save link unlink remove' -a list -d 'list curated threads'
+complete -c mem -n '__fish_seen_subcommand_from thread; and not __fish_seen_subcommand_from list show save link unlink remove' -a show -d 'show one curated thread'
+complete -c mem -n '__fish_seen_subcommand_from thread; and not __fish_seen_subcommand_from list show save link unlink remove' -a save -d 'save a thread rooted at a memory'
+complete -c mem -n '__fish_seen_subcommand_from thread; and not __fish_seen_subcommand_from list show save link unlink remove' -a link -d 'add a verified link to a thread'
+complete -c mem -n '__fish_seen_subcommand_from thread; and not __fish_seen_subcommand_from list show save link unlink remove' -a unlink -d 'remove a verified link from a thread'
+complete -c mem -n '__fish_seen_subcommand_from thread; and not __fish_seen_subcommand_from list show save link unlink remove' -a remove -d 'delete a curated thread'
+complete -c mem -n '__fish_seen_subcommand_from thread' -s h -l help -d 'show this help'
+complete -c mem -n '__fish_seen_subcommand_from thread; and __fish_seen_subcommand_from list' -s h -l help -d 'show this help'
+complete -c mem -n '__fish_seen_subcommand_from thread; and __fish_seen_subcommand_from list' -l json
+complete -c mem -n '__fish_seen_subcommand_from thread; and __fish_seen_subcommand_from show' -s h -l help -d 'show this help'
+complete -c mem -n '__fish_seen_subcommand_from thread; and __fish_seen_subcommand_from show; and __mem_at_positional 0 \'thread show\'' -x -a '(mem __complete thread (commandline -ct))'
+complete -c mem -n '__fish_seen_subcommand_from thread; and __fish_seen_subcommand_from show' -l json
+complete -c mem -n '__fish_seen_subcommand_from thread; and __fish_seen_subcommand_from save' -s h -l help -d 'show this help'
+complete -c mem -n '__fish_seen_subcommand_from thread; and __fish_seen_subcommand_from save; and __mem_at_positional 0 \'thread save\' --id --title --note --tag --repo; and not __fish_prev_arg_in --id --title --note --tag --repo' -x -a '(mem __complete why (commandline -ct))'
+complete -c mem -n '__fish_seen_subcommand_from thread; and __fish_seen_subcommand_from save' -l id -x -d 'thread id (default: slug of the title)'
+complete -c mem -n '__fish_seen_subcommand_from thread; and __fish_seen_subcommand_from save' -l title -x
+complete -c mem -n '__fish_seen_subcommand_from thread; and __fish_seen_subcommand_from save' -l note -x -d 'why this chain matters'
+complete -c mem -n '__fish_seen_subcommand_from thread; and __fish_seen_subcommand_from save' -l tag -x -d 'tag (repeatable)'
+complete -c mem -n '__fish_seen_subcommand_from thread; and __fish_seen_subcommand_from save' -l force -d 'replace an existing thread'
+complete -c mem -n '__fish_seen_subcommand_from thread; and __fish_seen_subcommand_from save' -l json
+complete -c mem -n '__fish_seen_subcommand_from thread; and __fish_seen_subcommand_from save' -l repo -x -d 'read <repo>/docs/learnings instead of the shared store'
+complete -c mem -n '__fish_seen_subcommand_from thread; and __fish_seen_subcommand_from link' -s h -l help -d 'show this help'
+complete -c mem -n '__fish_seen_subcommand_from thread; and __fish_seen_subcommand_from link; and __mem_at_positional 0 \'thread link\' --kind --note --repo; and not __fish_prev_arg_in --kind --note --repo' -x -a '(mem __complete thread (commandline -ct))'
+complete -c mem -n '__fish_seen_subcommand_from thread; and __fish_seen_subcommand_from link; and __mem_at_positional 1 \'thread link\' --kind --note --repo; and not __fish_prev_arg_in --kind --note --repo' -x -a '(mem __complete why (commandline -ct))'
+complete -c mem -n '__fish_seen_subcommand_from thread; and __fish_seen_subcommand_from link; and __mem_at_positional 2 \'thread link\' --kind --note --repo; and not __fish_prev_arg_in --kind --note --repo' -x -a '(mem __complete why (commandline -ct))'
+complete -c mem -n '__fish_seen_subcommand_from thread; and __fish_seen_subcommand_from link' -l kind -x -a 'captured_in cites contradicts corrects derived_from evidence promoted_to proposed supersedes supports used_in'
+complete -c mem -n '__fish_seen_subcommand_from thread; and __fish_seen_subcommand_from link' -l note -x
+complete -c mem -n '__fish_seen_subcommand_from thread; and __fish_seen_subcommand_from link' -l json
+complete -c mem -n '__fish_seen_subcommand_from thread; and __fish_seen_subcommand_from link' -l repo -x
+complete -c mem -n '__fish_seen_subcommand_from thread; and __fish_seen_subcommand_from unlink' -s h -l help -d 'show this help'
+complete -c mem -n '__fish_seen_subcommand_from thread; and __fish_seen_subcommand_from unlink; and __mem_at_positional 0 \'thread unlink\' --kind --repo; and not __fish_prev_arg_in --kind --repo' -x -a '(mem __complete thread (commandline -ct))'
+complete -c mem -n '__fish_seen_subcommand_from thread; and __fish_seen_subcommand_from unlink' -l kind -x -a 'captured_in cites contradicts corrects derived_from evidence promoted_to proposed supersedes supports used_in'
+complete -c mem -n '__fish_seen_subcommand_from thread; and __fish_seen_subcommand_from unlink' -l json
+complete -c mem -n '__fish_seen_subcommand_from thread; and __fish_seen_subcommand_from unlink' -l repo -x
+complete -c mem -n '__fish_seen_subcommand_from thread; and __fish_seen_subcommand_from remove' -s h -l help -d 'show this help'
+complete -c mem -n '__fish_seen_subcommand_from thread; and __fish_seen_subcommand_from remove; and __mem_at_positional 0 \'thread remove\'' -x -a '(mem __complete thread (commandline -ct))'
+complete -c mem -n '__fish_seen_subcommand_from thread; and __fish_seen_subcommand_from remove' -l json
 complete -c mem -n '__fish_seen_subcommand_from backfill-evidence' -s h -l help -d 'show this help'
 complete -c mem -n '__fish_seen_subcommand_from backfill-evidence' -l dry-run
 complete -c mem -n '__fish_seen_subcommand_from backfill-evidence' -l verbose

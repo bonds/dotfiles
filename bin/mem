@@ -21,6 +21,8 @@ Subcommands:
   mem recheck [--json] [--notify] [--no-save]   is the archive used? per-harness, saved per run
   mem hot [--refresh] [--json]    the questions asked in more than one session, with archive anchors
   mem graph [--json]      the provenance graph: nodes, evidence edges and audit gaps
+  mem trace <target> [--json]  the evidence chain around a memory, both directions
+  mem thread <cmd>        curated threads: save, list, show, link, unlink, remove
   mem index [--days N] [--docs-only] [--rebuild]
   mem show session://<harness>/<id>[#turn-N]
   mem decisions
@@ -6662,7 +6664,7 @@ def _cited_by(needle: str) -> list:
     # in practice but a fixture elsewhere, and a citation search that ignores the
     # caller's own docs directory answers "(nothing)" for every anchor.
     roots = [learnings_root(), HOME / "AGENTS.md", HOME / "DECISIONS.md",
-             MEMORY_DIR / "principles", HOME / "docs",
+             MEMORY_DIR / "principles", THREADS, HOME / "docs",
              HOME / ".config" / "nix" / "agent-skills"]
     found = []
     for root in roots:
@@ -7220,6 +7222,19 @@ _GRAPH_KIND_GROUP = {
 }
 _GRAPH_COVERAGE_KINDS = {"learning", "decision", "principle", "skill"}
 _GRAPH_INBOX_LINE = re.compile(r"^- \[(\d{4}-\d{2}-\d{2})[^\]]*\]\s*(.*)$")
+_GRAPH_EDGE_KINDS = {
+    "derived_from", "captured_in", "promoted_to", "corrects", "supersedes",
+    "contradicts", "used_in", "cites", "proposed", "evidence", "supports",
+}
+
+# A curated thread is a saved reading of the graph: a root, why it matters, and
+# any missing links a human has verified. It lives as Markdown beside the inbox
+# so it is inspectable with `cat`, not hidden in the app.
+THREADS = MEMORY_DIR / "threads"
+_THREAD_META_RE = re.compile(r"^- ([a-z_]+):\s*(.*)$")
+_THREAD_LINK_RE = re.compile(
+    r"^- `([^`]+)` -> `([^`]+)` `([^`]+)`(?: — (.*))?$"
+)
 
 
 def _graph_display_path(path: pathlib.Path) -> str:
@@ -7263,17 +7278,27 @@ def _graph_node(nodes: dict, ident: str, kind: str, title: str, subtitle: str,
 
 
 def _graph_edge(edges: dict, source: str, target: str, kind: str,
-                evidence: str, confidence: float = 0.95) -> None:
+                evidence: str, confidence: float = 0.95,
+                curated: bool = False) -> None:
     if not source or not target:
         return
     key = (source, target, kind)
-    edges.setdefault(key, {
+    existing = edges.get(key)
+    if existing is not None:
+        if curated:
+            existing["curated"] = True
+            if evidence and evidence not in existing["evidence"]:
+                existing["evidence"] = f"{existing['evidence']} · {evidence}"
+            existing["confidence"] = max(existing["confidence"], round(float(confidence), 3))
+        return
+    edges[key] = {
         "source": source,
         "target": target,
         "kind": kind,
         "evidence": evidence,
         "confidence": round(float(confidence), 3),
-    })
+        "curated": bool(curated),
+    }
 
 
 def _graph_add_evidence(nodes: dict, edges: dict, source: str,
@@ -7400,6 +7425,8 @@ def _graph_decision_nodes(nodes: dict, edges: dict) -> None:
             f"{section} · settled decision",
             f"DECISIONS.md · {section}", None, 0.9, False,
         )
+        anchors = list(dict.fromkeys(_GRAPH_ANCHOR_RE.findall(block)))
+        _graph_add_evidence(nodes, edges, ident, anchors)
 
 
 def _graph_principle_nodes(nodes: dict, edges: dict) -> None:
@@ -7427,6 +7454,413 @@ def _graph_principle_nodes(nodes: dict, edges: dict) -> None:
         _graph_add_evidence(nodes, edges, ident, anchors)
 
 
+def _thread_now() -> str:
+    return dt.datetime.now().isoformat(timespec="seconds")
+
+
+def _thread_path(ident: str) -> pathlib.Path:
+    if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]*", ident) or ".." in ident:
+        die(f"invalid thread id {ident!r}", 2)
+    return THREADS / f"{ident}.md"
+
+
+def _thread_parse(path: pathlib.Path) -> dict | None:
+    try:
+        text = path.read_text(errors="replace")
+    except OSError:
+        return None
+    title = ""
+    meta: dict[str, str] = {}
+    section = ""
+    note_lines: list[str] = []
+    links: list[dict] = []
+    for line in text.splitlines():
+        stripped = line.strip()
+        if stripped.startswith("# ") and not title:
+            title = stripped[2:].strip()
+            continue
+        if stripped.startswith("## "):
+            heading = stripped[3:].strip().lower()
+            if heading == "links":
+                section = "links"
+                continue
+            if section in {"why", "note"}:
+                note_lines.append(line)
+                continue
+            section = heading
+            continue
+        if section in {"why", "note"}:
+            note_lines.append(line)
+            continue
+        if section == "links":
+            match = _THREAD_LINK_RE.match(stripped)
+            if match:
+                source, target, kind, note = match.groups()
+                links.append({
+                    "source": source.strip(),
+                    "target": target.strip(),
+                    "kind": kind.strip(),
+                    "note": (note or "").strip(),
+                })
+            continue
+        match = _THREAD_META_RE.match(stripped)
+        if match:
+            meta[match.group(1)] = match.group(2).strip()
+    ident = meta.get("id") or path.stem
+    root = meta.get("root") or ""
+    if not title or not root:
+        return None
+    return {
+        "id": ident,
+        "title": title,
+        "root": root,
+        "note": "\n".join(note_lines).strip(),
+        "created": meta.get("created") or "",
+        "updated": meta.get("updated") or meta.get("created") or "",
+        "tags": [tag.strip() for tag in meta.get("tags", "").split(",") if tag.strip()],
+        "links": sorted(links, key=lambda link: (link["source"], link["target"], link["kind"])),
+        "graph": meta.get("graph", ""),
+        "path": _graph_display_path(path),
+        "file": str(path),
+    }
+
+
+def _thread_load_all() -> list[dict]:
+    if not THREADS.is_dir():
+        return []
+    threads = []
+    for path in sorted(THREADS.glob("*.md")):
+        thread = _thread_parse(path)
+        if thread:
+            threads.append(thread)
+    return sorted(threads, key=lambda thread: (thread.get("updated") or "", thread["id"]), reverse=True)
+
+
+def _thread_find(ident: str) -> dict:
+    for thread in _thread_load_all():
+        if thread["id"] == ident:
+            return thread
+    die(f"no curated thread {ident!r} under {_graph_display_path(THREADS)}", 1)
+
+
+def _thread_write(thread: dict) -> None:
+    THREADS.mkdir(parents=True, exist_ok=True)
+    thread["updated"] = _thread_now()
+    thread.setdefault("created", thread["updated"])
+    lines = [
+        f"# {thread['title']}",
+        "",
+        f"- id: {thread['id']}",
+        f"- root: {thread['root']}",
+        f"- created: {thread['created']}",
+        f"- updated: {thread['updated']}",
+    ]
+    if thread.get("graph"):
+        lines.append(f"- graph: {thread['graph']}")
+    if thread.get("tags"):
+        lines.append(f"- tags: {', '.join(thread['tags'])}")
+    lines += ["", "## Why", "", thread.get("note", "").strip(), "", "## Links", ""]
+    for link in sorted(thread.get("links", []), key=lambda item: (item["source"], item["target"], item["kind"])):
+        suffix = f" — {link['note']}" if link.get("note") else ""
+        lines.append(f"- `{link['source']}` -> `{link['target']}` `{link['kind']}`{suffix}")
+    path = pathlib.Path(thread.get("file") or _thread_path(thread["id"]))
+    temporary = path.with_suffix(".md.tmp")
+    temporary.write_text("\n".join(lines).rstrip() + "\n")
+    temporary.replace(path)
+
+
+def _graph_find_node(graph: dict, target: str) -> dict:
+    nodes = graph["nodes"]
+    target = target.strip()
+    exact = [node for node in nodes if target in (node["id"], node["anchor"])]
+    if len(exact) == 1:
+        return exact[0]
+    if len(exact) > 1:
+        choices = ", ".join(f"{node['id']} ({node['title'][:48]})" for node in exact[:6])
+        die(f"{target!r} is ambiguous: {choices}", 1)
+    matches = [
+        node for node in nodes
+        if target.lower() in node["id"].lower()
+        or target.lower() in node["title"].lower()
+        or target.lower() in node["anchor"].lower()
+    ]
+    if len(matches) == 1:
+        return matches[0]
+    if not matches:
+        die(f"no graph node matches {target!r}", 1)
+    choices = ", ".join(f"{node['id']} ({node['title'][:48]})" for node in matches[:6])
+    die(f"{target!r} is ambiguous: {choices}", 1)
+
+
+def _graph_thread_edges(nodes: dict, edges: dict, root: pathlib.Path) -> None:
+    for thread in _thread_load_all():
+        if thread.get("graph") and thread["graph"] != str(root):
+            continue
+        for link in thread.get("links", []):
+            source, target = link["source"], link["target"]
+            if source not in nodes or target not in nodes:
+                continue
+            note = link.get("note") or thread["title"]
+            _graph_edge(
+                edges, source, target, link["kind"],
+                f"{thread['path']} · {note}", 0.9, True,
+            )
+
+
+def _graph_recompute_gaps(nodes: dict, edges: dict) -> None:
+    outgoing: dict[str, list[str]] = {}
+    for edge in edges.values():
+        outgoing.setdefault(edge["source"], []).append(edge["target"])
+
+    def reaches_evidence(start: str) -> bool:
+        stack = [start]
+        seen: set[str] = set()
+        while stack:
+            current = stack.pop()
+            if current in seen:
+                continue
+            seen.add(current)
+            node = nodes.get(current)
+            if node is None:
+                continue
+            if node["kind"] in {"session", "evidence"}:
+                return True
+            stack.extend(outgoing.get(current, []))
+        return False
+
+    for node in nodes.values():
+        if node["kind"] in _GRAPH_COVERAGE_KINDS:
+            node["is_gap"] = not reaches_evidence(node["id"])
+            if node["is_gap"]:
+                node["confidence"] = min(node["confidence"], 0.45)
+
+
+def _trace_walk(start: str, adjacency: dict, max_depth: int,
+                max_nodes: int) -> tuple[set[str], dict[str, str | None], bool]:
+    visited = {start}
+    parent: dict[str, str | None] = {start: None}
+    depth = {start: 0}
+    queue = [start]
+    index = 0
+    truncated = False
+    while index < len(queue):
+        current = queue[index]
+        index += 1
+        if depth[current] >= max_depth:
+            if any(neighbour not in visited for neighbour, _ in adjacency.get(current, [])):
+                truncated = True
+            continue
+        for neighbour, _ in adjacency.get(current, []):
+            if neighbour in visited:
+                continue
+            if len(visited) >= max_nodes:
+                truncated = True
+                break
+            visited.add(neighbour)
+            parent[neighbour] = current
+            depth[neighbour] = depth[current] + 1
+            queue.append(neighbour)
+        if truncated:
+            break
+    return visited, parent, truncated
+
+
+def _trace_graph(graph: dict, root: dict, max_depth: int = 6,
+                 max_nodes: int = 120) -> dict:
+    outgoing: dict[str, list[tuple[str, dict]]] = {}
+    incoming: dict[str, list[tuple[str, dict]]] = {}
+    for edge in graph["edges"]:
+        outgoing.setdefault(edge["source"], []).append((edge["target"], edge))
+        incoming.setdefault(edge["target"], []).append((edge["source"], edge))
+
+    # Outward: what the root derives from.
+    forward, parent, forward_truncated = _trace_walk(root["id"], outgoing, max_depth, max_nodes)
+    # Inward: what points at the root. Follow each of those outward to its own
+    # evidence, but never cross a shared session into unrelated siblings: a
+    # session's other turns are not part of this memory's chain.
+    backward, _, backward_truncated = _trace_walk(root["id"], incoming, max_depth, max_nodes)
+    upstream = backward - {root["id"]}
+    truncated = forward_truncated or backward_truncated
+    for seed in list(upstream):
+        reached, _, cut = _trace_walk(seed, outgoing, max_depth, max_nodes)
+        upstream |= reached
+        truncated = truncated or cut
+
+    visited = forward | upstream | {root["id"]}
+    by_id = {node["id"]: node for node in graph["nodes"]}
+    nodes = [by_id[ident] for ident in visited if ident in by_id]
+    edges = [
+        edge for edge in graph["edges"]
+        if edge["source"] in visited and edge["target"] in visited
+    ]
+
+    # Only directed outward paths are chains: a root-to-evidence chain that
+    # walked back through a session would claim the session caused the memory.
+    paths = []
+    leaves = [node for node in nodes if node["kind"] in {"session", "evidence"}]
+    for leaf in sorted(leaves, key=lambda node: (len(_chain(node["id"], parent)), node["id"])):
+        chain = _chain(leaf["id"], parent)
+        if len(chain) > 1 and chain[0] == root["id"] and len(paths) < 12:
+            paths.append(chain)
+        elif len(paths) >= 12:
+            truncated = True
+            break
+    paths = [
+        chain for chain in paths
+        if not any(len(other) > len(chain) and other[:len(chain)] == chain for other in paths)
+    ]
+
+    return {
+        "version": 1,
+        "generated_at": dt.datetime.now().isoformat(timespec="seconds"),
+        "target_id": root["id"],
+        "target": root,
+        "nodes": sorted(nodes, key=lambda node: (node["group"], node["title"].lower(), node["id"])),
+        "edges": sorted(edges, key=lambda edge: (edge["source"], edge["target"], edge["kind"])),
+        "paths": paths,
+        "gaps": sorted(node["id"] for node in nodes if node["is_gap"]),
+        "truncated": truncated,
+    }
+
+
+def _chain(node: str, parent: dict[str, str | None]) -> list[str]:
+    result = []
+    current: str | None = node
+    while current is not None:
+        result.append(current)
+        current = parent.get(current)
+    result.reverse()
+    return result
+
+
+def cmd_trace(args) -> int:
+    graph = build_graph(_graph_learnings_root(args.repo))
+    root = _graph_find_node(graph, args.target)
+    trace = _trace_graph(graph, root, max_depth=max(args.depth, 1))
+    if args.json:
+        print(json.dumps(trace, indent=2))
+        return 0
+    print(f"trace: {root['kind']} · {root['title']}")
+    print(f"  {len(trace['nodes'])} node(s) · {len(trace['edges'])} edge(s) · {len(trace['paths'])} path(s)")
+    for chain in trace["paths"]:
+        labels = []
+        for ident in chain:
+            node = next((item for item in trace["nodes"] if item["id"] == ident), None)
+            labels.append(node["title"][:42] if node else ident)
+        print("  " + " -> ".join(labels))
+    if trace["gaps"]:
+        print(f"  gaps: {', '.join(trace['gaps'][:8])}")
+    if trace["truncated"]:
+        print("  truncated: the chain is wider than this trace; open a narrower node")
+    return 0
+
+
+def cmd_thread(args) -> int:
+    action = args.thread_cmd
+    if action == "list":
+        threads = _thread_load_all()
+        if args.json:
+            print(json.dumps({"version": 1, "threads": threads}, indent=2))
+            return 0
+        if not threads:
+            print("no curated threads")
+            return 0
+        for thread in threads:
+            print(f"{thread['id']:28} {thread['title'][:56]}")
+            print(f"  root {thread['root']} · {len(thread['links'])} link(s) · {thread['updated'][:10]}")
+        return 0
+
+    if action == "show":
+        thread = _thread_find(args.id)
+        if args.json:
+            print(json.dumps(thread, indent=2))
+            return 0
+        print(f"# {thread['title']}")
+        print(f"root: {thread['root']}")
+        print(f"updated: {thread['updated']}")
+        if thread.get("note"):
+            print(f"\n{thread['note']}")
+        for link in thread["links"]:
+            print(f"\n  {link['source']} -> {link['target']} {link['kind']}")
+            if link.get("note"):
+                print(f"    {link['note']}")
+        return 0
+
+    if action == "save":
+        graph_root = _graph_learnings_root(args.repo)
+        graph = build_graph(graph_root)
+        root = _graph_find_node(graph, args.root)
+        title = (args.title or root["title"]).strip()
+        ident = (args.id or slugify(title)[:64] or hashlib.sha1(title.encode()).hexdigest()[:10])
+        path = _thread_path(ident)
+        if path.exists() and not args.force:
+            die(f"thread {ident!r} already exists (use --force to replace it)", 1)
+        now = _thread_now()
+        existing = _thread_parse(path) if path.exists() else None
+        thread = {
+            "id": ident,
+            "title": title,
+            "root": root["id"],
+            "note": (args.note or "").strip(),
+            "created": existing["created"] if existing else now,
+            "updated": now,
+            "graph": str(graph_root),
+            "tags": args.tag if args.tag is not None else (existing["tags"] if existing else []),
+            "links": existing["links"] if existing else [],
+            "file": existing["file"] if existing else str(path),
+        }
+        _thread_write(thread)
+        thread = _thread_parse(path) or thread
+        if args.json:
+            print(json.dumps(thread, indent=2))
+        else:
+            print(f"thread: {thread['id']} · {thread['title']}")
+            print(f"  {_graph_display_path(path)}")
+        return 0
+
+    thread = _thread_find(args.id)
+    if action == "remove":
+        path = pathlib.Path(thread["file"])
+        path.unlink(missing_ok=True)
+        if args.json:
+            print(json.dumps({"removed": thread["id"]}, indent=2))
+        else:
+            print(f"removed thread: {thread['id']}")
+        return 0
+    graph = build_graph(_graph_learnings_root(args.repo))
+    source = _graph_find_node(graph, args.source)["id"]
+    target = _graph_find_node(graph, args.target)["id"]
+    kind = args.kind
+    if kind not in _GRAPH_EDGE_KINDS:
+        die(f"unknown edge kind {kind!r}; choose {', '.join(sorted(_GRAPH_EDGE_KINDS))}", 2)
+    if action == "link":
+        thread["links"] = [
+            link for link in thread["links"]
+            if not (link["source"] == source and link["target"] == target and link["kind"] == kind)
+        ]
+        thread["links"].append({
+            "source": source,
+            "target": target,
+            "kind": kind,
+            "note": (args.note or "").strip(),
+        })
+    elif action == "unlink":
+        before = len(thread["links"])
+        thread["links"] = [
+            link for link in thread["links"]
+            if not (link["source"] == source and link["target"] == target and link["kind"] == kind)
+        ]
+        if len(thread["links"]) == before:
+            die("no matching curated link", 1)
+    _thread_write(thread)
+    thread = _thread_parse(_thread_path(thread["id"])) or thread
+    if args.json:
+        print(json.dumps(thread, indent=2))
+    else:
+        print(f"thread: {thread['id']} · {thread['title']} · {len(thread['links'])} link(s)")
+    return 0
+
+
 def build_graph(root: pathlib.Path) -> dict:
     nodes: dict = {}
     edges: dict = {}
@@ -7434,6 +7868,8 @@ def build_graph(root: pathlib.Path) -> dict:
     _graph_candidate_nodes(nodes, edges)
     _graph_decision_nodes(nodes, edges)
     _graph_principle_nodes(nodes, edges)
+    _graph_thread_edges(nodes, edges, root)
+    _graph_recompute_gaps(nodes, edges)
 
     scoped = [node for node in nodes.values() if node["kind"] in _GRAPH_COVERAGE_KINDS]
     traced = sum(1 for node in scoped if not node["is_gap"])
@@ -7500,6 +7936,8 @@ Ask — the closed loop; a new question starts here
   hot                  the questions asked in more than one session, with their anchors
   recheck              is the archive actually used? per harness, saved per run
   graph [--json]       provenance graph: nodes, evidence edges, and audit gaps
+  trace <target>       the evidence chain around a memory, in both directions
+  thread <cmd>         curated threads: save, list, show, link, unlink, remove
 
 Capture — at the moment it is learned
   learn <slug> --title … --symptom … --cause … --fix … [--repo DIR]
@@ -7563,6 +8001,14 @@ _COMPLETE_KINDS = ("bash", "correction", "learning", "note")
 # the parser cannot list itself.
 _COMPLETE_SLOTS = {
     ("why", "target"): "why",
+    ("trace", "target"): "why",
+    ("thread", "save", "root"): "why",
+    ("thread", "show", "id"): "thread",
+    ("thread", "remove", "id"): "thread",
+    ("thread", "link", "id"): "thread",
+    ("thread", "link", "source"): "why",
+    ("thread", "link", "target"): "why",
+    ("thread", "unlink", "id"): "thread",
     ("show", "anchor"): "anchor",
     ("principles", "--mark"): "proposal-slug",
     ("principles", "--status"): "status",
@@ -7662,6 +8108,8 @@ def cmd_complete(args) -> int:
         candidates = ["promoted:", "rejected:"]
     elif kind == "why":
         candidates = _learning_slugs() + _anchor_candidates(prefix)
+    elif kind == "thread":
+        candidates = [thread["id"] for thread in _thread_load_all()]
     elif kind == "anchor":
         candidates = _anchor_candidates(prefix)
     elif kind == "proposal-slug":
@@ -8138,6 +8586,54 @@ def build_parser() -> argparse.ArgumentParser:
     graph.add_argument("--json", action="store_true", help="emit the graph as JSON")
     graph.add_argument("--repo", help="read <repo>/docs/learnings instead of the shared store")
     graph.set_defaults(fn=cmd_graph)
+
+    trace = sub.add_parser("trace", help="the evidence chain upstream and forward from a memory")
+    trace.add_argument("target", help="a node id, anchor, slug, or title fragment")
+    trace.add_argument("--depth", type=int, default=6, help="maximum undirected hops (default 6)")
+    trace.add_argument("--json", action="store_true", help="emit the trace as JSON")
+    trace.add_argument("--repo", help="read <repo>/docs/learnings instead of the shared store")
+    trace.set_defaults(fn=cmd_trace)
+
+    thread = sub.add_parser("thread", help="curated provenance threads: saved roots, notes and links")
+    thread_sub = thread.add_subparsers(dest="thread_cmd", required=True)
+    thread_list = thread_sub.add_parser("list", help="list curated threads")
+    thread_list.add_argument("--json", action="store_true")
+    thread_list.set_defaults(fn=cmd_thread)
+    thread_show = thread_sub.add_parser("show", help="show one curated thread")
+    thread_show.add_argument("id")
+    thread_show.add_argument("--json", action="store_true")
+    thread_show.set_defaults(fn=cmd_thread)
+    thread_save = thread_sub.add_parser("save", help="save a thread rooted at a memory")
+    thread_save.add_argument("root", help="node id, anchor, slug, or title fragment")
+    thread_save.add_argument("--id", help="thread id (default: slug of the title)")
+    thread_save.add_argument("--title")
+    thread_save.add_argument("--note", help="why this chain matters")
+    thread_save.add_argument("--tag", action="append", help="tag (repeatable)")
+    thread_save.add_argument("--force", action="store_true", help="replace an existing thread")
+    thread_save.add_argument("--json", action="store_true")
+    thread_save.add_argument("--repo", help="read <repo>/docs/learnings instead of the shared store")
+    thread_save.set_defaults(fn=cmd_thread)
+    thread_link = thread_sub.add_parser("link", help="add a verified link to a thread")
+    thread_link.add_argument("id")
+    thread_link.add_argument("source")
+    thread_link.add_argument("target")
+    thread_link.add_argument("--kind", default="derived_from", choices=sorted(_GRAPH_EDGE_KINDS))
+    thread_link.add_argument("--note")
+    thread_link.add_argument("--json", action="store_true")
+    thread_link.add_argument("--repo")
+    thread_link.set_defaults(fn=cmd_thread)
+    thread_unlink = thread_sub.add_parser("unlink", help="remove a verified link from a thread")
+    thread_unlink.add_argument("id")
+    thread_unlink.add_argument("source")
+    thread_unlink.add_argument("target")
+    thread_unlink.add_argument("--kind", default="derived_from", choices=sorted(_GRAPH_EDGE_KINDS))
+    thread_unlink.add_argument("--json", action="store_true")
+    thread_unlink.add_argument("--repo")
+    thread_unlink.set_defaults(fn=cmd_thread)
+    thread_remove = thread_sub.add_parser("remove", help="delete a curated thread")
+    thread_remove.add_argument("id")
+    thread_remove.add_argument("--json", action="store_true")
+    thread_remove.set_defaults(fn=cmd_thread)
 
     back = sub.add_parser("backfill-evidence", help="add Evidence anchors to learnings entries")
     back.add_argument("--dry-run", action="store_true")

@@ -144,6 +144,122 @@ run graph > "$T/out" 2>&1
 check_rc 0 $? "graph text output succeeds"
 grep -q 'gap  learning  No evidence yet' "$T/out" && ok "text output names the gap" || bad "no gap line"
 
+printf '\n== trace and curated threads ==\n'
+setup
+mkdir -p "$T/mem/principles"
+cat > "$T/repo/docs/learnings/2026-12-09-gap-closed.md" <<'EOF'
+# Gap closed by curation
+
+## Symptom
+
+A learning with no anchor, linked to a candidate that has one.
+EOF
+cat > "$T/repo/docs/learnings/2026-12-09-traced.md" <<'EOF'
+# Traced learning
+
+## Symptom
+
+A learning with its own anchor.
+
+## Evidence
+
+- `session://pi/sess-trace#turn-7`
+EOF
+cat > "$T/repo/docs/learnings/2026-12-09-sibling.md" <<'EOF'
+# Sibling learning
+
+## Symptom
+
+Another learning that shares the same session.
+
+## Evidence
+
+- `session://pi/sess-trace#turn-9`
+EOF
+printf -- '- [2026-12-09 10:00] note — candidate with evidence — session://omp/sess-trace#turn-2\n' \
+    >> "$T/mem/inbox.md"
+run trace "Traced learning" --json > "$T/out" 2>&1
+check_rc 0 $? "trace --json succeeds"
+jq -e '.target_id == "learning:2026-12-09-traced" and (.paths | length) >= 1' "$T/out" > /dev/null \
+    && ok "trace resolves a title and returns a path" || bad "bad trace: $(cat "$T/out")"
+run trace "Gap closed by curation" --json > "$T/out" 2>&1
+jq -e '.nodes[] | select(.id == "learning:2026-12-09-gap-closed") | .is_gap == true' "$T/out" > /dev/null \
+    && ok "trace carries the graph's honest gap state" || bad "gap missing from trace"
+run trace "Traced learning" --json > "$T/out" 2>&1
+jq -e '.nodes[] | select(.id == "learning:2026-12-09-sibling")' "$T/out" > /dev/null \
+    && bad "trace crossed a shared session into an unrelated sibling" \
+    || ok "trace does not cross a shared session into unrelated siblings"
+
+run thread save "Gap closed by curation" --id close-the-gap \
+    --title "Close the gap" --note "The candidate is the missing origin." --json > "$T/out" 2>&1
+check_rc 0 $? "thread save succeeds"
+jq -e '.id == "close-the-gap" and .root == "learning:2026-12-09-gap-closed"' "$T/out" > /dev/null \
+    && ok "thread stores its root" || bad "bad thread: $(cat "$T/out")"
+[ -f "$T/mem/threads/close-the-gap.md" ] && ok "thread is plain Markdown" || bad "no thread file"
+grep -q '## Why' "$T/mem/threads/close-the-gap.md" && ok "thread records the note" || bad "no note section"
+
+cand="$(run graph --json | jq -r '.nodes[] | select(.kind == "candidate") | .id' | head -1)"
+run thread link close-the-gap "learning:2026-12-09-gap-closed" "$cand" \
+    --kind derived_from --note "reviewed" --json > "$T/out" 2>&1
+check_rc 0 $? "thread link succeeds"
+run thread list --json > "$T/out" 2>&1
+jq -e '.threads[] | select(.id == "close-the-gap") | .links[0].target == "'"$cand"'"' "$T/out" > /dev/null \
+    && ok "thread list carries the curated link" || bad "link missing: $(cat "$T/out")"
+
+run graph --json > "$T/out" 2>&1
+jq -e '.nodes[] | select(.id == "learning:2026-12-09-gap-closed") | .is_gap == false' "$T/out" > /dev/null \
+    && ok "a curated link closes the audit gap" || bad "gap not closed: $(cat "$T/out")"
+jq -e '.edges[] | select(.source == "learning:2026-12-09-gap-closed" and .curated == true) | .evidence' "$T/out" > /dev/null \
+    && ok "curated edge keeps its thread evidence" || bad "curated edge missing"
+
+run trace "learning:2026-12-09-gap-closed" --json > "$T/out" 2>&1
+check_rc 0 $? "trace accepts a node id"
+jq -e '.paths[] | length >= 3' "$T/out" > /dev/null \
+    && ok "trace follows the curated link to evidence" || bad "no curated path: $(cat "$T/out")"
+
+run thread unlink close-the-gap "learning:2026-12-09-gap-closed" "$cand" --kind derived_from > "$T/out" 2>&1
+check_rc 0 $? "thread unlink succeeds"
+run graph --json > "$T/out" 2>&1
+jq -e '.nodes[] | select(.id == "learning:2026-12-09-gap-closed") | .is_gap == true' "$T/out" > /dev/null \
+    && ok "removing the link reopens the gap" || bad "gap did not reopen"
+run thread remove close-the-gap > "$T/out" 2>&1
+check_rc 0 $? "thread remove succeeds"
+[ ! -f "$T/mem/threads/close-the-gap.md" ] && ok "thread file is gone" || bad "thread file remains"
+
+printf '\n== threads: notes, ambiguity, and per-root isolation ==\n'
+setup
+mkdir -p "$T/repoB/docs/learnings"
+for root in "$T/repo" "$T/repoB"; do
+    printf '# Shared\n\n## Symptom\n\nNo anchor.\n' > "$root/docs/learnings/2026-12-09-shared.md"
+    printf '# Anchored\n\n## Symptom\n\nHas an anchor.\n\n## Evidence\n\n- `session://pi/aaa#turn-1`\n'         > "$root/docs/learnings/2026-12-09-anchored.md"
+done
+printf '# Direct\n\n## Symptom\n\nDirect session evidence.\n\n## Evidence\n\n- `session://pi/aaa`\n' \
+    > "$T/repo/docs/learnings/2026-12-09-direct.md"
+printf -- '- [2026-12-09 10:00] note — one — session://pi/aaa#turn-1\n' >> "$T/mem/inbox.md"
+printf -- '- [2026-12-09 11:00] note — two — session://pi/aaa#turn-2\n' >> "$T/mem/inbox.md"
+run trace "inbox.md · 2026-12-09" --json > "$T/out" 2>&1
+check_rc 1 $? "a shared exact anchor is ambiguous"
+grep -q 'ambiguous' "$T/out" && ok "ambiguity names the target" || bad "no ambiguity message"
+
+note=$'line one\n\n## Not a section\nline two'
+run thread save "learning:2026-12-09-shared" --repo "$T/repo" --id isolated --title "Isolated" --note "$note" --json > "$T/out" 2>&1
+check_rc 0 $? "thread with a heading in its note saves"
+jq -r '.note' "$T/out" | grep -q 'Not a section' && ok "note heading survives the round trip" \
+    || bad "note heading was truncated: $(jq -r '.note' "$T/out")"
+run thread link isolated "learning:2026-12-09-shared" "session:pi/aaa" --repo "$T/repo" > "$T/out" 2>&1
+check_rc 0 $? "thread link against repo A succeeds"
+run thread link isolated "learning:2026-12-09-direct" "session:pi/aaa" --repo "$T/repo" > "$T/out" 2>&1
+check_rc 0 $? "thread link can upgrade an automatic edge"
+run graph --repo "$T/repo" --json > "$T/out" 2>&1
+jq -e '.nodes[] | select(.id == "learning:2026-12-09-shared") | .is_gap == false' "$T/out" > /dev/null \
+    && ok "repo A's curation closes repo A's gap" || bad "repo A gap stayed open"
+jq -e '.edges[] | select(.source == "learning:2026-12-09-direct" and .target == "session:pi/aaa" and .kind == "derived_from") | .curated == true' "$T/out" > /dev/null \
+    && ok "a curated duplicate is marked curated" || bad "curated duplicate lost its flag"
+run graph --repo "$T/repoB" --json > "$T/out" 2>&1
+jq -e '.nodes[] | select(.id == "learning:2026-12-09-shared") | .is_gap == true' "$T/out" > /dev/null \
+    && ok "repo B's identical node is not certified by repo A's thread" \
+    || bad "repo A's thread leaked into repo B"
+
 printf '\n== learn: refuses outside a repo, accepts --repo ==\n'
 setup
 ( cd /tmp && MEMORY_DIR="$T/mem" "$MEM" learn nope --title t --symptom s --cause c --fix f ) > "$T/out" 2>&1
