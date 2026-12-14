@@ -11,7 +11,7 @@
     },
     {
       "input": "pi",
-      "url": "git+https://github.com/earendil-works/pi?rev=867444aa64f64a5dd69efe74a620530fa5fd37ea",
+      "url": "git+https://github.com/earendil-works/pi?rev=23b38e60d3506a7fefc2b31db65e680f4d7a8350",
       "pnames": [
         "pi"
       ],

@@ -27,16 +27,16 @@
 # (The V1 pin — CLI sha256-xACi+MirfplHin9N0aRmtXvzOIjlINhcVXgKVGTEtok= — stays
 # in git history; do not delete it from history as the escape hatch.)
 nixpkgs: final: prev: let
-  cliVersion = "2.4.5";
-  cliHash = "sha256-bTV0NHsFYW2sppFT6jsOVxiTRmWCvmDCn1DnplG8B5o=";
+  cliVersion = "2.5.1";
+  cliHash = "sha256-/sa675IrN84Ob5uLwB+hWnRQkaxMp4DS7d4ZFzBw6kc=";
 
   # No npm package exists for the desktop app, so it comes from the release zip.
   # V2 only started shipping Electron assets at v2.2.5 (298 MB zip, 756 MB
   # unpacked). update.sh bumps this pin from the same tag and cross-checks the
   # download against the release's SHA256SUMS; if a tag ships no desktop asset
   # it leaves the pin alone with a warning rather than aiming the URL at a 404.
-  desktopVersion = "2.4.5";
-  desktopHash = "sha256-2Bs/yApqojwBSi3dnRfgDgMfnEw7e3cZH/DLjZgaRe0=";
+  desktopVersion = "2.5.1";
+  desktopHash = "sha256-l5dgE7cYWsEP99MJWx64hyLZacYXf1XEKJGHbaCXs9I=";
 
   basePkgs = import nixpkgs {
     system = "aarch64-darwin";
