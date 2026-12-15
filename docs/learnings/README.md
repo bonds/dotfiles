@@ -109,3 +109,4 @@ lesson that was true once is still a lesson about why it changed.
 - [2026-12-06 — fish and bash completion scripts fail in ways only an interactive shell shows](2026-12-06-completion-scripts-quote-and-test-interactively.md)
 - [2026-12-14 — DeepSeek Harness refuses every nixpkgs node; the nodejs.org tarball boots](2026-12-14-dsh-needs-the-nodejs-org-tarball.md)
 - [2026-12-14 — dsh's Settings UI writes the same cordis.patch.yml a nix symlink would freeze](2026-12-14-dsh-patch-is-the-read-only-seam.md)
+- [2026-12-14 — dsh has no TUI app; the terminal UI is a third-party plugin, and only one works on rc.2](2026-12-14-dsh-tui-is-a-third-party-plugin.md)
