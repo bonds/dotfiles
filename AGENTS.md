@@ -77,9 +77,9 @@ a skill in the same edit.** `mem doctor` reports the always-loaded budget.
 - **Write multi-line code to a file, not inline** — `python3 -c`, SQL in a shell
   string and nested heredocs fail on an empty or misquoted variable. Assert a
   value is non-empty before it lands in generated code.
-- **A negative result is not proof.** Empty `rg`/`grep`/`sqlite3` output means
-  the tool found nothing it could see: confirm it can read the file, and read a
-  store's source before designing around its schema.
+- **Tool calls:** paths absolute — a relative one resolves against the session
+  cwd, not the directory you `cd` into; `~/tmp` is a scratch dir, not a repo;
+  `edit` needs a unique `oldText` that differs from `newText`.
 
 ## Where tracked files are edited
 

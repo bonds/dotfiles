@@ -245,7 +245,8 @@ memory (pi's inbox, hermes' `MEMORY.md`, osaurus' own store) — each is invisib
 to the others, so the same mistake is re-learned in every harness. Cost:
 osaurus only participates through `~/AGENTS.md` and `mem` in its sandbox (it has
 no hooks), and hermes does not read `AGENTS.md` at all, so its context comes
-from the `memory` skill.
+from the `memory` skill. Its shell completions ship for fish and bash only:
+zsh and nushell were declined as unused (`mem completions fish|bash`).
 
 **Lessons are recorded where they were learned** (`docs/learnings/` per repo,
 the shared inbox for tool failures) rather than only in chat. A lesson

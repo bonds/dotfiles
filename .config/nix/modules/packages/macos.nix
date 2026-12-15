@@ -70,6 +70,7 @@ in {
     (python3.withPackages (p:
       with p; [
         python-kasa # control TP-Link smart home devices
+        pillow # image processing for screenshots; the system python3 has no third-party modules otherwise
       ]))
     rage # encryption tool (age alternative)
     rustup # rust installer

@@ -350,6 +350,11 @@ gets promoted to a rule nobody needs in context, and a conduct rule filed in
 `docs/learnings/` is never read again. When in doubt ask: *would a future
 session need this in order to behave, or in order to know a fact?*
 
+**An empty result is not proof.** Empty `rg`/`grep`/`sqlite3` output means
+the tool found nothing it could *see*: confirm it can read the file, and read a
+store's source before designing around its schema. A missing `NIX_PATH`, a stale
+`archive.db` and a redaction pattern all look like "no matches".
+
 ## The ladder
 
 Capture is cheap and unconditional; promotion is where the work is. A candidate
