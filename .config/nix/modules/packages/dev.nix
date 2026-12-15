@@ -9,6 +9,7 @@
       ast-grep # AST-aware code search and rewrite (for oh-my-openagent)
       (pkgs.writeShellScriptBin "ast" "exec ${pkgs.ast-grep}/bin/ast-grep \"$@\"") # ast alias for oh-my-openagent
       (pkgs.callPackage ../../pkgs/swival {}) # coding agent for local/small models (swival.dev)
+      (pkgs.callPackage ../../pkgs/dsh {}) # DeepSeek Harness (dsh) — DeepSeek's agent harness
       atuin # synced shell history database
       deadnix # find dead Nix code (unused lets, args, etc.)
       gh # GitHub CLI
