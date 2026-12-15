@@ -235,6 +235,7 @@ in {
         ../../modules/home/base.nix
         ../../modules/home/crush.nix
         ../../modules/home/direnv.nix
+        ../../modules/home/dsh.nix
         ../../modules/home/halloy.nix
         ../../modules/home/hermes-desktop-app.nix
         ../../modules/home/hermes.nix
