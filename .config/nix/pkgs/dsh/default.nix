@@ -42,12 +42,12 @@
 # `llm-pi-ai` entry here to hand control back to the UI.
 let
   nodeVersion = "24.22.3";
-  # rc.1, not rc.2: the only working TUI app plugin (third-party
-  # `@deepseek-harness-tui/dsh-tui@0.21.2`) declares `0.3.0-rc.1` as its newest
-  # supported engine. On rc.2 it installs only behind an exact-version
-  # exemption and warns on every boot. Bump this when that plugin's range
-  # reaches a newer release.
-  dshVersion = "0.3.0-rc.1";
+  # Paired with `@deepseek-harness-tui/dsh-tui` 0.21.3, the TUI app plugin in
+  # `~/.dsh/profiles/tui` (dsh ships no TUI of its own). 0.21.3 added
+  # `0.3.0-rc.2` to its declared engine range; earlier builds stop at rc.1 and
+  # need an exact-version exemption plus a warning on every boot. Move these
+  # two together, not one at a time.
+  dshVersion = "0.3.0-rc.2";
   pkg = "@deepseek-ai/dsh@${dshVersion}";
 
   officialNode = stdenv.mkDerivation {
