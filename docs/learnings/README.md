@@ -108,3 +108,4 @@ lesson that was true once is still a lesson about why it changed.
 - [2026-12-06 — nr-guard skipped the whole apply when one tracked path held a local edit, so ~/bin/mem went stale](2026-12-06-nr-guard-apply-all-or-nothing-freezes-every-path.md)
 - [2026-12-06 — fish and bash completion scripts fail in ways only an interactive shell shows](2026-12-06-completion-scripts-quote-and-test-interactively.md)
 - [2026-12-14 — DeepSeek Harness refuses every nixpkgs node; the nodejs.org tarball boots](2026-12-14-dsh-needs-the-nodejs-org-tarball.md)
+- [2026-12-14 — dsh's Settings UI writes the same cordis.patch.yml a nix symlink would freeze](2026-12-14-dsh-patch-is-the-read-only-seam.md)

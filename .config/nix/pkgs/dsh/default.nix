@@ -3,12 +3,14 @@
   stdenv,
   fetchurl,
   writeShellScriptBin,
+  formats,
   nodejs_26,
   pnpm,
 }:
 # DeepSeek Harness (`dsh`) — DeepSeek's "everything is a plugin" agent harness
-# (github.com/deepseek-ai/deepseek-harness). Web UI, TUI and headless profiles;
-# config lives under $DSH_HOME (~/.dsh) and is edited through the UI, not here.
+# (github.com/deepseek-ai/deepseek-harness). Config lives under $DSH_HOME
+# (~/.dsh); the model provider is declared here and passed in as an overlay, so
+# Deep Infra works without ever opening Settings.
 #
 # WHY A WRAPPER AND NOT buildNpmPackage. dsh ships as an npm package with ~98
 # dependencies resolved by pnpm, and its published tarball carries no lockfile,
@@ -30,9 +32,18 @@
 # WHY dontStrip/dontFixup. arm64 macOS refuses to exec a binary whose code
 # signature no longer matches its bytes (SIGKILL, "Killed: 9"), and `strip`
 # rewrites them. Node's binaries are signed upstream; leave them alone.
+#
+# WHY --patch AND NOT ~/.dsh/profiles/web/cordis.patch.yml. That file is what
+# Settings → Models writes, so a read-only home.file symlink would break the UI.
+# `--patch` is a second overlay applied after the profile layer, which nix can
+# own outright. One consequence, by design: a Cordis config override replaces
+# the whole entry config for that plugin id, so this file owns `llm-pi-ai`
+# completely and the UI's model page no longer adds providers. Delete the
+# `llm-pi-ai` entry here to hand control back to the UI.
 let
   nodeVersion = "24.22.3";
   dshVersion = "0.3.0-rc.2";
+  pkg = "@deepseek-ai/dsh@${dshVersion}";
 
   officialNode = stdenv.mkDerivation {
     pname = "nodejs-official";
@@ -56,9 +67,59 @@ let
     if stdenv.hostPlatform.isDarwin
     then officialNode
     else nodejs_26;
+
+  # The provider block pi and OMP already share (lib/deepinfra-models.nix), so
+  # models and endpoints cannot drift between the three harnesses. dsh's pi-ai
+  # route takes the same field names EXCEPT: the endpoint is `baseURL` (not
+  # `baseUrl`), the credential is an environment-variable NAME (`apiKeyEnv`),
+  # and a model has no `cost` field — dsh reports no per-turn price.
+  deepinfra = import ../../lib/deepinfra-models.nix;
+
+  patch = (formats.yaml {}).generate "dsh-patch.yml" [
+    {
+      id = "llm-pi-ai";
+      config.providers.deepinfra = {
+        apiKeyEnv = "DEEPINFRA_API_KEY";
+        displayName = deepinfra.name;
+        inherit (deepinfra) api;
+        baseURL = deepinfra.baseUrl;
+        models =
+          map (m: {
+            inherit (m) id name contextWindow maxTokens;
+            inherit (m) input;
+          })
+          deepinfra.models;
+      };
+    }
+    {
+      id = "agent-default-model";
+      config = {
+        provider = "deepinfra";
+        model = "deepseek-ai/DeepSeek-V4.1-Flash-1017";
+      };
+    }
+  ];
 in
   writeShellScriptBin "dsh" ''
+    # Deep Infra key: the same agenix secret pi and hermes read, resolved at run
+    # time. Only the reference is in the (public) repo.
+    if [ -r /run/agenix/hermes-deepinfra ]; then
+      DEEPINFRA_API_KEY="$(sed -n 's/^DEEPINFRA_API_KEY=//p' /run/agenix/hermes-deepinfra)"
+      export DEEPINFRA_API_KEY
+    fi
+
     # pnpm is only needed by `dsh plugin ... add`, which shells out to it.
     export PATH="${node}/bin:${pnpm}/bin:$PATH"
-    exec ${node}/bin/npx -y '@deepseek-ai/dsh@${dshVersion}' "$@"
+
+    # `web` when no profile is named. Launcher flags (`--version`, `--help`) and
+    # the `plugin` subcommand are not profiles and must not receive --patch.
+    if [ $# -eq 0 ]; then
+      set -- web
+    fi
+    case "$1" in
+      -*) exec ${node}/bin/npx -y '${pkg}' "$@" ;;
+      plugin) exec ${node}/bin/npx -y '${pkg}' "$@" ;;
+    esac
+
+    exec ${node}/bin/npx -y '${pkg}' --profile "$1" --patch ${patch} "''${@:2}"
   ''
