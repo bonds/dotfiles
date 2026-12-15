@@ -27,7 +27,7 @@ you know why.
 | `DECISIONS.md` | why the deliberate oddities are deliberate |
 
 Config that home-manager *generates* (`tmux`, `ghostty`, `halloy`,
-`what-changed`, `reel-summarize`, `sleepwatcher`, `direnv`) is a symlink into
+`what-changed`, `reel-summarize`, `direnv`) is a symlink into
 `/nix/store`. Edit the module in `.config/nix/modules/home/`, not the file that
 appears in `$HOME` — `readlink -f` tells you which you are looking at.
 

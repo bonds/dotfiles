@@ -138,10 +138,10 @@ in {
     fi
 
     # 'Extra Space' is a removable data/backup volume: keep Spotlight off it.
-    # mds is a classic Disk Arbitration dissenter, so indexing it can block the
-    # sleepwatcher sleep hook's unmount (see modules/home/sleepwatcher), and it
-    # is pointless I/O on a drive that gets unplugged. Guarded and idempotent:
-    # it only touches the volume while that volume is actually mounted.
+    # mds is a classic Disk Arbitration dissenter, so indexing it can block an
+    # unmount, and it is pointless I/O on a drive that gets unplugged. Guarded
+    # and idempotent: it only touches the volume while that volume is actually
+    # mounted.
     if [ -d "/Volumes/Extra Space" ] &&
       /sbin/mount | /usr/bin/grep -qF " on /Volumes/Extra Space ("; then
       /usr/bin/mdutil -i off "/Volumes/Extra Space" >/dev/null 2>&1 || true
@@ -248,7 +248,6 @@ in {
         ../../modules/home/orca.nix
         ../../modules/home/polyptych.nix
         ../../modules/home/reel-summarize.nix
-        ../../modules/home/sleepwatcher.nix
         inputs.hermes-agent.homeManagerModules.default
       ];
 

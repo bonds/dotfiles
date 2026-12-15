@@ -97,30 +97,6 @@ in {
         StandardErrorPath = "${userHome}/Library/Logs/photos-backup.err.log";
       };
     };
-    # SleepWatcher — eject the 'Extra Space' volume when the display sleeps
-    # (lid close / idle display sleep), force-eject on system sleep as a
-    # backstop, and remount only when the *display* wakes (never on a
-    # maintenance/dark wake). See ~/.config/sleepwatcher/{display-sleep,sleep,wake}.sh
-    # and docs/learnings/2026-11-15-sleepwatcher-display-sleep-hooks.md. Uses
-    # RunAtLoad + KeepAlive so the agent persists as a login user agent.
-    sleepwatcher = {
-      serviceConfig = {
-        ProgramArguments = [
-          "${pkgs.sleepwatcher}/bin/sleepwatcher"
-          "-V"
-          "-S"
-          "${userHome}/.config/sleepwatcher/display-sleep.sh"
-          "-s"
-          "${userHome}/.config/sleepwatcher/sleep.sh"
-          "-W"
-          "${userHome}/.config/sleepwatcher/wake.sh"
-        ];
-        RunAtLoad = true;
-        KeepAlive = true;
-        StandardOutPath = "${userHome}/Library/Logs/sleepwatcher.out.log";
-        StandardErrorPath = "${userHome}/Library/Logs/sleepwatcher.err.log";
-      };
-    };
   };
 
   # launchd's bootout→bootstrap race, seen on the syncthing agent. That agent
