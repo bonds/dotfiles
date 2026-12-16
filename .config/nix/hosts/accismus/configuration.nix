@@ -18,11 +18,17 @@ in {
   # Login Items lists as "sh"; run the binaries directly instead.
   launchd.user.agents.vuserver = {
     command = lib.mkForce "";
-    serviceConfig.ProgramArguments = lib.mkForce ["${vuserver}/bin/vuserver"];
+    serviceConfig.ProgramArguments = lib.mkForce [
+      "${pkgs.vuserver-app}/Applications/VU Server.app/Contents/MacOS/VUServer"
+      "${vuserver}/bin/vuserver"
+    ];
   };
   launchd.user.agents.vuclient = {
     command = lib.mkForce "";
-    serviceConfig.ProgramArguments = lib.mkForce ["${vuclient}/bin/vuclient"];
+    serviceConfig.ProgramArguments = lib.mkForce [
+      "${pkgs.vuclient-app}/Applications/VU Client.app/Contents/MacOS/VUClient"
+      "${vuclient}/bin/vuclient"
+    ];
   };
 
   security.pam.services.sudo_local.touchIdAuth = true;

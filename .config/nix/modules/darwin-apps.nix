@@ -133,64 +133,95 @@
   # what shows up as "sh" in Login Items.  A script at /usr/local/libexec
   # keeps the wait4path logic but makes Background Task Management name the
   # job after the script instead of "sh".
+  # Only the keychain-unlock pipeline still needs a shell script; every other
+  # daemon points the launcher app straight at its store-path binary (the
+  # launcher's own wait-for-target loop replaces /bin/wait4path).
   helperScripts = {
-    nix-activate-system = pkgs.writeScript "nix-activate-system" ''
-      #!/bin/sh
-      /bin/wait4path /nix/store && exec ${activateSystemScript}
-    '';
-    nix-activate-agenix = pkgs.writeScript "nix-activate-agenix" ''
-      #!/bin/sh
-      /bin/wait4path /nix/store && exec ${activateAgenixScript}
-    '';
-    nix-daemon = pkgs.writeScript "nix-daemon" ''
-      #!/bin/sh
-      /bin/wait4path /nix/store && exec ${config.nix.package}/bin/nix-daemon
-    '';
-    nix-gc = pkgs.writeScript "nix-gc" ''
-      #!/bin/sh
-      /bin/wait4path /nix/store && exec ${config.nix.package}/bin/nix-collect-garbage ${config.nix.gc.options}
-    '';
     nix-store-unlock = pkgs.writeScript "nix-store-unlock" ''
       #!/bin/sh
       /usr/bin/security find-generic-password -a "Nix Store" -s "Nix Store" -w \
         | /usr/sbin/diskutil apfs unlockVolume "Nix Store" -mountpoint "/nix" -stdinpassphrase
     '';
-    nix-lix-hook = pkgs.writeScript "nix-lix-hook" ''
-      #!/bin/sh
-      /bin/wait4path /nix/lix-installer && exec /nix/lix-installer repair
-    '';
   };
   helperDir = "/usr/local/libexec";
+  # System daemons must run before /nix is mounted, so their launcher apps live
+  # outside the nix store (installed by activation; not an Applications dir, so
+  # writing them triggers no App Management prompt).
+  servicesDir = "/usr/local/libexec/NixServices";
+  systemApps = {
+    "Nix Daemon.app" = pkgs.nix-daemon-app;
+    "Nix GC.app" = pkgs.nix-gc-app;
+    "Nix Activate.app" = pkgs.nix-activate-system-app;
+    "Nix Secrets.app" = pkgs.nix-activate-agenix-app;
+    "Nix Store Unlock.app" = pkgs.nix-store-unlock-app;
+    "Lix Hook.app" = pkgs.nix-lix-hook-app;
+  };
+  gcOptions = lib.optionals (config.nix.gc.options != "") (lib.filter (s: s != "") (lib.splitString " " config.nix.gc.options));
 in {
-  # --- system daemons: no /bin/sh wrapper ------------------------------------
+  # --- system daemons: launcher apps, no /bin/sh wrapper ----------------------
   launchd.daemons.nix-daemon = {
     command = lib.mkForce "";
-    serviceConfig.ProgramArguments = lib.mkForce ["${helperDir}/nix-daemon"];
+    serviceConfig.ProgramArguments = lib.mkForce [
+      "${servicesDir}/Nix Daemon.app/Contents/MacOS/NixDaemon"
+      "${config.nix.package}/bin/nix-daemon"
+    ];
   };
   launchd.daemons.nix-gc = {
     command = lib.mkForce "";
-    serviceConfig.ProgramArguments = lib.mkForce ["${helperDir}/nix-gc"];
+    serviceConfig.ProgramArguments = lib.mkForce (
+      [
+        "${servicesDir}/Nix GC.app/Contents/MacOS/NixGC"
+        "${config.nix.package}/bin/nix-collect-garbage"
+      ]
+      ++ gcOptions
+    );
   };
   launchd.daemons.activate-system = {
-    serviceConfig.ProgramArguments = lib.mkForce ["${helperDir}/nix-activate-system"];
+    serviceConfig.ProgramArguments = lib.mkForce [
+      "${servicesDir}/Nix Activate.app/Contents/MacOS/NixActivate"
+      "${activateSystemScript}"
+    ];
   };
   launchd.daemons.activate-agenix = {
-    serviceConfig.ProgramArguments = lib.mkForce ["${helperDir}/nix-activate-agenix"];
+    serviceConfig.ProgramArguments = lib.mkForce [
+      "${servicesDir}/Nix Secrets.app/Contents/MacOS/NixSecrets"
+      "${activateAgenixScript}"
+    ];
   };
 
-  # Install the helpers before the launchd activation section (extraActivation
-  # runs before launchd in activation-scripts.nix) and rewrite the two
-  # installer-owned daemons (darwin-store, lix nix-hook) that nix-darwin does
-  # not manage.
+  # Install the helpers and launcher apps before the launchd activation section
+  # (extraActivation runs before launchd in activation-scripts.nix) and rewrite
+  # the two installer-owned daemons (darwin-store, lix nix-hook) that nix-darwin
+  # does not manage.
   system.activationScripts.extraActivation.text = lib.mkAfter ''
-    mkdir -p ${helperDir}
+    mkdir -p ${helperDir} ${servicesDir}
     ${lib.concatStringsSep "\n" (lib.mapAttrsToList (name: script: ''
         install -m755 ${script} ${helperDir}/${name}
       '')
       helperScripts)}
+    ${lib.concatStringsSep "\n" (lib.mapAttrsToList (name: app: ''
+        target=${servicesDir}/"${name}"
+        if [ -e "$target" ]; then
+          /bin/chmod -R u+w "$target" || true
+          /bin/rm -rf "$target" || true
+        fi
+        /usr/bin/ditto "${app}/Applications/${name}" "$target"
+      '')
+      systemApps)}
   '';
 
   system.activationScripts.postActivation.text = lib.mkAfter ''
+    # nix-darwin does not delete LaunchAgents removed from the config; drop the
+    # old mem-nightly/mem-recheck plists now that they share one mem agent.
+    scott_uid=$(id -u -- scott)
+    for stale in org.nixos.mem-nightly org.nixos.mem-recheck; do
+      if [ -f "${userHome}/Library/LaunchAgents/$stale.plist" ]; then
+        launchctl asuser "$scott_uid" sudo --user=scott -- \
+          launchctl unload "${userHome}/Library/LaunchAgents/$stale.plist" 2>/dev/null || true
+        sudo --user=scott -- rm -f "${userHome}/Library/LaunchAgents/$stale.plist" || true
+      fi
+    done
+
     # The installer-created daemons are not managed by nix-darwin's launchd
     # module; rewrite their ProgramArguments so Login Items names them instead
     # of "sh".  Effective on next boot.
@@ -199,7 +230,9 @@ in {
         /Library/LaunchDaemons/org.nixos.darwin-store.plist >/dev/null 2>&1 || true
       /usr/libexec/PlistBuddy -c "Add :ProgramArguments array" \
         /Library/LaunchDaemons/org.nixos.darwin-store.plist >/dev/null 2>&1 || true
-      /usr/libexec/PlistBuddy -c "Add :ProgramArguments:0 string ${helperDir}/nix-store-unlock" \
+      /usr/libexec/PlistBuddy -c "Add :ProgramArguments:0 string ${servicesDir}/Nix Store Unlock.app/Contents/MacOS/NixStoreUnlock" \
+        /Library/LaunchDaemons/org.nixos.darwin-store.plist >/dev/null 2>&1 || true
+      /usr/libexec/PlistBuddy -c "Add :ProgramArguments:1 string ${helperDir}/nix-store-unlock" \
         /Library/LaunchDaemons/org.nixos.darwin-store.plist >/dev/null 2>&1 || true
     fi
     if [ -f /Library/LaunchDaemons/systems.lix.nix-installer.nix-hook.plist ]; then
@@ -207,7 +240,11 @@ in {
         /Library/LaunchDaemons/systems.lix.nix-installer.nix-hook.plist >/dev/null 2>&1 || true
       /usr/libexec/PlistBuddy -c "Add :ProgramArguments array" \
         /Library/LaunchDaemons/systems.lix.nix-installer.nix-hook.plist >/dev/null 2>&1 || true
-      /usr/libexec/PlistBuddy -c "Add :ProgramArguments:0 string ${helperDir}/nix-lix-hook" \
+      /usr/libexec/PlistBuddy -c "Add :ProgramArguments:0 string ${servicesDir}/Lix Hook.app/Contents/MacOS/LixHook" \
+        /Library/LaunchDaemons/systems.lix.nix-installer.nix-hook.plist >/dev/null 2>&1 || true
+      /usr/libexec/PlistBuddy -c "Add :ProgramArguments:1 string /nix/lix-installer" \
+        /Library/LaunchDaemons/systems.lix.nix-installer.nix-hook.plist >/dev/null 2>&1 || true
+      /usr/libexec/PlistBuddy -c "Add :ProgramArguments:2 string repair" \
         /Library/LaunchDaemons/systems.lix.nix-installer.nix-hook.plist >/dev/null 2>&1 || true
     fi
   '';
@@ -218,7 +255,7 @@ in {
       serviceConfig = {
         Label = "org.nixos.syncthing";
         ProgramArguments = [
-          "${pkgs.syncthing-app}/Applications/Syncthing.app/Contents/MacOS/launcher"
+          "${pkgs.syncthing-app}/Applications/Syncthing.app/Contents/MacOS/Syncthing"
           "${syncthingRun}"
           "${syncthingWrapper}"
           "${syncthingMerge}"
@@ -236,7 +273,7 @@ in {
     hermes-backend = {
       serviceConfig = {
         Label = "org.nixos.hermes-backend";
-        ProgramArguments = hm.launchd.agents.hermes-backend.config.ProgramArguments;
+        ProgramArguments = ["${pkgs.hermes-backend-app}/Applications/Hermes Backend.app/Contents/MacOS/HermesBackend"] ++ hm.launchd.agents.hermes-backend.config.ProgramArguments;
         EnvironmentVariables = hm.launchd.agents.hermes-backend.config.EnvironmentVariables;
         KeepAlive = true;
         RunAtLoad = true;
@@ -252,7 +289,7 @@ in {
       serviceConfig = {
         Label = "org.nixos.nix-apps-sync";
         ProgramArguments = [
-          "${syncApp}/Applications/Nix Apps.app/Contents/MacOS/launcher"
+          "${syncApp}/Applications/Nix Apps.app/Contents/MacOS/NixApps"
           "${syncScript}"
           "${appsEnv}"
           "${syncApp}/Applications/Nix Apps.app"

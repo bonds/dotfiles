@@ -8,6 +8,7 @@
   lib,
   name,
   bundleId,
+  execName ? lib.replaceStrings [" "] [""] name,
   displayName ? name,
   version ? "1.0",
   icon ? null,
@@ -31,7 +32,7 @@ mkDarwinPackage {
     SDKROOT="/Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk"
     [ -d "$SDKROOT" ] || SDKROOT="$(/usr/bin/xcrun --sdk macosx --show-sdk-path 2>/dev/null)"
     "$TOOLCHAIN/usr/bin/clang" -isysroot "$SDKROOT" -O2 \
-      -o "$APP/Contents/MacOS/launcher" "$src/launcher.c"
+      -o "$APP/Contents/MacOS/${execName}" "$src/launcher.c"
     ${lib.optionalString (icon != null) ''
       cp "${icon}" "$APP/Contents/Resources/icon.icns"
     ''}
@@ -42,7 +43,7 @@ mkDarwinPackage {
     <plist version="1.0">
     <dict>
       <key>CFBundleDisplayName</key><string>${displayName}</string>
-      <key>CFBundleExecutable</key><string>launcher</string>
+      <key>CFBundleExecutable</key><string>${execName}</string>
       <key>CFBundleIdentifier</key><string>${bundleId}</string>
       <key>CFBundleName</key><string>${displayName}</string>
       ${lib.optionalString (icon != null) ''

@@ -22,10 +22,81 @@ in [
       raven = final.callPackage ../../pkgs/raven {};
     };
   })
-  (final: _prev: {
+  (final: _prev: let
+    inherit (final) lib;
+    mk = args:
+      import ../../lib/mkLauncherApp.nix ({
+          inherit (final) mkDarwinPackage;
+          inherit lib;
+        }
+        // args);
+    icons = ../../modules/overlays/icons;
+  in {
     # Signed .app launcher for the Syncthing launchd agent: gives TCC and Login
     # Items a stable "Syncthing" identity instead of nix bash / sh.
     syncthing-app = final.callPackage ../../pkgs/syncthing-app {};
+    # Signed launcher apps for the remaining launchd jobs so Login Items shows
+    # a named app with a proper icon instead of a generic executable/script.
+    mem-app = mk {
+      name = "Mem";
+      bundleId = "org.ggr.mem";
+      icon = icons + "/mem-icon.icns";
+    };
+    photos-backup-app = mk {
+      name = "Photos Backup";
+      bundleId = "org.ggr.photos-backup";
+      icon = icons + "/photos-backup-icon.icns";
+    };
+    prune-generations-app = mk {
+      name = "Prune Generations";
+      bundleId = "org.ggr.prune-generations";
+      icon = icons + "/prune-icon.icns";
+    };
+    hermes-backend-app = mk {
+      name = "Hermes Backend";
+      bundleId = "org.ggr.hermes-backend";
+      icon = ../../modules/overlays/hermes-icon.icns;
+    };
+    vuclient-app = mk {
+      name = "VU Client";
+      bundleId = "org.ggr.vuclient";
+      icon = icons + "/vu-icon.icns";
+    };
+    vuserver-app = mk {
+      name = "VU Server";
+      bundleId = "org.ggr.vuserver";
+      icon = icons + "/vu-icon.icns";
+    };
+    nix-daemon-app = mk {
+      name = "Nix Daemon";
+      bundleId = "org.ggr.nix-daemon";
+      icon = icons + "/nix-daemon-icon.icns";
+    };
+    nix-gc-app = mk {
+      name = "Nix GC";
+      bundleId = "org.ggr.nix-gc";
+      icon = icons + "/nix-gc-icon.icns";
+    };
+    nix-activate-system-app = mk {
+      name = "Nix Activate";
+      bundleId = "org.ggr.nix-activate-system";
+      icon = icons + "/nix-activate-icon.icns";
+    };
+    nix-activate-agenix-app = mk {
+      name = "Nix Secrets";
+      bundleId = "org.ggr.nix-activate-agenix";
+      icon = icons + "/nix-secrets-icon.icns";
+    };
+    nix-store-unlock-app = mk {
+      name = "Nix Store Unlock";
+      bundleId = "org.ggr.nix-store-unlock";
+      icon = icons + "/nix-unlock-icon.icns";
+    };
+    nix-lix-hook-app = mk {
+      name = "Lix Hook";
+      bundleId = "org.ggr.nix-lix-hook";
+      icon = icons + "/lix-hook-icon.icns";
+    };
   })
   # llama-cpp's `test-quant-type-selection` compares against a snapshot checked
   # into its tree, and that snapshot no longer matches the GGUF model the test
