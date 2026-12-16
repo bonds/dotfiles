@@ -116,10 +116,10 @@
   #                  ~/.config/omp/agent/managed-skills.)
   settings = {
     modelRoles = {
-      default = "deepinfra/deepseek-ai/DeepSeek-V4.1-Flash-1017";
+      default = "deepinfra/deepseek-ai/DeepSeek-V4.1-Flash-1214";
       smol = "deepinfra/zai-org/GLM-5.3-Flash";
-      slow = "deepinfra/deepseek-ai/DeepSeek-V4.1-Flash-1017:high";
-      plan = "deepinfra/deepseek-ai/DeepSeek-V4.1-Flash-1017";
+      slow = "deepinfra/deepseek-ai/DeepSeek-V4.1-Flash-1214:high";
+      plan = "deepinfra/deepseek-ai/DeepSeek-V4.1-Flash-1214";
     };
     defaultThinkingLevel = "high";
     enabledModels = map (m: "deepinfra/${m.id}") deepinfra.models;

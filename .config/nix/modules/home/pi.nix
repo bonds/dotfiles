@@ -1,4 +1,4 @@
-# pi (earendil-works/pi) — Deep Infra provider + DeepSeek-V4.1-Flash-1017 default,
+# pi (earendil-works/pi) — Deep Infra provider + DeepSeek-V4.1-Flash-1214 default,
 # plus the shared agent skills that every harness on this machine reads.
 #
 # accismus-only: this module is imported solely by the accismus home-manager
@@ -170,7 +170,7 @@ in {
     if ${pkgs.jq}/bin/jq \
       '."$schema" = "https://pi.dev/schemas/settings.schema.json"
        | .defaultProvider = "deepinfra"
-       | .defaultModel = "deepseek-ai/DeepSeek-V4.1-Flash-1017"
+       | .defaultModel = "deepseek-ai/DeepSeek-V4.1-Flash-1214"
        | .defaultThinkingLevel = "high"
        | .enabledModels = ["deepinfra/**"]
        | .defaultTools = ["+codemode"]

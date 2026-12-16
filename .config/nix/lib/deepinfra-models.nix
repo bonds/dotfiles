@@ -25,7 +25,7 @@
   apiKey = "!/usr/bin/sed -n 's/^DEEPINFRA_API_KEY=//p' /run/agenix/hermes-deepinfra";
   models = [
     {
-      id = "deepseek-ai/DeepSeek-V4.1-Flash-1017";
+      id = "deepseek-ai/DeepSeek-V4.1-Flash-1214";
       # Plain label: `model-prices.ts` appends the billed prices, which
       # is what the built-in /model selector prints for the highlighted
       # model (`Model Name: <name>`) — its rows are `id` + `[provider]`
@@ -34,7 +34,7 @@
       # list prices live there because the discount is per model, and
       # that is also why they are not written here: this file is static,
       # the discount is not.
-      name = "DeepSeek V4.1 Flash 1017";
+      name = "DeepSeek V4.1 Flash 1214";
       api = "openai-completions";
       reasoning = true;
       input = ["text" "image"];
@@ -78,7 +78,7 @@
     }
 
     # Cheap/fast partners for Ctrl+P cycling (`enabledModels` below).
-    # All four are cheaper than the 1017 on input and all but Qwen3.8
+    # All four are cheaper than the default on input and all but Qwen3.8
     # Flash are vision-capable; prices are Deep Infra's list prices from
     # the same `metadata.pricing` response as the model above. Where
     # `metadata.discount` is set it is noted per model — list price is
