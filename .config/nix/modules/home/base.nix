@@ -33,6 +33,13 @@
     ./what-changed.nix
   ];
 
+  # macOS /usr/bin/curl is built against LibreSSL 3.3.6, which aborts with
+  # `error:0BFFF065:x509 certificate routines:CRYPTO_internal:cert already in
+  # hash table` when a server repeats a cert in its TLS chain (seen on
+  # ggr.com). ~/.nix-profile/bin precedes /usr/bin in PATH, so the nixpkgs
+  # curl (OpenSSL) shadows it. Linux curl is fine — no override there.
+  home.packages = lib.mkIf pkgs.stdenv.hostPlatform.isDarwin [pkgs.curl];
+
   # fish loads ~/.config/fish/completions/mem.fish by itself; bash needs one
   # line. Linux runs Home Manager's bash 5, which takes programs.bash. On
   # Darwin the interactive `bash` people reach for is Apple's 3.2, and HM's
