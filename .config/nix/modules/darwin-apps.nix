@@ -70,36 +70,52 @@
     target="$HOME/Applications/Home Manager Apps"
     mkdir -p "$target"
 
+    # Icon? excludes the Finder custom-icon file Icon\r that NSWorkspace
+    # setIcon creates inside a bundle; without it rsync --delete strips the
+    # custom icon on every run.
     ${pkgs.rsync}/bin/rsync \
       --recursive --checksum --perms --links --copy-unsafe-links \
-      --specials --delete --chmod=+w \
+      --specials --delete --chmod=+w --exclude='Icon?' \
       "$appsEnv/Applications/" "$target/"
 
     # Keep the staging app itself visible in Applications too (deleted by the
     # rsync --delete above on every run).
     ${pkgs.rsync}/bin/rsync \
       --recursive --checksum --perms --links --copy-unsafe-links \
-      --specials --delete --chmod=+w \
+      --specials --delete --chmod=+w --exclude='Icon?' \
       "$selfApp" "$target/"
 
-    if [ -d "$target/osaurus.app" ]; then
+    # Only apply the custom icon when the bundle has none yet: setIcon writes
+    # inside the app bundle, so repeating it on every login would need the
+    # App Management grant every time.
+    if [ -d "$target/osaurus.app" ] && [ ! -e "$target/osaurus.app/Icon"$'\r' ]; then
       /usr/bin/osascript "${setOsaurusIconScript}" || true
+      [ -e "$target/osaurus.app/Icon"$'\r' ] \
+        || echo "nix-apps-sync: osaurus icon not applied (App Management grant missing?)" >&2
     fi
-    if [ -d "$target/Zen.app" ]; then
+    if [ -d "$target/Zen.app" ] && [ ! -e "$target/Zen.app/Icon"$'\r' ]; then
       /usr/bin/osascript "${setZenIconScript}" || true
+      [ -e "$target/Zen.app/Icon"$'\r' ] \
+        || echo "nix-apps-sync: Zen icon not applied (App Management grant missing?)" >&2
     fi
 
     # Secretive refuses to run outside /Applications (upstream #810/#77), so a
-    # real copy lives there; this write is covered by Nix Apps.app's App
-    # Management grant.
+    # real copy lives there.  Skip when the marker already matches this store
+    # path: rewriting an app bundle on every login would keep asking for App
+    # Management.
     secretiveStoreApp="${pkgs.secretive}/Applications/Secretive.app"
     secretiveApp="/Applications/Secretive.app"
-    if [ -d "$secretiveStoreApp" ]; then
+    stateDir="$HOME/Library/Application Support/nix-apps-sync"
+    marker="$stateDir/secretive-source"
+    mkdir -p "$stateDir"
+    if [ -d "$secretiveStoreApp" ] \
+      && { [ ! -d "$secretiveApp" ] || [ "$(cat "$marker" 2>/dev/null || true)" != "$secretiveStoreApp" ]; }; then
       if [ -e "$secretiveApp" ]; then
         /bin/chmod -R u+w "$secretiveApp" || true
         /bin/rm -rf "$secretiveApp" || true
       fi
       if /usr/bin/ditto "$secretiveStoreApp" "$secretiveApp"; then
+        echo "$secretiveStoreApp" > "$marker"
         /System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -f "$secretiveApp" || true
       else
         echo "secretive: could not copy $secretiveStoreApp to $secretiveApp" >&2
