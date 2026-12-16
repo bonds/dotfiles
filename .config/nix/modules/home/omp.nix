@@ -138,8 +138,9 @@
     # on the 1M models), so a single long turn carried 382k tokens of context
     # and paid for them on every request — 2026-12-05: 176k context/request
     # vs pi's 78k, $0.50 vs $0.30 for the same request count, and 63% of the
-    # spend was cache-read. pi is held at 100k by auto-compact.ts; on OMP the
-    # equivalent is this knob (10% = 104,857 tokens).
+    # spend was cache-read. pi was held at 100k by auto-compact.ts; on OMP the
+    # equivalent was this knob (10% = 104,857 tokens). Both are disabled now
+    # (see `enabled = false` below).
     #
     # `midTurnEnabled = false` matches pi's contract: compaction runs only at
     # `post-agent-end`, never in the middle of a task, so a compaction cannot
@@ -147,7 +148,12 @@
     # long turn can still grow past the threshold before the next settle —
     # that is the 382k turn's shape, accepted deliberately here; per-turn
     # growth is bounded by how much one task actually reads.
+    # 2026-12-16: auto-compaction disabled per Scott — prompt-cache reads on
+    # DS41F are 3% of input, so a compaction rebuild (~$0.0025) plus the lost
+    # cache usually costs more than it saves. Manual `/compact` still works.
+    # Re-enable by flipping `enabled` back to true.
     compaction = {
+      enabled = false;
       thresholdPercent = 10;
       midTurnEnabled = false;
     };

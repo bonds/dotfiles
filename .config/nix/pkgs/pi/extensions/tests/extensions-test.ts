@@ -17,7 +17,7 @@
  */
 
 import brief from "../memory-brief.ts";
-import compact from "../auto-compact.ts";
+import compact from "../../disabled-extensions/auto-compact.ts";
 import recall from "../memory-recall.ts";
 import nudge from "../learning-nudge.ts";
 import failureHint from "../failure-hint.ts";
