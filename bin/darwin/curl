@@ -1,0 +1,8 @@
+#!/bin/sh
+# macOS /usr/bin/curl is built against LibreSSL 3.3.6, which aborts with
+#   curl: (35) TLS connect error: error:0BFFF065:x509 certificate routines:
+#   CRYPTO_internal:cert already in hash table
+# when a server repeats a certificate in its TLS chain (seen on ggr.com).
+# This wrapper sits in ~/bin/darwin (PATH before /usr/bin) and forwards to the
+# nixpkgs curl (OpenSSL) installed via modules/home/base.nix.
+exec /etc/profiles/per-user/scott/bin/curl "$@"
