@@ -100,7 +100,7 @@ let
       id = "agent-default-model";
       config = {
         provider = "deepinfra";
-        model = "deepseek-ai/DeepSeek-V4.1-Flash-1017";
+        model = "deepseek-ai/DeepSeek-V4.1-Flash-1214";
       };
     }
   ];

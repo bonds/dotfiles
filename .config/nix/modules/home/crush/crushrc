@@ -15,7 +15,7 @@ provider add deepinfra \
   --discover-models true
 
 # Main coding model
-model large deepinfra/deepseek-ai/DeepSeek-V4.1-Flash-1017 --think
+model large deepinfra/deepseek-ai/DeepSeek-V4.1-Flash-1214 --think
 
 # Cheap slot for titles/summaries
-model small deepinfra/deepseek-ai/DeepSeek-V4.1-Flash-1017
+model small deepinfra/deepseek-ai/DeepSeek-V4.1-Flash-1214

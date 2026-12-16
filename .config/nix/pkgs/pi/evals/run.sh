@@ -12,7 +12,7 @@
 #
 # Usage:
 #   run.sh [cases.txt] [case-name ...]
-#   MODEL=deepinfra/deepseek-ai/DeepSeek-V4.1-Flash-1017 run.sh
+#   MODEL=deepinfra/deepseek-ai/DeepSeek-V4.1-Flash-1214 run.sh
 #
 # Before a rebuild (the skills under ~/.agents/skills are still nix-store
 # symlinks from the previous generation), test the repo copies instead:

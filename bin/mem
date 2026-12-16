@@ -3636,7 +3636,7 @@ def cmd_mcp(_args) -> int:
 
 SUMMARIES = MEMORY_DIR / "summaries"
 KEY_FILE = pathlib.Path(os.environ.get("MEM_DEEPINFRA_KEY_FILE", "/run/agenix/hermes-deepinfra"))
-SUMMARY_MODEL = os.environ.get("MEM_SUMMARY_MODEL", "deepseek-ai/DeepSeek-V4.1-Flash-1017")
+SUMMARY_MODEL = os.environ.get("MEM_SUMMARY_MODEL", "deepseek-ai/DeepSeek-V4.1-Flash-1214")
 SUMMARY_URL = os.environ.get("MEM_SUMMARY_URL", "https://api.deepinfra.com/v1/openai/chat/completions")
 TRANSCRIPT_CHARS = 110_000
 MESSAGE_CHARS = 1_400

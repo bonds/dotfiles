@@ -13,7 +13,7 @@
  *   1. It reports the real billed amount per request: `usage.estimated_cost`
  *      (present in streaming usage chunks too, which pi requests via
  *      `stream_options.include_usage`).
- *   2. Its list prices are not what you pay. DeepSeek-V4.1-Flash-1017 currently
+ *   2. Its list prices are not what you pay. DeepSeek-V4.1-Flash-1214 currently
  *      carries `metadata.discount: 0.51`, so the effective rate is 0.49 × the
  *      published 0.2/0.6 per million — `estimated_cost` reflects the discount,
  *      a static models.json price would overstate cost by ~2x, and promo
