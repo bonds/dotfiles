@@ -250,6 +250,14 @@ in {
       # job is wrapped in /bin/sh (which Login Items lists as "sh").  App
       # staging moves to Nix Apps.app for the same reason (App Management).
       launchd.enable = false;
+      # release-26.11's launchd module still renders enabled agents even with
+      # launchd.enable = false, so disable the three agents whose jobs now live
+      # at the nix-darwin level (darwin-apps.nix) — otherwise the old
+      # org.nix-community.home.* plists get reinstalled and keep the /bin/sh
+      # Login Items alive.
+      launchd.agents.syncthing.enable = lib.mkForce false;
+      launchd.agents.syncthing-init.enable = lib.mkForce false;
+      launchd.agents.hermes-backend.enable = lib.mkForce false;
       targets.darwin.copyApps.enable = false;
 
       imports = [
