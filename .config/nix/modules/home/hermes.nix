@@ -23,8 +23,8 @@
     lib.mkForce ../../pkgs/hermes/plugins/memory-hint;
 
   home.activation.hermesPluginRestart = lib.hm.dag.entryAfter ["hermesAgentSetup"] ''
-    if /bin/launchctl print gui/$(/usr/bin/id -u)/org.nix-community.home.hermes-backend >/dev/null 2>&1; then
-      $DRY_RUN_CMD /bin/launchctl kickstart -k gui/$(/usr/bin/id -u)/org.nix-community.home.hermes-backend
+    if /bin/launchctl print gui/$(/usr/bin/id -u)/org.nixos.hermes-backend >/dev/null 2>&1; then
+      $DRY_RUN_CMD /bin/launchctl kickstart -k gui/$(/usr/bin/id -u)/org.nixos.hermes-backend
     fi
   '';
 }

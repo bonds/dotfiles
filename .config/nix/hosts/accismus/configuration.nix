@@ -2,6 +2,8 @@
   pkgs,
   lib,
   inputs,
+  vuserver,
+  vuclient,
   ...
 }: let
   userHome = import ../../lib/user-home.nix pkgs;
@@ -9,7 +11,19 @@ in {
   imports = [
     ../../modules/packages/macos.nix
     ../../modules/darwin-agents.nix
+    ../../modules/darwin-apps.nix
   ];
+
+  # vudials' module wraps these in `/bin/sh -c wait4path && exec ...`, which
+  # Login Items lists as "sh"; run the binaries directly instead.
+  launchd.user.agents.vuserver = {
+    command = lib.mkForce "";
+    serviceConfig.ProgramArguments = lib.mkForce ["${vuserver}/bin/vuserver"];
+  };
+  launchd.user.agents.vuclient = {
+    command = lib.mkForce "";
+    serviceConfig.ProgramArguments = lib.mkForce ["${vuclient}/bin/vuclient"];
+  };
 
   security.pam.services.sudo_local.touchIdAuth = true;
   security.pam.services.sudo_local.reattach = false;
@@ -230,6 +244,13 @@ in {
       syncthingIds = import ../../lib/syncthing-ids.nix;
     in {
       home.homeDirectory = userHome;
+
+      # launchd agents are declared at the nix-darwin level (modules/darwin-
+      # agents.nix / darwin-apps.nix) with ProgramArguments set directly, so no
+      # job is wrapped in /bin/sh (which Login Items lists as "sh").  App
+      # staging moves to Nix Apps.app for the same reason (App Management).
+      launchd.enable = false;
+      targets.darwin.copyApps.enable = false;
 
       imports = [
         ../../modules/home/base.nix

@@ -22,6 +22,11 @@ in [
       raven = final.callPackage ../../pkgs/raven {};
     };
   })
+  (final: _prev: {
+    # Signed .app launcher for the Syncthing launchd agent: gives TCC and Login
+    # Items a stable "Syncthing" identity instead of nix bash / sh.
+    syncthing-app = final.callPackage ../../pkgs/syncthing-app {};
+  })
   # llama-cpp's `test-quant-type-selection` compares against a snapshot checked
   # into its tree, and that snapshot no longer matches the GGUF model the test
   # fetches from HuggingFace — so the check phase fails and everything

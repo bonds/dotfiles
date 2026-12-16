@@ -1,49 +1,21 @@
 {
-  config,
   pkgs,
-  lib,
+  inputs,
   ...
 }: let
-  # osaurus ships a NOTARIZED bundle (spctl: Developer ID Terence Pae), so its
-  # custom icon cannot be baked into the derivation — rewriting Contents
-  # invalidates the code signature and Gatekeeper then rejects the app. Apply
-  # the icon to the Home Manager copy instead, after copyApps has staged it. A
-  # FinderInfo xattr does not affect the signature.
-  osaurusIcon = ../overlays/osaurus/osaurus-icon.icns;
-  zenIcon = ../zen-icon.icns;
   zenPolicies = import ./zen-policies.nix;
-  appDir = "${config.home.homeDirectory}/Applications/Home Manager Apps";
-  setOsaurusIconScript = pkgs.writeText "set-osaurus-icon.applescript" ''
-    use framework "Cocoa"
-    set appPath to "${appDir}/osaurus.app"
-    set iconPath to "${osaurusIcon}"
-    set img to (current application's NSImage's alloc()'s initWithContentsOfFile:iconPath)
-    current application's NSWorkspace's sharedWorkspace()'s setIcon:img forFile:appPath options:2
-  '';
-  # Zen's bundle is left as a pristine `undmg` extraction (Mozilla's Developer
-  # ID signature intact), so the icon is NOT baked into it — baking would break
-  # the seal. Applying the icon via NSWorkspace setIcon:options:2 writes the
-  # FinderInfo xattr, which is independent of the bundle and does not affect the
-  # code signature. This xattr is now the ONLY custom-icon mechanism.
-  setZenIconScript = pkgs.writeText "set-zen-icon.applescript" ''
-    use framework "Cocoa"
-    set appPath to "${appDir}/Zen.app"
-    set iconPath to "${zenIcon}"
-    set img to (current application's NSImage's alloc()'s initWithContentsOfFile:iconPath)
-    current application's NSWorkspace's sharedWorkspace()'s setIcon:img forFile:appPath options:2
-  '';
 in {
   # macOS GUI .app bundles for accismus.
   #
-  # These are home.packages (NOT environment.systemPackages): Home Manager copies
-  # them to ~/Applications/Home Manager Apps — a stable, user-owned,
-  # Spotlight-indexed path — instead of nix-darwin's system stager copying them
-  # to /Applications/Nix Apps and re-registering stale /nix/store paths with
-  # LaunchServices on every activation (see AGENTS.md §B). Zen's custom icon is
-  # applied to the Home Manager copy via the zenIcon activation below (FinderInfo
-  # xattr); its enterprise policies come from macOS managed preferences set in
-  # targets.darwin.defaults. Neither touches the bundle. daisydisk, ghosttile and
-  # openfang-desktop carry no custom icon.
+  # These are home.packages (NOT environment.systemPackages).  All app bundles
+  # (these plus the ones moved out of modules/packages/macos.nix) are staged
+  # into ~/Applications/Home Manager Apps by the signed Nix Apps.app launchd
+  # agent in modules/darwin-apps.nix — NOT by home-manager's copyApps (disabled)
+  # or nix-darwin's /Applications/Nix Apps staging (disabled), because both run
+  # as bash and trigger App Management prompts attributed to "bash".
+  #
+  # Custom icons for osaurus/Zen and the /Applications/Secretive.app copy also
+  # live in Nix Apps.app's script for the same reason.
   home.packages = with pkgs; [
     daisydisk # disk usage visualizer
     (pkgs.callPackage ../../pkgs/ghosttile {}) # hide apps from Dock/Cmd+Tab (local package)
@@ -54,6 +26,21 @@ in {
     # see pkgs/raven-desktop). Icon is baked in — the bundle is ad-hoc signed
     # (nothing notarized to invalidate), so no activation step is needed.
     raven-desktop
+    # Signed .app wrapper for the Syncthing launchd agent (TCC/Login Items
+    # identity). Also copied into Applications by Nix Apps.app.
+    syncthing-app
+    # GUI apps moved out of environment.systemPackages so nix-darwin's
+    # /Applications/Nix Apps stager can stay disabled.
+    caffeine
+    coconutbattery
+    ice-bar
+    lagrange
+    libreoffice-bin
+    mpv
+    inputs.neocode.packages.${pkgs.stdenv.hostPlatform.system}.default
+    inputs.polyptych.packages.${pkgs.stdenv.hostPlatform.system}.default
+    opencode-desktop
+    utm
   ];
 
   # Zen enterprise policies via macOS managed preferences. The supported
@@ -70,59 +57,4 @@ in {
   targets.darwin.defaults."app.zen-browser.zen" =
     {EnterprisePoliciesEnabled = true;}
     // zenPolicies;
-
-  home.activation.osaurusIcon = lib.hm.dag.entryAfter ["copyApps"] ''
-    if [ -d "${appDir}/osaurus.app" ]; then
-      run /usr/bin/osascript "${setOsaurusIconScript}" || true
-    fi
-  '';
-
-  home.activation.zenIcon = lib.hm.dag.entryAfter ["copyApps"] ''
-    if [ -d "${appDir}/Zen.app" ]; then
-      run /usr/bin/osascript "${setZenIconScript}" || true
-    fi
-  '';
-
-  # Secretive (Secure Enclave SSH agent) — deliberately NOT in home.packages.
-  # Upstream refuses to run unless its bundle physically lives in /Applications:
-  # it rejects ~/Applications/Home Manager Apps (where copyApps stages apps) and
-  # the /nix/store path those copies resolve from (upstream #810), because its
-  # SecretAgent login-item helper fails to start anywhere else (#77). So a real
-  # copy is materialised at /Applications/Secretive.app on every activation.
-  # Keeping it in home.packages would leave a second, launchable copy for
-  # Spotlight or `open -a Secretive` to pick by mistake. nixpkgs repacks the
-  # official notarized release zip verbatim, so the bundle is byte-identical
-  # (same Developer ID signature / designated requirement): existing Secure
-  # Enclave keys, the com.maxgoedjen.Secretive.Host sandbox container and the
-  # socket.ssh agent path in ~/.config/ssh/config are all unaffected. Version
-  # bumps arrive via `nix flake update` (nr --update), not the in-app updater.
-  home.activation.secretiveApplications = lib.hm.dag.entryAfter ["writeBoundary"] ''
-    secretiveStoreApp="${pkgs.secretive}/Applications/Secretive.app"
-    secretiveApp="/Applications/Secretive.app"
-    if [ -d "$secretiveStoreApp" ]; then
-      # The previous copy carries the store's read-only 0555 mode (ditto
-      # preserves it), so rm cannot unlink inside it — it fails with
-      # "Permission denied" and leaves "Directory not empty". Under the
-      # activation's `set -e` that aborted the whole switch, which is why
-      # `nr --update` reported "nh switch failed" and skipped its commit.
-      # Restore owner-write first, and keep both steps non-fatal so a TCC
-      # (App Management) denial cannot abort activation again.
-      if [ -e "$secretiveApp" ]; then
-        run /bin/chmod -R u+w "$secretiveApp" || true
-        run /bin/rm -rf "$secretiveApp" || true
-      fi
-      # ditto (not cp -R) preserves the bundle's code signature, and the store
-      # bundle contains no symlinks, so the copy has no references back into
-      # /nix/store. A failure here is non-fatal on purpose: it means macOS
-      # denied the write (App Management), and aborting would skip the rest of
-      # home-manager's activation.
-      if run /usr/bin/ditto "$secretiveStoreApp" "$secretiveApp"; then
-        run /System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -f "$secretiveApp" || true
-      else
-        echo "secretive: could not copy $secretiveStoreApp to $secretiveApp" >&2
-        echo "secretive: grant App Management to your terminal (System Settings > Privacy & Security > App Management) and re-run, or fix by hand:" >&2
-        echo "secretive:   /bin/rm -rf $secretiveApp && /usr/bin/ditto $secretiveStoreApp $secretiveApp" >&2
-      fi
-    fi
-  '';
 }
