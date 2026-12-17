@@ -108,26 +108,6 @@
         "type": "github"
       }
     },
-    "neocode": {
-      "inputs": {
-        "nixpkgs": [
-          "nixpkgs"
-        ]
-      },
-      "locked": {
-        "lastModified": 1783735773,
-        "narHash": "sha256-zjk+Yp1ZtKvvxLge5lOR1lqFvs9jYx46XAXVzJBDkS0=",
-        "owner": "bonds",
-        "repo": "NeoCode",
-        "rev": "dd1d6b4960f03dc35997483b0921a70e6c472e4a",
-        "type": "github"
-      },
-      "original": {
-        "owner": "bonds",
-        "repo": "NeoCode",
-        "type": "github"
-      }
-    },
     "nix-darwin": {
       "inputs": {
         "nixpkgs": [
@@ -350,7 +330,6 @@
         "flake-parts": "flake-parts",
         "hermes-agent": "hermes-agent",
         "home-manager": "home-manager_2",
-        "neocode": "neocode",
         "nix-darwin": "nix-darwin",
         "nix-index-database": "nix-index-database",
         "nixpkgs": "nixpkgs",

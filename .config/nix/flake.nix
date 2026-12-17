@@ -51,10 +51,6 @@
       url = "github:bonds/polyptych";
       inputs.nixpkgs.follows = "nixpkgs";
     };
-    neocode = {
-      url = "github:bonds/NeoCode";
-      inputs.nixpkgs.follows = "nixpkgs";
-    };
     # pi is declared in the nr-managed pin block above (see flake-pins.json):
     # it is rev-pinned to a release, moved forward by pkgs/pi/update.sh, and
     # reverted automatically if a release fails to build. FOLLOWS

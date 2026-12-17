@@ -42,10 +42,8 @@ in {
     # /Applications/Nix Apps stager can stay disabled.
     caffeine
     coconutbattery
-    lagrange
     libreoffice-bin
     mpv
-    inputs.neocode.packages.${pkgs.stdenv.hostPlatform.system}.default
     inputs.polyptych.packages.${pkgs.stdenv.hostPlatform.system}.default
     opencode-desktop
     utm
