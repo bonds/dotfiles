@@ -28,6 +28,16 @@
       ],
       "since": "2026-11-13",
       "reason": "must be built from source at github:NixOS/nixpkgs/nixpkgs-unstable and the build fails here (via dunamai)"
+    },
+    {
+      "input": "nixpkgs",
+      "branch": "github:NixOS/nixpkgs/nixos-26.11",
+      "url": "github:NixOS/nixpkgs/ff8c1669a92f2e940794464130164ea73ed8c9a6",
+      "pnames": [
+        "polyptych"
+      ],
+      "since": "2026-12-17",
+      "reason": "must be built from source at github:NixOS/nixpkgs/nixos-26.11 and the build fails here (via polyptych)"
     }
   ],
   "$retired": [

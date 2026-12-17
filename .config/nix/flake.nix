@@ -15,8 +15,11 @@
     # remove the declaration itself — the rest of flake.nix follows these inputs
     # by name, so a missing declaration makes every `inputs.X.follows` dangle.
     #
-    # nixpkgs — not pinned, normally nixos-26.11
-    nixpkgs.url = "github:NixOS/nixpkgs/nixos-26.11";
+    # nixpkgs — pinned 2026-12-17, normally nixos-26.11
+    #   (polyptych)
+    #   must be built from source at github:NixOS/nixpkgs/nixos-26.11 and
+    #   the build fails here (via polyptych)
+    nixpkgs.url = "github:NixOS/nixpkgs/ff8c1669a92f2e940794464130164ea73ed8c9a6";
     #
     # nixpkgs-unstable — pinned 2026-11-13, normally nixpkgs-unstable
     #   (dunamai)
