@@ -53,9 +53,9 @@ in {
     };
     prune-generations = {
       serviceConfig = {
-        Label = "org.nixos.prune-generations";
+        Label = "org.nixos.nix-prune-generations";
         ProgramArguments = [
-          "${userHome}/Applications/Home Manager Apps/Prune Generations.app/Contents/MacOS/Prune Generations"
+          "${userHome}/Applications/Home Manager Apps/Nix Prune Generations.app/Contents/MacOS/Nix Prune Generations"
           "${pruneGenerations}/bin/prune-generations"
         ];
         StartCalendarInterval = [
@@ -71,7 +71,7 @@ in {
     };
     photos-backup = {
       serviceConfig = {
-        Label = "org.nixos.photos-backup";
+        Label = "org.nixos.photos";
         ProgramArguments = [
           "${userHome}/Applications/Home Manager Apps/Photos Backup.app/Contents/MacOS/Photos Backup"
           "${userHome}/bin/photos-backup"

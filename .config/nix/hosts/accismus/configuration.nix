@@ -18,6 +18,7 @@ in {
   # Login Items lists as "sh"; run the binaries directly instead.
   launchd.user.agents.vuserver = {
     command = lib.mkForce "";
+    serviceConfig.Label = lib.mkForce "org.nixos.vu-server";
     serviceConfig.ProgramArguments = lib.mkForce [
       "${userHome}/Applications/Home Manager Apps/VU Server.app/Contents/MacOS/VU Server"
       "${vuserver}/bin/vuserver"
@@ -25,6 +26,7 @@ in {
   };
   launchd.user.agents.vuclient = {
     command = lib.mkForce "";
+    serviceConfig.Label = lib.mkForce "org.nixos.vu-client";
     serviceConfig.ProgramArguments = lib.mkForce [
       "${userHome}/Applications/Home Manager Apps/VU Client.app/Contents/MacOS/VU Client"
       "${vuclient}/bin/vuclient"

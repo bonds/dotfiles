@@ -48,7 +48,7 @@ in [
       icon = icons + "/photos-backup-icon.icns";
     };
     prune-generations-app = mk {
-      name = "Prune Generations";
+      name = "Nix Prune Generations";
       bundleId = "org.ggr.prune-generations";
       icon = icons + "/prune-icon.icns";
     };

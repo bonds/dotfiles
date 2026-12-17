@@ -67,8 +67,8 @@
       exec = "Photos Backup";
       icon = ./overlays/icons/photos-backup-icon.icns;
     };
-    "Prune Generations.app" = {
-      exec = "Prune Generations";
+    "Nix Prune Generations.app" = {
+      exec = "Nix Prune Generations";
       icon = ./overlays/icons/prune-icon.icns;
     };
     "Hermes Backend.app" = {
@@ -191,8 +191,10 @@
     # the long-running ones when an app actually changed so an update takes
     # effect without a logout.
     if [ "$changed" = "1" ]; then
-      for agent in org.nixos.syncthing org.nixos.hermes-backend org.nixos.vuclient org.nixos.vuserver; do
-        /bin/launchctl kickstart -k "gui/$UID/$agent" >/dev/null 2>&1 || true
+      for agent in org.nixos.syncthing org.nixos.hermes org.nixos.vu-client org.nixos.vu-server; do
+        /bin/launchctl bootout "gui/$UID/$agent" >/dev/null 2>&1 || true
+        /bin/sleep 1
+        /bin/launchctl bootstrap "gui/$UID" "$HOME/Library/LaunchAgents/$agent.plist" >/dev/null 2>&1 || true
       done
     fi
   '';
@@ -308,7 +310,7 @@ in {
     # nix-darwin does not delete LaunchAgents removed from the config; drop the
     # old mem-nightly/mem-recheck plists now that they share one mem agent.
     scott_uid=$(id -u -- scott)
-    for stale in org.nixos.mem-nightly org.nixos.mem-recheck; do
+    for stale in org.nixos.mem-nightly org.nixos.mem-recheck org.nixos.hermes-backend org.nixos.photos-backup org.nixos.prune-generations org.nixos.vuclient org.nixos.vuserver org.nixos.nix-apps-sync; do
       if [ -f "${userHome}/Library/LaunchAgents/$stale.plist" ]; then
         launchctl asuser "$scott_uid" sudo --user=scott -- \
           launchctl unload "${userHome}/Library/LaunchAgents/$stale.plist" 2>/dev/null || true
@@ -366,7 +368,7 @@ in {
 
     hermes-backend = {
       serviceConfig = {
-        Label = "org.nixos.hermes-backend";
+        Label = "org.nixos.hermes";
         ProgramArguments = ["${userHome}/Applications/Home Manager Apps/Hermes Backend.app/Contents/MacOS/Hermes Backend"] ++ hm.launchd.agents.hermes-backend.config.ProgramArguments;
         EnvironmentVariables = hm.launchd.agents.hermes-backend.config.EnvironmentVariables;
         KeepAlive = true;
@@ -381,7 +383,7 @@ in {
 
     nix-apps-sync = {
       serviceConfig = {
-        Label = "org.nixos.nix-apps-sync";
+        Label = "org.nixos.nix-apps";
         ProgramArguments = [
           "${userHome}/Applications/Home Manager Apps/Nix Apps.app/Contents/MacOS/Nix Apps"
           "${syncScript}"
