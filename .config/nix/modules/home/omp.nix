@@ -139,8 +139,13 @@
     # and paid for them on every request — 2026-12-05: 176k context/request
     # vs pi's 78k, $0.50 vs $0.30 for the same request count, and 63% of the
     # spend was cache-read. pi was held at 100k by auto-compact.ts; on OMP the
-    # equivalent was this knob (10% = 104,857 tokens). Both are disabled now
-    # (see `enabled = false` below).
+    # equivalent was this knob (10% = 104,857 tokens).
+    #
+    # Re-enabled 2026-12-17 after a 30-day session-cost analysis: snapcompact
+    # is local (zero LLM summary cost) and its only overhead is the ~$0.003
+    # rebuild miss, while carrying 100k+ extra cached tokens costs ~$0.0003
+    # per turn — so compaction pays for itself within ~15 turns. With it off,
+    # the 3,000-turn sessions would have run to the 1M window (~$5/mo extra).
     #
     # `midTurnEnabled = false` matches pi's contract: compaction runs only at
     # `post-agent-end`, never in the middle of a task, so a compaction cannot
@@ -148,12 +153,8 @@
     # long turn can still grow past the threshold before the next settle —
     # that is the 382k turn's shape, accepted deliberately here; per-turn
     # growth is bounded by how much one task actually reads.
-    # 2026-12-16: auto-compaction disabled per Scott — prompt-cache reads on
-    # DS41F are 3% of input, so a compaction rebuild (~$0.0025) plus the lost
-    # cache usually costs more than it saves. Manual `/compact` still works.
-    # Re-enable by flipping `enabled` back to true.
     compaction = {
-      enabled = false;
+      enabled = true;
       thresholdPercent = 10;
       midTurnEnabled = false;
     };

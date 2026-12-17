@@ -144,11 +144,11 @@ in {
   #   defaultTools    `+codemode` adds the codemode tool next to the built-in
   #                   defaults: the model can call tools from a script instead
   #                   of one round-trip each.
-  #   compaction      auto-compaction OFF (2026-12-16): DS41F cache reads are
-  #                   3% of input, so compaction's rebuild costs more than the
-  #                   context it saves; auto-compact.ts is moved to
-  #                   pkgs/pi/disabled-extensions/ so it does not load either.
-  #                   Manual /compact still works.
+  #   compaction      auto-compact.ts re-enabled 2026-12-17 (see omp.nix and
+  #                   decisions.md): 30-day data shows the summary call (~$0.01
+  #                   at 100k) plus rebuild miss (~$0.0025) is repaid after
+  #                   ~50 turns of carried context. Built-in threshold stays
+  #                   at its default (~1.03M) as the last-resort net.
   #   packages        third-party packages, declared here so a fresh machine
   #                   gets them and `pi install` cannot be silently undone by
   #                   the next activation: pi-fast-tui (header, footer, editor
@@ -182,8 +182,7 @@ in {
        | .theme = "system"
        | .quietStartup = "header"
        | .enableInstallTelemetry = false
-       | .packages = ["npm:pi-fast-tui", "npm:@mobrienv/pi-tidy-tools", "git:github.com/ayghri/i-have-adhd"]
-       | .compaction.enabled = false' "$piSettings" > "$piTmp"; then
+       | .packages = ["npm:pi-fast-tui", "npm:@mobrienv/pi-tidy-tools", "git:github.com/ayghri/i-have-adhd"]' "$piSettings" > "$piTmp"; then
       mv "$piTmp" "$piSettings"
     else
       rm -f "$piTmp"

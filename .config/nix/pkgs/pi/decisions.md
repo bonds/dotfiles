@@ -145,15 +145,25 @@ outside the repo. Revisit when a long session's compression visibly pays for
 that prefix **and** the proxy can report its own spend into pi's usage stream;
 the measurement recipe is in `docs/learnings/2026-11-21-verifying-billed-cost-through-a-proxy.md`.
 
-**Context is compacted at a stopping point, not at a threshold.** (2026-11-21)
+**Context is compacted at a stopping point, not at a threshold.** (2026-11-21;
+re-enabled 2026-12-17 after a one-day disable)
 `auto-compact.ts` compacts from `agent_settled` — fires only when a run is
 fully settled, no retry or queued continuation pending — once the context
-passes `max(250k, 25% of window)` (262k on the 1M models). Rejected: setting
-`compaction.modelOverrides[…].reserveTokens` to reach 250k, because pi's
+passes `max(100k, 10% of window)` (100k on the 1M models). Rejected: setting
+`compaction.modelOverrides[…].reserveTokens` to reach 100k, because pi's
 threshold check runs *mid-task*, after a tool batch and before the next
 assistant response, so a long agentic run would get summarised underneath
 itself. The built-in threshold stays at its default (~1.03M here) as a
 last-resort net, and `/compact` is unchanged.
+
+The 2026-12-16 disable assumed the rebuild miss outweighed the context saved.
+A 30-day audit of both harnesses (pi 3,821 turns / $3.22; OMP 7,257 turns /
+$7.22) showed the opposite: pi compaction overhead $0.28 (16 summaries $0.24 +
+rebuild misses $0.04) vs $0.65 cache-read saving (net +$0.36); OMP snapcompact
+is free locally ($0.09 rebuild misses vs $12.43 saved). Threshold simulation
+puts the minimum at ~75–100k for both; disabling raised modeled cost by ~$0.20
+(pi) and ~$5.90 (OMP, driven by 3,000-turn sessions). OMP re-enabled at
+`thresholdPercent = 10`.
 
 ## Nix
 
