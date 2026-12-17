@@ -148,7 +148,10 @@ in {
   #                   decisions.md): 30-day data shows the summary call (~$0.01
   #                   at 100k) plus rebuild miss (~$0.0025) is repaid after
   #                   ~50 turns of carried context. Built-in threshold stays
-  #                   at its default (~1.03M) as the last-resort net.
+  #                   at its default (~1.03M) as the last-resort net. Set
+  #                   explicitly true: the jq merge keeps prior keys, so a
+  #                   leftover `.compaction.enabled = false` would survive
+  #                   dropping the old assignment.
   #   packages        third-party packages, declared here so a fresh machine
   #                   gets them and `pi install` cannot be silently undone by
   #                   the next activation: pi-fast-tui (header, footer, editor
@@ -182,7 +185,8 @@ in {
        | .theme = "system"
        | .quietStartup = "header"
        | .enableInstallTelemetry = false
-       | .packages = ["npm:pi-fast-tui", "npm:@mobrienv/pi-tidy-tools", "git:github.com/ayghri/i-have-adhd"]' "$piSettings" > "$piTmp"; then
+       | .packages = ["npm:pi-fast-tui", "npm:@mobrienv/pi-tidy-tools", "git:github.com/ayghri/i-have-adhd"]
+       | .compaction.enabled = true' "$piSettings" > "$piTmp"; then
       mv "$piTmp" "$piSettings"
     else
       rm -f "$piTmp"
