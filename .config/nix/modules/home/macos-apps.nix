@@ -42,7 +42,6 @@ in {
     # /Applications/Nix Apps stager can stay disabled.
     caffeine
     coconutbattery
-    ice-bar
     lagrange
     libreoffice-bin
     mpv
