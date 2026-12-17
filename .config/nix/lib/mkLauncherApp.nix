@@ -8,7 +8,9 @@
   lib,
   name,
   bundleId,
-  execName ? lib.replaceStrings [" "] [""] name,
+  # Login Items labels legacy daemons by the executable's basename, so keep the
+  # human-readable display name (spaces included) as the executable filename.
+  execName ? name,
   displayName ? name,
   version ? "1.0",
   icon ? null,

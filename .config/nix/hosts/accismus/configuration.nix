@@ -19,14 +19,14 @@ in {
   launchd.user.agents.vuserver = {
     command = lib.mkForce "";
     serviceConfig.ProgramArguments = lib.mkForce [
-      "${pkgs.vuserver-app}/Applications/VU Server.app/Contents/MacOS/VUServer"
+      "${userHome}/Applications/Home Manager Apps/VU Server.app/Contents/MacOS/VU Server"
       "${vuserver}/bin/vuserver"
     ];
   };
   launchd.user.agents.vuclient = {
     command = lib.mkForce "";
     serviceConfig.ProgramArguments = lib.mkForce [
-      "${pkgs.vuclient-app}/Applications/VU Client.app/Contents/MacOS/VUClient"
+      "${userHome}/Applications/Home Manager Apps/VU Client.app/Contents/MacOS/VU Client"
       "${vuclient}/bin/vuclient"
     ];
   };

@@ -43,6 +43,57 @@
     description = "Stages nix-managed .app bundles into ~/Applications (App Management holder)";
   };
 
+  # Login Items renders a legacy daemon's icon from the executable file's own
+  # icon (NSWorkspace iconForFile on the executable — not the enclosing bundle),
+  # and labels it by the executable's basename.  Nix strips xattrs from the
+  # store, so the custom icon is applied to the *copies* in ~/Applications
+  # (user agents, via the sync app) and /usr/local/libexec/NixServices (system
+  # daemons, via activation).
+  mkIconRf = name: icns:
+    pkgs.runCommand "icon-rf-${lib.replaceStrings [" " "."] ["-" ""] name}" {
+      nativeBuildInputs = [pkgs.python3];
+    } ''
+      ${pkgs.python3}/bin/python3 ${../pkgs/launcher/mk-rf.py} ${icns} $out
+    '';
+  setIconScript = ../pkgs/launcher/set-icon-xattr.py;
+
+  # Launcher apps staged into ~/Applications/Home Manager Apps by the sync app.
+  userApps = {
+    "Mem.app" = {
+      exec = "Mem";
+      icon = ./overlays/icons/mem-icon.icns;
+    };
+    "Photos Backup.app" = {
+      exec = "Photos Backup";
+      icon = ./overlays/icons/photos-backup-icon.icns;
+    };
+    "Prune Generations.app" = {
+      exec = "Prune Generations";
+      icon = ./overlays/icons/prune-icon.icns;
+    };
+    "Hermes Backend.app" = {
+      exec = "Hermes Backend";
+      icon = ./overlays/hermes-icon.icns;
+    };
+    "VU Client.app" = {
+      exec = "VU Client";
+      icon = ./overlays/icons/vu-icon.icns;
+    };
+    "VU Server.app" = {
+      exec = "VU Server";
+      icon = ./overlays/icons/vu-icon.icns;
+    };
+    "Syncthing.app" = {
+      exec = "Syncthing";
+      icon = ./overlays/syncthing-icon.icns;
+    };
+    "Nix Apps.app" = {
+      exec = "Nix Apps";
+      icon = ./overlays/nix-apps-icon.icns;
+    };
+  };
+  userAppRfs = lib.mapAttrs (_: d: mkIconRf "user-${d.exec}" d.icon) userApps;
+
   # Moved verbatim from modules/home/macos-apps.nix so the App Management grant
   # belongs to Nix Apps.app, not to the activation's bash.
   osaurusIcon = ./overlays/osaurus/osaurus-icon.icns;
@@ -69,21 +120,35 @@
     selfApp="$2"
     target="$HOME/Applications/Home Manager Apps"
     mkdir -p "$target"
+    changed=0
 
     # Icon? excludes the Finder custom-icon file Icon\r that NSWorkspace
     # setIcon creates inside a bundle; without it rsync --delete strips the
     # custom icon on every run.
-    ${pkgs.rsync}/bin/rsync \
+    out=$(${pkgs.rsync}/bin/rsync -i \
       --recursive --checksum --perms --links --copy-unsafe-links \
       --specials --delete --chmod=+w --exclude='Icon?' \
-      "$appsEnv/Applications/" "$target/"
+      "$appsEnv/Applications/" "$target/")
+    if [ -n "$out" ]; then changed=1; fi
 
     # Keep the staging app itself visible in Applications too (deleted by the
     # rsync --delete above on every run).
-    ${pkgs.rsync}/bin/rsync \
+    out=$(${pkgs.rsync}/bin/rsync -i \
       --recursive --checksum --perms --links --copy-unsafe-links \
       --specials --delete --chmod=+w --exclude='Icon?' \
-      "$selfApp" "$target/"
+      "$selfApp" "$target/")
+    if [ -n "$out" ]; then changed=1; fi
+
+    # Custom icon on each launcher executable (Login Items uses the executable's
+    # own icon, not the enclosing bundle's).
+    ${lib.concatStringsSep "\n" (lib.mapAttrsToList (name: d: ''
+        exec_path="$target/${name}/Contents/MacOS/${d.exec}"
+        if [ -e "$exec_path" ] && ! /usr/bin/xattr -p com.apple.ResourceFork "$exec_path" >/dev/null 2>&1; then
+          ${pkgs.python3}/bin/python3 ${setIconScript} ${userAppRfs.${name}} "$exec_path" \
+            || echo "nix-apps-sync: icon not applied to $exec_path" >&2
+        fi
+      '')
+      userApps)}
 
     # Only apply the custom icon when the bundle has none yet: setIcon writes
     # inside the app bundle, so repeating it on every login would need the
@@ -121,18 +186,20 @@
         echo "secretive: could not copy $secretiveStoreApp to $secretiveApp" >&2
       fi
     fi
+
+    # The user agents now point at these stable ~/Applications copies; restart
+    # the long-running ones when an app actually changed so an update takes
+    # effect without a logout.
+    if [ "$changed" = "1" ]; then
+      for agent in org.nixos.syncthing org.nixos.hermes-backend org.nixos.vuclient org.nixos.vuserver; do
+        /bin/launchctl kickstart -k "gui/$UID/$agent" >/dev/null 2>&1 || true
+      done
+    fi
   '';
 
   activateSystemScript = config.launchd.daemons.activate-system.command;
   activateAgenixScript = config.launchd.daemons.activate-agenix.command;
 
-  # Stable, descriptive executables for the nix-darwin/lix launch daemons.
-  # They must live outside /nix/store: darwin-store mounts /nix and the other
-  # boot daemons run before /nix is necessarily mounted, which is why upstream
-  # wraps them in `/bin/sh -c "wait4path ... && exec ..."` — the /bin/sh is
-  # what shows up as "sh" in Login Items.  A script at /usr/local/libexec
-  # keeps the wait4path logic but makes Background Task Management name the
-  # job after the script instead of "sh".
   # Only the keychain-unlock pipeline still needs a shell script; every other
   # daemon points the launcher app straight at its store-path binary (the
   # launcher's own wait-for-target loop replaces /bin/wait4path).
@@ -148,21 +215,46 @@
   # outside the nix store (installed by activation; not an Applications dir, so
   # writing them triggers no App Management prompt).
   servicesDir = "/usr/local/libexec/NixServices";
-  systemApps = {
-    "Nix Daemon.app" = pkgs.nix-daemon-app;
-    "Nix GC.app" = pkgs.nix-gc-app;
-    "Nix Activate.app" = pkgs.nix-activate-system-app;
-    "Nix Secrets.app" = pkgs.nix-activate-agenix-app;
-    "Nix Store Unlock.app" = pkgs.nix-store-unlock-app;
-    "Lix Hook.app" = pkgs.nix-lix-hook-app;
+  systemAppDefs = {
+    "Nix Daemon.app" = {
+      app = pkgs.nix-daemon-app;
+      exec = "Nix Daemon";
+      icon = ./overlays/icons/nix-daemon-icon.icns;
+    };
+    "Nix GC.app" = {
+      app = pkgs.nix-gc-app;
+      exec = "Nix GC";
+      icon = ./overlays/icons/nix-gc-icon.icns;
+    };
+    "Nix Activate.app" = {
+      app = pkgs.nix-activate-system-app;
+      exec = "Nix Activate";
+      icon = ./overlays/icons/nix-activate-icon.icns;
+    };
+    "Nix Secrets.app" = {
+      app = pkgs.nix-activate-agenix-app;
+      exec = "Nix Secrets";
+      icon = ./overlays/icons/nix-secrets-icon.icns;
+    };
+    "Nix Store Unlock.app" = {
+      app = pkgs.nix-store-unlock-app;
+      exec = "Nix Store Unlock";
+      icon = ./overlays/icons/nix-unlock-icon.icns;
+    };
+    "Lix Hook.app" = {
+      app = pkgs.nix-lix-hook-app;
+      exec = "Lix Hook";
+      icon = ./overlays/icons/lix-hook-icon.icns;
+    };
   };
+  systemAppRfs = lib.mapAttrs (_: d: mkIconRf "sys-${d.exec}" d.icon) systemAppDefs;
   gcOptions = lib.optionals (config.nix.gc.options != "") (lib.filter (s: s != "") (lib.splitString " " config.nix.gc.options));
 in {
   # --- system daemons: launcher apps, no /bin/sh wrapper ----------------------
   launchd.daemons.nix-daemon = {
     command = lib.mkForce "";
     serviceConfig.ProgramArguments = lib.mkForce [
-      "${servicesDir}/Nix Daemon.app/Contents/MacOS/NixDaemon"
+      "${servicesDir}/Nix Daemon.app/Contents/MacOS/Nix Daemon"
       "${config.nix.package}/bin/nix-daemon"
     ];
   };
@@ -170,7 +262,7 @@ in {
     command = lib.mkForce "";
     serviceConfig.ProgramArguments = lib.mkForce (
       [
-        "${servicesDir}/Nix GC.app/Contents/MacOS/NixGC"
+        "${servicesDir}/Nix GC.app/Contents/MacOS/Nix GC"
         "${config.nix.package}/bin/nix-collect-garbage"
       ]
       ++ gcOptions
@@ -178,13 +270,13 @@ in {
   };
   launchd.daemons.activate-system = {
     serviceConfig.ProgramArguments = lib.mkForce [
-      "${servicesDir}/Nix Activate.app/Contents/MacOS/NixActivate"
+      "${servicesDir}/Nix Activate.app/Contents/MacOS/Nix Activate"
       "${activateSystemScript}"
     ];
   };
   launchd.daemons.activate-agenix = {
     serviceConfig.ProgramArguments = lib.mkForce [
-      "${servicesDir}/Nix Secrets.app/Contents/MacOS/NixSecrets"
+      "${servicesDir}/Nix Secrets.app/Contents/MacOS/Nix Secrets"
       "${activateAgenixScript}"
     ];
   };
@@ -199,15 +291,17 @@ in {
         install -m755 ${script} ${helperDir}/${name}
       '')
       helperScripts)}
-    ${lib.concatStringsSep "\n" (lib.mapAttrsToList (name: app: ''
+    ${lib.concatStringsSep "\n" (lib.mapAttrsToList (name: d: ''
         target=${servicesDir}/"${name}"
         if [ -e "$target" ]; then
           /bin/chmod -R u+w "$target" || true
           /bin/rm -rf "$target" || true
         fi
-        /usr/bin/ditto "${app}/Applications/${name}" "$target"
+        /usr/bin/ditto "${d.app}/Applications/${name}" "$target"
+        ${pkgs.python3}/bin/python3 ${setIconScript} ${systemAppRfs.${name}} \
+          "$target/Contents/MacOS/${d.exec}" || true
       '')
-      systemApps)}
+      systemAppDefs)}
   '';
 
   system.activationScripts.postActivation.text = lib.mkAfter ''
@@ -230,7 +324,7 @@ in {
         /Library/LaunchDaemons/org.nixos.darwin-store.plist >/dev/null 2>&1 || true
       /usr/libexec/PlistBuddy -c "Add :ProgramArguments array" \
         /Library/LaunchDaemons/org.nixos.darwin-store.plist >/dev/null 2>&1 || true
-      /usr/libexec/PlistBuddy -c "Add :ProgramArguments:0 string ${servicesDir}/Nix Store Unlock.app/Contents/MacOS/NixStoreUnlock" \
+      /usr/libexec/PlistBuddy -c "Add :ProgramArguments:0 string ${servicesDir}/Nix Store Unlock.app/Contents/MacOS/Nix Store Unlock" \
         /Library/LaunchDaemons/org.nixos.darwin-store.plist >/dev/null 2>&1 || true
       /usr/libexec/PlistBuddy -c "Add :ProgramArguments:1 string ${helperDir}/nix-store-unlock" \
         /Library/LaunchDaemons/org.nixos.darwin-store.plist >/dev/null 2>&1 || true
@@ -240,7 +334,7 @@ in {
         /Library/LaunchDaemons/systems.lix.nix-installer.nix-hook.plist >/dev/null 2>&1 || true
       /usr/libexec/PlistBuddy -c "Add :ProgramArguments array" \
         /Library/LaunchDaemons/systems.lix.nix-installer.nix-hook.plist >/dev/null 2>&1 || true
-      /usr/libexec/PlistBuddy -c "Add :ProgramArguments:0 string ${servicesDir}/Lix Hook.app/Contents/MacOS/LixHook" \
+      /usr/libexec/PlistBuddy -c "Add :ProgramArguments:0 string ${servicesDir}/Lix Hook.app/Contents/MacOS/Lix Hook" \
         /Library/LaunchDaemons/systems.lix.nix-installer.nix-hook.plist >/dev/null 2>&1 || true
       /usr/libexec/PlistBuddy -c "Add :ProgramArguments:1 string /nix/lix-installer" \
         /Library/LaunchDaemons/systems.lix.nix-installer.nix-hook.plist >/dev/null 2>&1 || true
@@ -249,13 +343,13 @@ in {
     fi
   '';
 
-  # --- user agents: named binaries / app bundles, no /bin/sh ------------------
+  # --- user agents: stable ~/Applications copies, no /bin/sh ------------------
   launchd.user.agents = {
     syncthing = {
       serviceConfig = {
         Label = "org.nixos.syncthing";
         ProgramArguments = [
-          "${pkgs.syncthing-app}/Applications/Syncthing.app/Contents/MacOS/Syncthing"
+          "${userHome}/Applications/Home Manager Apps/Syncthing.app/Contents/MacOS/Syncthing"
           "${syncthingRun}"
           "${syncthingWrapper}"
           "${syncthingMerge}"
@@ -273,7 +367,7 @@ in {
     hermes-backend = {
       serviceConfig = {
         Label = "org.nixos.hermes-backend";
-        ProgramArguments = ["${pkgs.hermes-backend-app}/Applications/Hermes Backend.app/Contents/MacOS/HermesBackend"] ++ hm.launchd.agents.hermes-backend.config.ProgramArguments;
+        ProgramArguments = ["${userHome}/Applications/Home Manager Apps/Hermes Backend.app/Contents/MacOS/Hermes Backend"] ++ hm.launchd.agents.hermes-backend.config.ProgramArguments;
         EnvironmentVariables = hm.launchd.agents.hermes-backend.config.EnvironmentVariables;
         KeepAlive = true;
         RunAtLoad = true;
@@ -289,7 +383,7 @@ in {
       serviceConfig = {
         Label = "org.nixos.nix-apps-sync";
         ProgramArguments = [
-          "${syncApp}/Applications/Nix Apps.app/Contents/MacOS/NixApps"
+          "${userHome}/Applications/Home Manager Apps/Nix Apps.app/Contents/MacOS/Nix Apps"
           "${syncScript}"
           "${appsEnv}"
           "${syncApp}/Applications/Nix Apps.app"

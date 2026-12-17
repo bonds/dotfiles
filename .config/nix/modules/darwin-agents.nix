@@ -32,7 +32,7 @@ in {
       serviceConfig = {
         Label = "org.nixos.mem";
         ProgramArguments = [
-          "${pkgs.mem-app}/Applications/Mem.app/Contents/MacOS/Mem"
+          "${userHome}/Applications/Home Manager Apps/Mem.app/Contents/MacOS/Mem"
           "${memDispatch}"
         ];
         StartCalendarInterval = [
@@ -55,7 +55,7 @@ in {
       serviceConfig = {
         Label = "org.nixos.prune-generations";
         ProgramArguments = [
-          "${pkgs.prune-generations-app}/Applications/Prune Generations.app/Contents/MacOS/PruneGenerations"
+          "${userHome}/Applications/Home Manager Apps/Prune Generations.app/Contents/MacOS/Prune Generations"
           "${pruneGenerations}/bin/prune-generations"
         ];
         StartCalendarInterval = [
@@ -73,7 +73,7 @@ in {
       serviceConfig = {
         Label = "org.nixos.photos-backup";
         ProgramArguments = [
-          "${pkgs.photos-backup-app}/Applications/Photos Backup.app/Contents/MacOS/PhotosBackup"
+          "${userHome}/Applications/Home Manager Apps/Photos Backup.app/Contents/MacOS/Photos Backup"
           "${userHome}/bin/photos-backup"
         ];
         StartCalendarInterval = [
