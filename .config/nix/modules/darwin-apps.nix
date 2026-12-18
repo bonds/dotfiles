@@ -121,22 +121,27 @@
     target="$HOME/Applications/Home Manager Apps"
     mkdir -p "$target"
     changed=0
+    failed=0
 
     # Icon? excludes the Finder custom-icon file Icon\r that NSWorkspace
     # setIcon creates inside a bundle; without it rsync --delete strips the
-    # custom icon on every run.
+    # custom icon on every run.  Nix Apps.app is excluded so --delete can
+    # never remove the staging app itself: a partial rsync (e.g. App
+    # Management denies rewriting Osaurus.app) must not take the sync agent
+    # down with it, or every later login exits 78 with its exec path gone.
+    # A failed rsync also must not abort the rest of the sync, or apps sorting
+    # after the failing one are never staged.
     out=$(${pkgs.rsync}/bin/rsync -i \
       --recursive --checksum --perms --links --copy-unsafe-links \
-      --specials --delete --chmod=+w --exclude='Icon?' \
-      "$appsEnv/Applications/" "$target/")
+      --specials --delete --chmod=+w --exclude='Icon?' --exclude='Nix Apps.app' \
+      "$appsEnv/Applications/" "$target/") || failed=1
     if [ -n "$out" ]; then changed=1; fi
 
-    # Keep the staging app itself visible in Applications too (deleted by the
-    # rsync --delete above on every run).
+    # Keep the staging app itself visible in Applications too.
     out=$(${pkgs.rsync}/bin/rsync -i \
       --recursive --checksum --perms --links --copy-unsafe-links \
       --specials --delete --chmod=+w --exclude='Icon?' \
-      "$selfApp" "$target/")
+      "$selfApp" "$target/") || failed=1
     if [ -n "$out" ]; then changed=1; fi
 
     # Custom icon on each launcher executable (Login Items uses the executable's
@@ -196,6 +201,11 @@
         /bin/sleep 1
         /bin/launchctl bootstrap "gui/$UID" "$HOME/Library/LaunchAgents/$agent.plist" >/dev/null 2>&1 || true
       done
+    fi
+
+    if [ "$failed" != 0 ]; then
+      echo "nix-apps-sync: one or more app copies failed (App Management grant missing for Nix Apps.app?)" >&2
+      exit 1
     fi
   '';
 
