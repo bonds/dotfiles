@@ -22,6 +22,14 @@ in [
       raven = final.callPackage ../../pkgs/raven {};
     };
   })
+  (final: _prev: {
+    # Palimpsest — SwiftPM app built module-by-module with Xcode's swiftc;
+    # source is the locked local-repo flake input.
+    palimpsest = final.callPackage ../../pkgs/palimpsest {
+      inherit (final) mkDarwinPackage;
+      src = inputs.palimpsest;
+    };
+  })
   (final: _prev: let
     inherit (final) lib;
     mk = args:

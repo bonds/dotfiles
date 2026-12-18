@@ -282,6 +282,7 @@ in {
         ../../modules/home/photo-export.nix
         ../../modules/home/pi.nix
         ../../modules/home/orca.nix
+        ../../modules/home/palimpsest.nix
         ../../modules/home/polyptych.nix
         ../../modules/home/reel-summarize.nix
         inputs.hermes-agent.homeManagerModules.default
