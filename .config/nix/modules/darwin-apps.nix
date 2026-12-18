@@ -140,7 +140,7 @@
       name="$1"
       src="$2"
       dst="$target/$name"
-      if [ -d "$dst" ] && [ -z "$(${pkgs.rsync}/bin/rsync -n -i --recursive --checksum --exclude='Icon?' "$src/" "$dst/")" ]; then
+      if [ -d "$dst" ] && [ -z "$(${pkgs.rsync}/bin/rsync -n -i --recursive --links --checksum --exclude='Icon?' "$src/" "$dst/")" ]; then
         return 0
       fi
       tmp="$tmpRoot/$name"

@@ -37,8 +37,11 @@ write.
 Do not rsync into an existing bundle. In `modules/darwin-apps.nix`'s
 `nix-apps-sync`:
 
-1. Compare source vs target with a read-only `rsync -n -i --recursive
-   --checksum --exclude='Icon?'`.
+1. Compare source vs target with a read-only `rsync -n -i --recursive --links
+   --checksum --exclude='Icon?'`. The `--links` matters: without it rsync prints
+   `skipping non-regular file` on **stdout** for every framework symlink, so the
+   non-empty output marks every Electron/Sparkle app as changed and re-copies
+   multi-GB bundles on every login.
 2. If changed, `ditto` the resolved source bundle into
    `$target/.nix-apps-tmp/<name>`, `chmod -R u+w`, preserve the old bundle's
    `Icon\r` file and bundle-level `com.apple.FinderInfo` xattr, then
