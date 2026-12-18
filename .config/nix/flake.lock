@@ -236,10 +236,10 @@
     "palimpsest": {
       "flake": false,
       "locked": {
-        "dirtyRev": "28a74d9ebebc9e56ac10c831a99067456f9a3e04-dirty",
-        "dirtyShortRev": "28a74d9-dirty",
-        "lastModified": 1797606348,
-        "narHash": "sha256-suxNqVLoNwdgeip7Y9/7R6D34NWzKbNgpICV0l8Eh0g=",
+        "dirtyRev": "77cf787c010ab91246d9b6b294191b5d400acad0-dirty",
+        "dirtyShortRev": "77cf787-dirty",
+        "lastModified": 1797606803,
+        "narHash": "sha256-JmV0ck+vVjkHlnZHs7aMbz7bsYwsMceA03VYNlVkxHE=",
         "type": "git",
         "url": "file:///Users/scott/src/bonds/palimpsest"
       },
