@@ -6,8 +6,11 @@
 // /dragon/media/photos/.
 //
 // Threading model: single-threaded CLI (one session held open for the run).
+#include <errno.h>
+#include <fcntl.h>
 #include <netdb.h>
 #include <netinet/in.h>
+#include <poll.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -32,6 +35,47 @@ static int die(const char *msg) {
   return 1;
 }
 
+// Per-address TCP connect timeout. A blocking connect() to an unreachable
+// Tailscale peer hangs for the kernel's full SYN-retry budget (minutes), so
+// the 02:00 dark-wake run took 11 minutes to fail; with this it fails in 10s
+// per address and the wrapper's wait-for-network loop can retry.
+#define SFTP_CONNECT_TIMEOUT_MS 10000
+
+// connect() with a timeout: switch to non-blocking, wait with poll(), check
+// SO_ERROR, then restore blocking mode for libssh2. Returns 0 on success.
+static int connect_with_timeout(int sock, const struct sockaddr *addr,
+                                socklen_t addrlen, int timeout_ms) {
+  int flags = fcntl(sock, F_GETFL, 0);
+  if (flags < 0) return -1;
+  if (fcntl(sock, F_SETFL, flags | O_NONBLOCK) < 0) return -1;
+
+  int rc = connect(sock, addr, addrlen);
+  if (rc < 0 && errno != EINPROGRESS) return -1;
+  if (rc < 0) {
+    struct pollfd pfd;
+    pfd.fd = sock;
+    pfd.events = POLLOUT;
+    pfd.revents = 0;
+    int prc;
+    do {
+      prc = poll(&pfd, 1, timeout_ms);
+    } while (prc < 0 && errno == EINTR);
+    if (prc <= 0) {
+      if (prc == 0) errno = ETIMEDOUT;
+      return -1;
+    }
+    int soerr = 0;
+    socklen_t len = sizeof(soerr);
+    if (getsockopt(sock, SOL_SOCKET, SO_ERROR, &soerr, &len) < 0) return -1;
+    if (soerr != 0) {
+      errno = soerr;
+      return -1;
+    }
+  }
+  if (fcntl(sock, F_SETFL, flags) < 0) return -1;
+  return 0;
+}
+
 // Open SSH+SFTP session to host/port as user, authenticating with keyfile.
 // Allocates *out (caller releases with photo_sftp_close). Returns 0 on success.
 int photo_sftp_open(PhotoSftp **out, const char *host, int port,
@@ -51,7 +95,9 @@ int photo_sftp_open(PhotoSftp **out, const char *host, int port,
   for (struct addrinfo *ai = res; ai; ai = ai->ai_next) {
     sock = socket(ai->ai_family, ai->ai_socktype, ai->ai_protocol);
     if (sock < 0) continue;
-    if (connect(sock, ai->ai_addr, ai->ai_addrlen) == 0) break;
+    if (connect_with_timeout(sock, ai->ai_addr, ai->ai_addrlen,
+                             SFTP_CONNECT_TIMEOUT_MS) == 0)
+      break;
     close(sock);
     sock = -1;
   }

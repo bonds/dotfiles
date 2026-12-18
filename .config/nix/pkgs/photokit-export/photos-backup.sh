@@ -66,14 +66,63 @@ if [ ! -x "$APP/Contents/MacOS/photo-export" ]; then
   exit 1
 fi
 
+CONFIG="$HOME/Library/Application Support/photo-export/config.toml"
+
 # Confirm SFTP is configured (not accidentally falling back to a nonexistent SMB mount).
-if [ ! -f "$HOME/Library/Application Support/photo-export/config.toml" ] || \
-   ! grep -q '^remoteHost' "$HOME/Library/Application Support/photo-export/config.toml"; then
+if [ ! -f "$CONFIG" ] || ! grep -q '^remoteHost' "$CONFIG"; then
   echo "$(date) — backup FAILED (exit 1): config.toml missing remoteHost (SFTP not configured); refusing to run" >> "$LOGFILE"
   exit 1
 fi
 
-echo "$(date) — launching photo-export over SFTP..." >> "$LOGFILE"
+# Remote host candidates in the same order photo-export.swift tries them:
+# the configured remoteHost, then LAN mDNS, then Tailscale MagicDNS.
+sftp_candidates() {
+  local host
+  host=$(sed -n 's/^remoteHost *= *"\(.*\)"/\1/p' "$CONFIG" | head -1)
+  printf '%s\n' "$host"
+  local h
+  for h in sophrosyne.local sophrosyne.taileafac.ts.net; do
+    [ "$h" = "$host" ] || printf '%s\n' "$h"
+  done
+}
+
+# TCP probe: is any SFTP candidate accepting connections on 22?
+sftp_reachable() {
+  local host
+  for host in $(sftp_candidates); do
+    [ -n "$host" ] || continue
+    if /usr/bin/nc -z -G 5 "$host" 22 >/dev/null 2>&1; then
+      return 0
+    fi
+  done
+  return 1
+}
+
+# Wait for the network before launching. launchd fires this job at 02:00 during
+# a DarkWake (Mac asleep, Tailscale has no route, mDNS unresolvable), and
+# photo-export used to burn 11 minutes in connect()s then fail — 2026-12-18 —
+# leaving /var/lib/photo-backup/last-login stale past 30h. Wait up to
+# NET_WAIT_SECS for a wake, then retry once if the session drops mid-run.
+NET_WAIT_SECS=900
+wait_for_sftp() {
+  local secs="$1"
+  sftp_reachable && return 0
+  echo "$(date) — sophrosyne unreachable (asleep / no network?); waiting up to ${secs}s..." >> "$LOGFILE"
+  local until=$(( $(date +%s) + secs ))
+  while ! sftp_reachable; do
+    if [ "$(date +%s)" -ge "$until" ]; then
+      return 1
+    fi
+    sleep 15
+  done
+  echo "$(date) — sophrosyne reachable; proceeding" >> "$LOGFILE"
+  return 0
+}
+
+if ! wait_for_sftp "$NET_WAIT_SECS"; then
+  echo "$(date) — backup FAILED (exit 1): sophrosyne unreachable for ${NET_WAIT_SECS}s; giving up" >> "$LOGFILE"
+  exit 1
+fi
 
 # MUST launch via `open` so macOS registers the app identity with TCC (direct
 # exec of the binary gets PHAuthorizationStatusDenied). Use the EXPLICIT app
@@ -87,28 +136,46 @@ echo "$(date) — launching photo-export over SFTP..." >> "$LOGFILE"
 # while a fatal error exits(1) before that line (TCC denial, no SFTP session,
 # unwritable dest). Nothing else counts as success: an unconditional "backup
 # complete" is how a dead backup looked healthy for weeks.
-START=$(wc -c < "$RUNLOG" 2>/dev/null || echo 0)
-OPEN_RC=0
-open -j -W "$APP" 2>>"$ERRFILE" >>"$LOGFILE" || OPEN_RC=$?
+ATTEMPTS=2
+attempt=1
+while :; do
+  echo "$(date) — launching photo-export over SFTP (attempt $attempt/$ATTEMPTS)..." >> "$LOGFILE"
+  START=$(wc -c < "$RUNLOG" 2>/dev/null || echo 0)
+  OPEN_RC=0
+  open -j -W "$APP" 2>>"$ERRFILE" >>"$LOGFILE" || OPEN_RC=$?
 
-RUN_OUT=$(tail -c "+$((START + 1))" "$RUNLOG" 2>/dev/null || true)
-printf '%s\n' "$RUN_OUT" > "$RUNCOPY"
-SUMMARY=$(printf '%s\n' "$RUN_OUT" | grep -m1 '^photo-export: SUMMARY exported=' || true)
-FATAL=$(printf '%s\n' "$RUN_OUT" | grep -m1 'FATAL' || true)
+  RUN_OUT=$(tail -c "+$((START + 1))" "$RUNLOG" 2>/dev/null || true)
+  printf '%s\n' "$RUN_OUT" > "$RUNCOPY"
+  SUMMARY=$(printf '%s\n' "$RUN_OUT" | grep -m1 '^photo-export: SUMMARY exported=' || true)
+  FATAL=$(printf '%s\n' "$RUN_OUT" | grep -m1 'FATAL' || true)
 
-if [ "$OPEN_RC" -ne 0 ]; then
-  echo "$(date) — backup FAILED (exit $OPEN_RC): open could not launch or finish $APP; see $ERRFILE" >> "$LOGFILE"
-  exit "$OPEN_RC"
-fi
+  if [ "$OPEN_RC" -ne 0 ]; then
+    echo "$(date) — backup FAILED (exit $OPEN_RC): open could not launch or finish $APP; see $ERRFILE" >> "$LOGFILE"
+    exit "$OPEN_RC"
+  fi
 
-if [ -z "$SUMMARY" ]; then
-  echo "$(date) — backup FAILED (exit 1): photo-export exited before SUMMARY${FATAL:+ — $FATAL}; see $RUNCOPY" >> "$LOGFILE"
-  exit 1
-fi
+  if [ -z "$SUMMARY" ]; then
+    # A failed SFTP session (network dropped mid-wake) is worth one retry
+    # after waiting for the network again; anything else (TCC denial,
+    # unwritable dest) fails now.
+    if printf '%s' "$FATAL" | grep -q 'cannot open SFTP session' && [ "$attempt" -lt "$ATTEMPTS" ]; then
+      echo "$(date) — attempt $attempt/$ATTEMPTS failed ($FATAL); retrying" >> "$LOGFILE"
+      attempt=$((attempt + 1))
+      if ! wait_for_sftp "$NET_WAIT_SECS"; then
+        echo "$(date) — backup FAILED (exit 1): sophrosyne unreachable for ${NET_WAIT_SECS}s on retry; giving up" >> "$LOGFILE"
+        exit 1
+      fi
+      continue
+    fi
+    echo "$(date) — backup FAILED (exit 1): photo-export exited before SUMMARY${FATAL:+ — $FATAL}; see $RUNCOPY" >> "$LOGFILE"
+    exit 1
+  fi
 
-if printf '%s' "$SUMMARY" | grep -qE 'failed=[1-9]'; then
-  echo "$(date) — backup FAILED (exit 1): $SUMMARY; see $RUNCOPY" >> "$LOGFILE"
-  exit 1
-fi
+  if printf '%s' "$SUMMARY" | grep -qE 'failed=[1-9]'; then
+    echo "$(date) — backup FAILED (exit 1): $SUMMARY; see $RUNCOPY" >> "$LOGFILE"
+    exit 1
+  fi
 
-echo "$(date) — backup complete (${SUMMARY#photo-export: })" >> "$LOGFILE"
+  echo "$(date) — backup complete (${SUMMARY#photo-export: })" >> "$LOGFILE"
+  exit 0
+done
