@@ -122,27 +122,76 @@
     mkdir -p "$target"
     changed=0
     failed=0
+    tmpRoot="$target/.nix-apps-tmp"
+    oldRoot="$target/.nix-apps-old"
+    rm -rf "$tmpRoot" "$oldRoot"
+    mkdir -p "$tmpRoot" "$oldRoot"
 
-    # Icon? excludes the Finder custom-icon file Icon\r that NSWorkspace
-    # setIcon creates inside a bundle; without it rsync --delete strips the
-    # custom icon on every run.  Nix Apps.app is excluded so --delete can
-    # never remove the staging app itself: a partial rsync (e.g. App
-    # Management denies rewriting Osaurus.app) must not take the sync agent
-    # down with it, or every later login exits 78 with its exec path gone.
-    # A failed rsync also must not abort the rest of the sync, or apps sorting
-    # after the failing one are never staged.
-    out=$(${pkgs.rsync}/bin/rsync -i \
-      --recursive --checksum --perms --links --copy-unsafe-links \
-      --specials --delete --chmod=+w --exclude='Icon?' --exclude='Nix Apps.app' \
-      "$appsEnv/Applications/" "$target/") || failed=1
-    if [ -n "$out" ]; then changed=1; fi
+    # Replace an app bundle by copying it fresh and swapping it into place,
+    # instead of rsync-ing into the existing bundle.  macOS App Management
+    # (kTCCServiceSystemPolicyAppBundles) denies in-place writes into
+    # Developer-ID-signed bundles (Osaurus.app, Zen.app) with "Operation not
+    # permitted" on mkstemp, and TCC attributes the write to the child binary
+    # (rsync), not to Nix Apps.app, so granting the staging app does not help.
+    # Creating a bundle and renaming/deleting whole bundles is allowed, so
+    # build the new copy under tmpRoot and swap it in.  Also never let one
+    # failed app abort the rest of the sync or delete Nix Apps.app itself.
+    sync_app() {
+      name="$1"
+      src="$2"
+      dst="$target/$name"
+      if [ -d "$dst" ] && [ -z "$(${pkgs.rsync}/bin/rsync -n -i --recursive --checksum --exclude='Icon?' "$src/" "$dst/")" ]; then
+        return 0
+      fi
+      tmp="$tmpRoot/$name"
+      old="$oldRoot/$name"
+      rm -rf "$tmp"
+      /usr/bin/ditto "$src" "$tmp" || return 1
+      /bin/chmod -R u+w "$tmp"
+      # Preserve the Finder custom-icon file (Icon\r) and the bundle-level
+      # FinderInfo xattr: setIcon writes them inside the bundle, which for a
+      # notarized app would need the App Management grant on every update.
+      if [ -e "$dst/Icon"$'\r' ]; then
+        /bin/cp "$dst/Icon"$'\r' "$tmp/Icon"$'\r' || true
+      fi
+      if /usr/bin/xattr -p com.apple.FinderInfo "$dst" >/dev/null 2>&1; then
+        /usr/bin/xattr -wx com.apple.FinderInfo \
+          "$(/usr/bin/xattr -px com.apple.FinderInfo "$dst" | tr -d ' \n')" "$tmp" || true
+      fi
+      if [ -e "$dst" ]; then
+        /bin/mv "$dst" "$old" || return 1
+      fi
+      if ! /bin/mv "$tmp" "$dst"; then
+        [ -e "$old" ] && /bin/mv "$old" "$dst" || true
+        return 1
+      fi
+      /bin/rm -rf "$old"
+      changed=1
+      return 0
+    }
 
-    # Keep the staging app itself visible in Applications too.
-    out=$(${pkgs.rsync}/bin/rsync -i \
-      --recursive --checksum --perms --links --copy-unsafe-links \
-      --specials --delete --chmod=+w --exclude='Icon?' \
-      "$selfApp" "$target/") || failed=1
-    if [ -n "$out" ]; then changed=1; fi
+    for link in "$appsEnv/Applications"/*.app; do
+      [ -e "$link" ] || continue
+      name="$(basename "$link")"
+      [ "$name" = "Nix Apps.app" ] && continue
+      sync_app "$name" "$(${pkgs.coreutils}/bin/readlink -f "$link")" || failed=1
+    done
+    sync_app "Nix Apps.app" "$selfApp" || failed=1
+
+    # Remove apps no longer in the home-manager apps env.
+    for entry in "$target"/*.app; do
+      [ -e "$entry" ] || continue
+      name="$(basename "$entry")"
+      [ "$name" = "Nix Apps.app" ] && continue
+      if [ ! -e "$appsEnv/Applications/$name" ]; then
+        if /bin/mv "$entry" "$oldRoot/$name" 2>/dev/null && /bin/rm -rf "$oldRoot/$name"; then
+          changed=1
+        else
+          failed=1
+        fi
+      fi
+    done
+    rm -rf "$tmpRoot" "$oldRoot"
 
     # Custom icon on each launcher executable (Login Items uses the executable's
     # own icon, not the enclosing bundle's).

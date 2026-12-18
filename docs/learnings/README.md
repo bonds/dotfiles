@@ -116,3 +116,4 @@ lesson that was true once is still a lesson about why it changed.
 - [2026-12-15 — macOS curl fails with 'cert already in hash table' against some TLS hosts](2026-12-15-curl-tls-cert-already-in-hash-table.md)
 - [2026-12-16 — TCC and Login Items blame the launchd job's root executable, not the script](2026-12-16-tcc-login-items-blame-launchd-root-executable.md)
 - [2026-12-16 — Login Items names legacy daemons from the executable basename and its file icon; BTM caches the path per label](2026-12-16-login-items-legacy-name-icon-and-btm-path-cache.md)
+- [2026-12-18 — App Management denies in-place writes from the sync app's rsync; swap whole bundles instead](2026-12-18-app-management-denies-child-rsync.md)
