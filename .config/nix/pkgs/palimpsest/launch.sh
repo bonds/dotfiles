@@ -22,6 +22,20 @@ if [ -z "${PAL_MODEL_KEY_FILE:-}" ]; then
   done
 fi
 
+# Exa web-search key: environment wins; otherwise the Pal-specific Keychain
+# item, then the key Osaurus saved, so search works without a tunnel or a
+# plaintext key in the repo.
+if [ -z "${PAL_EXA_API_KEY:-}" ]; then
+  for item in "dev.bonds.palimpsest.exa.api_key:exa" "ai.osaurus.search:exa.api_key"; do
+    service="${item%%:*}"
+    account="${item#*:}"
+    if key="$(/usr/bin/security find-generic-password -s "$service" -a "$account" -w 2>/dev/null)" && [ -n "$key" ]; then
+      export PAL_EXA_API_KEY="$key"
+      break
+    fi
+  done
+fi
+
 if [ ! -S "$SOCKET" ]; then
   LOGDIR="$HOME/Library/Logs/Palimpsest"
   mkdir -p "$LOGDIR"
