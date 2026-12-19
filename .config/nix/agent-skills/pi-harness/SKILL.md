@@ -49,7 +49,7 @@ from `<available_skills>` by design — that is not a discovery failure.
 | `learnings-capture.ts` | appends tool failures to the shared inbox at `~/.local/share/agents/memory/inbox.md` |
 | `corrections-capture.ts` | appends user corrections and stated rules to the same inbox, with the action being corrected |
 | `record-learning.ts` | `learning` tool: writes + indexes `<repo>/docs/learnings/` |
-| `auto-compact.ts` | DISABLED 2026-12-16 (moved to `pkgs/pi/disabled-extensions/`): compacts at `agent_settled` once context passes max(100k, 10% of window), capped at 80% of it — silent, and never mid-task. pi `compaction.enabled=false`, OMP `compaction.enabled=false` |
+| `auto-compact.ts` | ENABLED (re-enabled 2026-12-17; see decisions.md): compacts at `agent_settled` once context passes max(100k, 10% of window), capped at 80% of it — silent, and never mid-task. pi `compaction.enabled=true` (built-in threshold ~1.03M stays as the last-resort net); OMP uses its own `compaction.thresholdPercent = 10` and does not link this extension |
 | `session-recall.ts` | `recall` tool: search past session JSONL |
 | `memory-brief.ts` | injects `mem brief` as a `<memory>` prompt section at session start; footer badge shows `nightly 5d · inbox N · M clash` (absent when both are clear) |
 | `memory-recall.ts` | gated per-prompt recall: past-tense questions get 2 archive hits as an invisible message, capped at 1.6 s |
