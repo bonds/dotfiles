@@ -8397,7 +8397,8 @@ def completions_bash(parser) -> str:
         '            case "$path" in',
     ]
     for key, opts in options.items():
-        out.append(f'                "{key}") COMPREPLY=( $(compgen -W \'{' '.join(opts)}\' -- "$cur") ) ;;')
+        words = " ".join(opts)
+        out.append(f'                "{key}") COMPREPLY=( $(compgen -W \'{words}\' -- "$cur") ) ;;')
     out += [
         "            esac",
         "            return 0",
@@ -8407,7 +8408,8 @@ def completions_bash(parser) -> str:
     ]
     for key, kids in children.items():
         if key and kids:
-            out.append(f'        "{key}") COMPREPLY=( $(compgen -W \'{' '.join(kids)}\' -- "$cur") ) ;;')
+            words = " ".join(kids)
+            out.append(f'        "{key}") COMPREPLY=( $(compgen -W \'{words}\' -- "$cur") ) ;;')
     for key, specs in positionals.items():
         out += [f'        "{key}")', '            case "$npos" in']
         for index, spec in specs:
