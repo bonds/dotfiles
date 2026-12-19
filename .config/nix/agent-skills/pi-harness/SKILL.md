@@ -24,6 +24,7 @@ from `<available_skills>` by design — that is not a discovery failure.
 | `pkgs/pi/extensions/` | `~/.config/pi/extensions` | the extensions below |
 | `pkgs/pi/prompts/` | `~/.config/pi/prompts` | `/review`, `/ship`, `/nr`, `/learn`, `/distill` |
 | `pkgs/pi/keybindings.json` | `~/.config/pi/keybindings.json` | `ctrl+shift+n` new, `+r` resume, `+t` tree |
+| `pkgs/pi/APPEND_SYSTEM.md` | `~/.config/pi/APPEND_SYSTEM.md` | appended to pi's system prompt every turn: the "act, don't ask" rule |
 | `pkgs/pi/decisions.md` | `~/DECISIONS.md` | settled choices and their rationale |
 | `pkgs/pi/evals/` | not linked | routing evals, run from the repo |
 | `agent-skills/` | per-skill symlinks | shared with every harness |

@@ -110,6 +110,9 @@ in {
       # shared with the other agents.
       ".config/pi/extensions".source = piConfig + "/extensions";
       ".config/pi/prompts".source = piConfig + "/prompts";
+      # Appended to pi's system prompt every turn: the "act, don't ask" rule
+      # that cuts the ~21% of user turns that were just "yes"/"proceed".
+      ".config/pi/APPEND_SYSTEM.md".source = piConfig + "/APPEND_SYSTEM.md";
       ".config/pi/keybindings.json".source = piConfig + "/keybindings.json";
 
       # Settled decisions and their rationale: AGENTS.md says what to do, this
