@@ -3,11 +3,17 @@
   // The kitty image protocol stretches the image to width x height terminal cells
   // (preserveAspectRatio is iTerm-only). The cropped Apple glyph is 352x434, so
   // 18x11 cells matches its aspect ratio at a typical ~1:2 cell shape.
+  // Fastfetch pads the logo on the right by default; move that padding to the
+  // left so the glyph's right edge sits flush against the left-aligned info.
   "logo": {
     "type": "kitty",
     "source": "~/.config/fastfetch/apple.png",
     "width": 18,
-    "height": 11
+    "height": 11,
+    "padding": {
+      "left": 2,
+      "right": 0
+    }
   },
   "modules": [
     "title",
