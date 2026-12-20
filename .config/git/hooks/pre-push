@@ -3,7 +3,9 @@
 # Activated by core.hooksPath = ~/.config/git/hooks in the dotfiles repo's config.
 # Validates the COMMITTED tree being pushed — not a working copy — by archiving the
 # pushed commit into a temp dir and running there:
-#   nix flake check --no-build --all-systems   (format, deadnix, gitleaks, machine evals)
+#   bin/docs-check                            (docs vs the tree: paths, tables, counts)
+#   nix flake check --no-build --all-systems  (evaluates every check)
+#   nix build .#checks.<system>.{format,deadnix,statix,secrets}-check  (the cheap ones)
 #   nix eval --raw .#<machine>.config.system.build.toplevel.drvPath   (per machine)
 # --all-systems avoids the "omitted these incompatible systems" warning.
 # Bypass with: git push --no-verify
@@ -50,6 +52,19 @@ git --git-dir="$git_dir" archive "$sha" | tar -x -C "$tree"
 flake_dir="$tree/.config/nix"
 if [ ! -f "$flake_dir/flake.nix" ]; then
 	echo "pre-push: ${sha:0:7} has no .config/nix/flake.nix — refusing to push." >&2
+	exit 1
+fi
+
+if [ ! -x "$tree/bin/docs-check" ]; then
+	echo "pre-push: ${sha:0:7} has no executable bin/docs-check — refusing to push." >&2
+	echo "  (An older commit predating docs-check? Bypass with 'git push --no-verify'.)" >&2
+	exit 1
+fi
+
+echo "pre-push: bin/docs-check on the tree of ${sha:0:7}..."
+if ! "$tree/bin/docs-check"; then
+	echo "pre-push: docs-check FAILED — push aborted." >&2
+	echo "  Fix the docs above (bin/docs-check --fix rewrites tables/counts) or bypass with 'git push --no-verify'." >&2
 	exit 1
 fi
 

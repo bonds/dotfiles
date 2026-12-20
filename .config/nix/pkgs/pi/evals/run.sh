@@ -4,7 +4,7 @@
 # Runs every case in cases.txt through `pi --print` in a throwaway directory
 # and checks that the answer contains the expected substrings. The point is to
 # make context edits measurable: after changing `~/AGENTS.md` or a skill
-# description you get "9/13" instead of a feeling.
+# description you get "9/19" instead of a feeling.
 #
 # Why the scratch dir is under $HOME: context files load from the working
 # directory and its ancestors, so `~/AGENTS.md` only applies below `$HOME`.

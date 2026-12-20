@@ -54,6 +54,7 @@ from `<available_skills>` by design — that is not a discovery failure.
 | `memory-brief.ts` | injects `mem brief` as a `<memory>` prompt section at session start; footer badge shows `nightly 5d · inbox N · M clash` (absent when both are clear) |
 | `memory-recall.ts` | gated per-prompt recall: past-tense questions get 2 archive hits as an invisible message, capped at 1.6 s |
 | `learning-nudge.ts` | one invisible line at `turn_end` when a failure was fixed by a retry with different arguments |
+| `failure-hint.ts` | on a failed tool call, asks `mem prior` whether the archive already knows this failure class and injects the fix |
 | `learnings-by-path.ts` | when a file is read or edited, names up to three `docs/learnings` entries whose text already mentions that path (once per entry per session, invisible) |
 
 Rules that keep these safe: no model calls, never throw into the run (wrap

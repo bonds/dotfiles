@@ -4,11 +4,12 @@
 > commands, flake structure, per-machine gotchas — and `~/DECISIONS.md` for the
 > *why* behind choices that look odd; read it before proposing to change one.
 
-Personal dotfiles: one bare git repo shared by accismus and sophrosyne. On
+Personal dotfiles: one repo shared by accismus, sophrosyne and metanoia. On
 accismus the git dir is `~/.local/share/dotfiles/bare`, edits are made in the
 `~/.local/share/dotfiles/worktree` checkout, and `$HOME` is the apply checkout
-`nr` builds; sophrosyne keeps a flat bare repo with work tree `$HOME`. Layout,
-alias mechanics and apply recipes: the `dotfiles-layout` skill.
+`nr` builds; sophrosyne keeps a flat bare repo with work tree `$HOME`;
+metanoia's is `~/.config/dotfiles`. Layout, alias mechanics and apply recipes:
+the `dotfiles-layout` skill.
 
 ## Skills
 

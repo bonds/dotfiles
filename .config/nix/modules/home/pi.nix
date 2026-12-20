@@ -19,7 +19,7 @@
 #   agent-skills/         shared with every agent (see skillLinks below)
 #   lib/deepinfra-models.nix  the provider block, also used by OMP (omp.nix)
 #   pkgs/pi/extensions/   safety + UX extensions
-#   pkgs/pi/prompts/      /review, /ship, /nr, /learn
+#   pkgs/pi/prompts/      /review, /ship, /nr, /learn, /distill
 #   pkgs/pi/keybindings.json
 #   (mcp.json is generated below)
 #

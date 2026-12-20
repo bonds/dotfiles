@@ -15,7 +15,7 @@
 # suites that only run in a package's checkPhase are invisible to it.
 #
 # Not covered here, deliberately:
-#   - the 16 routing evals in .config/nix/pkgs/pi/evals/ — they need a Deep
+#   - the 19 routing evals in .config/nix/pkgs/pi/evals/ — they need a Deep
 #     Infra API key and cost money per run, so they stay a manual step.
 #   - building the x86_64-linux toplevels; those need a Linux runner (see the
 #     optional second job below).
@@ -31,10 +31,16 @@ on:
   push:
     paths:
       - ".config/nix/**"
+      - "bin/docs-check"
+      - "README.md"
+      - "AGENTS.md"
       - ".github/workflows/nix-flake-check.yml"
   pull_request:
     paths:
       - ".config/nix/**"
+      - "bin/docs-check"
+      - "README.md"
+      - "AGENTS.md"
       - ".github/workflows/nix-flake-check.yml"
   workflow_dispatch:
 
@@ -43,6 +49,9 @@ jobs:
     runs-on: macos-14
     steps:
       - uses: actions/checkout@v4
+
+      - name: docs check
+        run: ./bin/docs-check
 
       - name: Install Nix
         uses: DeterminateSystems/nix-installer-action@v14

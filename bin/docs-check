@@ -1,0 +1,249 @@
+#!/usr/bin/env bash
+# docs-check — fail when the docs disagree with the tree.
+#
+# Checks only facts derivable from the tree: the README Layout-table paths, the
+# generated README skills table, the pi extension/prompt/eval counts, the README
+# checks table (names and test counts), and that the pi-harness extensions table
+# covers every extension. Policy prose (who runs nr, how to push) is not checked
+# — it lives in AGENTS.md and the README points at it.
+#
+# Usage:
+#   bin/docs-check          # check; exit 1 and list every drift found
+#   bin/docs-check --fix    # regenerate the generated blocks/counts, then check
+#
+# Runs from .config/git/hooks/pre-push (on the archived pushed tree) and
+# .github/workflows/nix-flake-check.yml. It is deliberately not a flake check:
+# the flake source is .config/nix, which cannot see the repo-root docs.
+set -u
+
+root="$(cd "$(dirname "$0")/.." && pwd)" || exit 2
+cd "$root" || exit 2
+
+case "${1:-}" in
+--fix) fix=1 ;;
+--help | -h)
+	sed -n '2,15p' "$0" | sed 's/^# \{0,1\}//'
+	exit 0
+	;;
+"")
+	fix=0
+	;;
+*)
+	echo "docs-check: unknown argument: $1 (try --help)" >&2
+	exit 2
+	;;
+esac
+
+fails=0
+fail() {
+	printf 'docs-check: %s\n' "$*" >&2
+	fails=$((fails + 1))
+}
+
+tmp="$(mktemp -d "${TMPDIR:-/tmp}/docs-check.XXXXXX")" || exit 2
+trap 'rm -rf "$tmp"' EXIT
+
+# ---- derivable facts --------------------------------------------------------
+
+ext_dir=.config/nix/pkgs/pi/extensions
+prompt_dir=.config/nix/pkgs/pi/prompts
+evals=.config/nix/pkgs/pi/evals/cases.txt
+pi_skill=.config/nix/agent-skills/pi-harness/SKILL.md
+skill_start='<!-- docs-check:skills -->'
+skill_end='<!-- /docs-check -->'
+
+ext_count=$(ls -1 "$ext_dir" | grep -v '^tests$' | wc -l | tr -d ' ')
+prompt_count=$(ls -1 "$prompt_dir"/*.md | wc -l | tr -d ' ')
+eval_count=$(grep -c '^### ' "$evals")
+what_tests=$(grep -rh 'def test_' .config/nix/pkgs/nix-what-changed --include='*.py' | wc -l | tr -d ' ')
+reel_tests=$(grep -rh 'def test_' .config/nix/pkgs/reel-summarize --include='*.py' | wc -l | tr -d ' ')
+
+skills_table() {
+	printf '| skill | use it when |\n'
+	printf '|---|---|\n'
+	for dir in .config/nix/agent-skills/*/; do
+		[ -f "${dir}SKILL.md" ] || continue
+		name=$(basename "$dir")
+		desc=$(awk '
+			/^description:/ {
+				sub(/^description:[ ]*/, "")
+				if (substr($0, 1, 1) == "\"") { sub(/^"/, ""); sub(/"$/, "") }
+				print
+				exit
+			}' "${dir}SKILL.md")
+		case "$desc" in
+		*"Use "*) use="Use ${desc#*Use }" ;;
+		*) use="$desc" ;;
+		esac
+		use=$(printf '%s' "$use" | sed 's/|/\\|/g')
+		printf '| `%s` | %s |\n' "$name" "$use"
+	done
+}
+skills_table >"$tmp/skills.md"
+
+# Replace the lines between two exact marker lines in $1 with the contents of $4.
+replace_block() {
+	awk -v start="$2" -v end="$3" -v content="$4" '
+		$0 == start {
+			print start
+			while ((getline line < content) > 0) print line
+			close(content)
+			skipping = 1
+			next
+		}
+		skipping && $0 == end { skipping = 0 }
+		!skipping { print }
+	' "$1" >"$tmp/rewrite" && mv "$tmp/rewrite" "$1"
+}
+
+has_marker_pair() {
+	grep -qxF "$2" "$1" && grep -qxF "$3" "$1"
+}
+
+# Multiline-aware: prose wraps, so "19\nrouting evals" must still match. Perl
+# -0 slurps the file. Backrefs in the replacement must be written ${1}, not \1
+# — "\1" followed by a digit is parsed as a numbered capture, not \1 + text.
+fix_count() { # file regex replacement-text (perl syntax)
+	perl -0pi -e "s/$2/$3/g" "$1"
+}
+
+# ---- --fix: rewrite the generated bits --------------------------------------
+
+if [ "$fix" = 1 ]; then
+	if has_marker_pair README.md "$skill_start" "$skill_end"; then
+		replace_block README.md "$skill_start" "$skill_end" "$tmp/skills.md"
+	else
+		fail "README.md lacks the $skill_start / $skill_end markers"
+	fi
+	fix_count README.md '[0-9]+(\s+)extensions' "${ext_count} extensions"
+	fix_count README.md '[0-9]+(\s+)prompt templates' "${prompt_count} prompt templates"
+	for f in README.md AGENTS.md .config/nix/AGENTS.md .config/git/hooks/pre-push \
+		.github/workflows/*.yml .config/nix/agent-skills/*/SKILL.md \
+		.config/nix/pkgs/pi/evals/run.sh; do
+		[ -f "$f" ] || continue
+		if tr '\n' ' ' <"$f" | grep -qE '[0-9]+ +routing evals'; then
+			fix_count "$f" '[0-9]+(\s+)routing(\s+)evals' "${eval_count} routing evals"
+		fi
+	done
+	fix_count README.md '(\| `what-changed-test` \| )[0-9]+( tests \|)' "\${1}${what_tests}\${2}"
+	fix_count README.md '(\| `reel-summarize-test` \| )[0-9]+( tests \|)' "\${1}${reel_tests}\${2}"
+fi
+
+# ---- check: README Layout table paths exist ---------------------------------
+
+awk '
+	/^## Layout/ { on = 1; next }
+	/^## / { on = 0 }
+	on && /^\| `/ { print }
+' README.md | sed -n 's/^| `\([^`]*\)`.*/\1/p' >"$tmp/layout-paths"
+
+check_path() { # label path
+	if [ ! -e "${2%/}" ]; then
+		fail "README Layout: \`$1\` does not exist (looked for \`$2\`)"
+	fi
+}
+
+while IFS= read -r raw; do
+	case "$raw" in
+	DECISIONS.md)
+		# Generated at $HOME by home-manager from the tracked source.
+		check_path "$raw" .config/nix/pkgs/pi/decisions.md
+		;;
+	*"{"*)
+		prefix=${raw%%\{*}
+		rest=${raw#*\{}
+		middle=${rest%%\}*}
+		suffix=${rest#*\}}
+		IFS=',' read -ra items <<<"$middle"
+		for it in "${items[@]}"; do
+			check_path "$raw" "${prefix}${it}${suffix}"
+		done
+		;;
+	*)
+		check_path "$raw" "$raw"
+		;;
+	esac
+done <"$tmp/layout-paths"
+
+# ---- check: README skills table matches the skills directory ----------------
+
+if has_marker_pair README.md "$skill_start" "$skill_end"; then
+	awk -v s="$skill_start" -v e="$skill_end" '
+		$0 == s { on = 1; next }
+		$0 == e { on = 0 }
+		on { print }
+	' README.md >"$tmp/readme-skills"
+	if ! diff -u "$tmp/skills.md" "$tmp/readme-skills" >"$tmp/skills.diff"; then
+		fail "README skills table drifts from .config/nix/agent-skills (run: bin/docs-check --fix)"
+		sed 's/^/  /' "$tmp/skills.diff" >&2
+	fi
+else
+	fail "README.md lacks the $skill_start / $skill_end markers"
+fi
+
+# ---- check: pi counts in the docs -------------------------------------------
+
+check_counts() { # file label regex number
+	local file="$1" label="$2" regex="$3" want="$4" n
+	for n in $(tr '\n' ' ' <"$file" | tr -s ' ' | grep -oE "$regex" | awk '{print $1}'); do
+		if [ "$n" != "$want" ]; then
+			fail "$file says $n $label; tree has $want (run: bin/docs-check --fix)"
+		fi
+	done
+}
+
+check_counts README.md extensions '[0-9]+ extensions' "$ext_count"
+check_counts README.md "prompt templates" '[0-9]+ prompt templates' "$prompt_count"
+
+for f in README.md AGENTS.md .config/nix/AGENTS.md .config/git/hooks/pre-push \
+	.github/workflows/*.yml .config/nix/agent-skills/*/SKILL.md \
+	.config/nix/pkgs/pi/evals/run.sh; do
+	[ -f "$f" ] || continue
+	check_counts "$f" "routing evals" '[0-9]+ routing evals' "$eval_count"
+done
+
+for p in "$prompt_dir"/*.md; do
+	stem=$(basename "$p" .md)
+	grep -qF "/$stem" README.md || fail "README does not mention prompt template /$stem"
+	grep -qF "/$stem" "$pi_skill" || fail "pi-harness SKILL.md does not mention prompt template /$stem"
+done
+
+# ---- check: README checks table matches checks.nix --------------------------
+
+sed -n 's/^      \([a-z][a-z0-9-]*\) =.*/\1/p' .config/nix/flake/checks.nix | sort -u >"$tmp/checks-nix"
+awk '
+	/^## The flake/ { on = 1; next }
+	/^## / { on = 0 }
+	on && /^\| `/ { print }
+' README.md | sed -n 's/^| `\([a-z][a-z0-9-]*\)`.*/\1/p' | sort -u >"$tmp/checks-readme"
+
+if ! diff -u "$tmp/checks-nix" "$tmp/checks-readme" >"$tmp/checks.diff"; then
+	fail "README checks table drifts from .config/nix/flake/checks.nix (missing: -, extra: +)"
+	sed 's/^/  /' "$tmp/checks.diff" >&2
+fi
+
+for pair in "what-changed-test:$what_tests" "reel-summarize-test:$reel_tests"; do
+	name=${pair%%:*}
+	want=${pair#*:}
+	got=$(sed -n "s/^| \`$name\` | \\([0-9][0-9]*\\) tests |\$/\\1/p" README.md)
+	if [ "$got" != "$want" ]; then
+		fail "README checks table: $name says ${got:-no test count}; tree has $want (run: bin/docs-check --fix)"
+	fi
+done
+
+# ---- check: pi-harness Extensions table covers every entry ------------------
+
+while IFS= read -r entry; do
+	[ -n "$entry" ] || continue
+	if ! grep -qF "\`$entry\`" "$pi_skill" && ! grep -qF "\`$entry/\`" "$pi_skill"; then
+		fail "pi-harness SKILL.md Extensions table is missing $entry"
+	fi
+done < <(ls -1 "$ext_dir" | grep -v '^tests$')
+
+# ---- result -----------------------------------------------------------------
+
+if [ "$fails" -gt 0 ]; then
+	printf 'docs-check: %d drift(s) found\n' "$fails" >&2
+	exit 1
+fi
+echo "docs-check: ok (extensions $ext_count, prompts $prompt_count, evals $eval_count)"
