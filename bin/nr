@@ -1,8 +1,0 @@
-#!/usr/bin/env fish
-# nr for non-fish callers: the agent's bash tool shell, scripts, cron.
-# The implementation is the `nr` fish function in
-# .config/fish/conf.d/15-functions.fish; this only forwards argv to it.
-# Non-interactive fish makes `nr` re-exec into the tmux session `nr-build`,
-# so the caller gets the "started in tmux session" lines and the build
-# survives afterwards — the same path `fish -c 'nr ...'` already took.
-exec fish -c 'nr $argv' -- $argv

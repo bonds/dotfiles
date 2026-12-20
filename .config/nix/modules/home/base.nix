@@ -2,7 +2,15 @@
   lib,
   pkgs,
   ...
-}: {
+}: let
+  # Bash-callable `nr` shim on the profile PATH (which agent tool shells
+  # inherit; they do not get fish's ~/bin). Non-interactive fish makes `nr`
+  # re-exec into tmux session `nr-build`, same as `fish -c 'nr'`. Interactive
+  # fish still resolves the `nr` function first.
+  nrShim = pkgs.writeShellScriptBin "nr" ''
+    exec ${pkgs.fish}/bin/fish -c 'nr $argv' -- "$@"
+  '';
+in {
   home.stateVersion = "26.05";
 
   # Repair home-manager's own links right after each activation.
@@ -38,7 +46,7 @@
   # hash table` when a server repeats a cert in its TLS chain (seen on
   # ggr.com). ~/.nix-profile/bin precedes /usr/bin in PATH, so the nixpkgs
   # curl (OpenSSL) shadows it. Linux curl is fine — no override there.
-  home.packages = lib.mkIf pkgs.stdenv.hostPlatform.isDarwin [pkgs.curl];
+  home.packages = [nrShim] ++ lib.optional pkgs.stdenv.hostPlatform.isDarwin pkgs.curl;
 
   # fish loads ~/.config/fish/completions/mem.fish by itself; bash needs one
   # line. Linux runs Home Manager's bash 5, which takes programs.bash. On

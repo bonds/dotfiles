@@ -28,10 +28,10 @@ Accismus dotfiles: **git dir `~/.local/share/dotfiles/bare`**, the **apply check
 
 **Agents run `nr` themselves (including the switch); Osaurus asks Scott.** `nr` is passwordless so an agent can activate a change; build-verify with `nh darwin build` first when iterating. The exception is Osaurus, whose sandbox blocks the switch, so it must ask Scott.
 
-`nr` is fish-only — from bash it fails with `command not found` but can still exit 0 with empty output and creates **no** new generation (silent no-op — easy to mistake for success). From any non-fish shell (agents, scripts, CI) run it through fish:
+From any non-fish shell (agents, scripts, CI), `nr` is a shim installed on the profile PATH by `modules/home/base.nix` (agent bash shells do not get fish's `~/bin`). It execs `fish -c 'nr $argv' -- "$@"`, which re-execs itself inside tmux session `nr-build`. That non-interactive path can silently no-op — no session, no log, exit 0, no new generation — so create the session yourself and poll it. (Interactive fish still resolves the `nr` function before the shim.)
 
 ```bash
-# Agent / script use. A plain `fish -c 'nr'` re-execs itself inside tmux session
+# Agent / script use. A plain `nr` (or `fish -c 'nr'`) re-execs itself inside tmux session
 # 'nr-build' (the non-interactive wrapper), but that path can silently no-op —
 # no session, no log, exit 0, no new generation — so create the session yourself
 # and poll it. The session's command IS nr, so when nr exits the session dies,
