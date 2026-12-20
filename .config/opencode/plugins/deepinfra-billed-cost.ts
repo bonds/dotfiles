@@ -3,7 +3,7 @@
 // OpenCode computes a step's cost itself, from the selected model's `cost`
 // (`tokens × price / 1e6`), and never reads the provider's own
 // `usage.estimated_cost`. Deep Infra runs per-model standing discounts (e.g.
-// 51% off DeepSeek-V4.1-Flash-1017, 75% off Ling-3.1-flash), so the built-in
+// 51% off DeepSeek-V4.1-Flash-1214, 75% off Ling-3.1-flash), so the built-in
 // figure overstates the bill unless prices are already discounted.
 //
 // This plugin reads Deep Infra's live catalogue and, through a model

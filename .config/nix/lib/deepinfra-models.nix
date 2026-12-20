@@ -105,7 +105,7 @@
     }
     {
       # $0.075/$0.25 list, no discount — the cheapest output rate in
-      # the cycle by an order of magnitude, with the 1017's 1M context.
+      # the cycle by an order of magnitude, with the 1214's 1M context.
       id = "zai-org/GLM-5.3-Flash";
       name = "GLM-5.3 Flash";
       api = "openai-completions";

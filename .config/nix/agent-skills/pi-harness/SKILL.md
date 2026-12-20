@@ -71,13 +71,13 @@ never inside a `/nix/store` path, where the edit vanishes on the next bump.
 `models.json` is generated (read-only symlink) and is the **only** price
 source: `deepinfra` has no pi.dev catalog entry, and pi prices a request as
 `tokens x model.cost`, ignoring whatever cost the provider reports. Five models
-for the `ctrl+p` cycle: `DeepSeek-V4.1-Flash-1017` (default, vision, 1M) plus
+for the `ctrl+p` cycle: `DeepSeek-V4.1-Flash-1214` (default, vision, 1M) plus
 `Qwen3.8-27B`, `Qwen3.8-Flash`, `GLM-5.3-Flash` and `MiMo-V2.6-Flash`. All are
 vision-capable except `Qwen3.8-Flash` (text-only); GLM, Qwen3.8-Flash and MiMo
 are 1M, Qwen3.8-27B is 256k. Model IDs and list prices come from
 `curl api.deepinfra.com/v1/openai/models` → `metadata.pricing`.
 
-Each model's `name` in `models.json` is a plain label — `DeepSeek V4.1 Flash 1017`,
+Each model's `name` in `models.json` is a plain label — `DeepSeek V4.1 Flash 1214`,
 no price. `model-prices.ts` appends `· billed $in/$out/$cache` at runtime, which
 is what the built-in `/model` selector prints for the highlighted model
 (`Model Name: <name>`; its rows are `id` + `[provider]` only). Prices are **billed,
@@ -108,7 +108,7 @@ The API key is not stored — it is a `!command` reading
 because pi needs `cost` for its own math, and `reported-cost.ts` rewrites each
 finished message's `usage.cost` from the provider's own `estimated_cost`
 (rescaled across input/output/cache components); without it the footer and
-`/session` overstate the bill — 2x on the 1017 (discount 0.51), 1.3x on Qwen,
+`/session` overstate the bill — 2x on the 1214 (discount 0.51), 1.3x on Qwen,
 ~1.05x on MiMo. If Deep Infra stops reporting a cost, update `models.json`
 instead of debugging the extension.
 
@@ -152,7 +152,7 @@ its signature and the kernel kills it on exec.
 `lib/deepinfra-models.nix` is the single source of truth for the Deep Infra
 block; `pi.nix` and `omp.nix` both consume it, so models, list prices and the
 `!command` API-key reference cannot drift. OMP ships its own `deepinfra`
-catalog slice — our five ids override it (verified: the 1017 keeps our 1M
+catalog slice — our five ids override it (verified: the 1214 keeps our 1M
 `maxTokens` and list prices).
 
 Model choice is `modelRoles` (`default`/`smol`/`slow`/`plan`), **not** a
@@ -196,7 +196,7 @@ Costs: the shared block carries Deep Infra LIST prices for pi, whose
 `reported-cost.ts` rescales them from the provider's `usage.estimated_cost`.
 `omp.nix` deliberately drops `cost` from OMP's `models.yml`: OMP's own Deep
 Infra discovery prices a model at `pricing * (1 - discount)` (the billed rate),
-and an explicit `cost` overrides it — the 1017 then overstates ~2x (discount
+and an explicit `cost` overrides it — the 1214 then overstates ~2x (discount
 0.51), while stale static prices understate GLM/MiMo. Do not re-add `cost`
 there; if discovery fails the cost falls back to 0, not a wrong number.
 

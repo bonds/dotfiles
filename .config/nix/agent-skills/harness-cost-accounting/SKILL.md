@@ -25,7 +25,7 @@ curl -s https://api.deepinfra.com/v1/openai/models
 ```
 
 Key the multiplier by the exact model id the harness sends: in the same family,
-`DeepSeek-V4.1-Flash-1017` is discounted 0.51 while `DeepSeek-V4.1-Flash` is 0.30, so
+`DeepSeek-V4.1-Flash-1214` is discounted 0.51 while `DeepSeek-V4.1-Flash` is 0.30, so
 the same token counts are 1.43x or 2.04x overstated depending on which id was used. Resolve
 the harness' model string against the catalogue exact-first, then case-insensitively, and
 accept a vendor-less tail match only when exactly one entry has it — a loose match silently

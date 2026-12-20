@@ -9,12 +9,12 @@
       // "model": "opencode-go/glm-5.2"
       // "model": "opencode-go/qwen3.7-max"
       // "model": "opencode-go/mimo-v2.5"
-      "model": "deepinfra/deepseek-ai/DeepSeek-V4.1-Flash-1017#max"
+      "model": "deepinfra/deepseek-ai/DeepSeek-V4.1-Flash-1214#max"
     },
     "build": {
       // "model": "opencode-go/deepseek-v4-flash-new"
       // "model": "opencode-go/mimo-v2.5"
-      "model": "deepinfra/deepseek-ai/DeepSeek-V4.1-Flash-1017#low"
+      "model": "deepinfra/deepseek-ai/DeepSeek-V4.1-Flash-1214#low"
     }
   },
   "disabled_providers": [],
@@ -32,9 +32,9 @@
         // the same modelID, and Deep Infra's discount (applied by the
         // deepinfra-billed-cost plugin through a model transform) only reaches
         // the catalogue entry. See docs/learnings/2026-10-23-opencode-cost-is-model-price.md.
-        "deepseek-ai/DeepSeek-V4.1-Flash-1017": {
-          "modelID": "deepseek-ai/DeepSeek-V4.1-Flash-1017",
-          "name": "DeepSeek V4.1 Flash 1017",
+        "deepseek-ai/DeepSeek-V4.1-Flash-1214": {
+          "modelID": "deepseek-ai/DeepSeek-V4.1-Flash-1214",
+          "name": "DeepSeek V4.1 Flash 1214",
           "capabilities": {
             "tools": true,
             "input": ["text", "image"],

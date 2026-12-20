@@ -77,7 +77,7 @@
   # model at `pricing * (1 - discount)` (provider-models/openai-compat.ts),
   # i.e. the billed rate, while the shared block carries LIST prices because
   # pi's reported-cost.ts rescales them from `usage.estimated_cost`. Emitting
-  # `cost` here would override the catalog: the 1017 would overstate ~2x
+  # `cost` here would override the catalog: the 1214 would overstate ~2x
   # (discount 0.51), and GLM/MiMo would understate because their static list
   # prices have drifted. With the field absent OMP keeps its billed catalog
   # price; if discovery fails the cost falls back to 0 rather than a wrong
