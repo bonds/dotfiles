@@ -146,7 +146,13 @@ in {
   #                   not cross it — `deepinfra/*` matches nothing and pi warns.
   #   defaultTools    `+codemode` adds the codemode tool next to the built-in
   #                   defaults: the model can call tools from a script instead
-  #                   of one round-trip each.
+  #                   of one round-trip each. `codemode.mode = "only"` then
+  #                   hides the built-in tool declarations from the model and
+  #                   routes every tool use through JS scripts (the codemode
+  #                   section lists them), so a script can batch several calls
+  #                   in one model round-trip and filter results before they
+  #                   enter context. Revert to "on" (or drop the line) if the
+  #                   model trips on script syntax more than it saves.
   #   compaction      auto-compact.ts re-enabled 2026-12-17 (see omp.nix and
   #                   decisions.md): 30-day data shows the summary call (~$0.01
   #                   at 100k) plus rebuild miss (~$0.0025) is repaid after
@@ -185,6 +191,7 @@ in {
        | .defaultThinkingLevel = "high"
        | .enabledModels = ["deepinfra/**"]
        | .defaultTools = ["+codemode"]
+       | .codemode.mode = "only"
        | .theme = "system"
        | .quietStartup = "header"
        | .enableInstallTelemetry = false
