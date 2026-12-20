@@ -119,3 +119,5 @@ lesson that was true once is still a lesson about why it changed.
 - [2026-12-18 — App Management denies in-place writes from the sync app's rsync; swap whole bundles instead](2026-12-18-app-management-denies-child-rsync.md)
 - [2026-12-18 — Swift JSONEncoder dictionary key order breaks provider prompt caches](2026-12-18-swift-jsonencoder-key-order-breaks-prompt-cache.md)
 - [2026-12-18 — Safari 27 removed Develop → Disable JavaScript](2026-12-18-safari-27-javascript-toggle.md)
+- [2026-12-20 — Deep Infra's prompt cache is keyed by reasoning_effort](2026-12-20-deepinfra-cache-keyed-by-reasoning-effort.md)
+- [2026-12-20 — OpenCode compaction requests need plugins on both context and compaction hooks](2026-12-20-opencode-compaction-needs-both-hooks.md)

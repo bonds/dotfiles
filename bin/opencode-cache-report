@@ -1,0 +1,283 @@
+#!/usr/bin/env python3
+"""Read-only prompt-cache report for OpenCode sessions.
+
+Reads ~/.local/share/opencode/opencode.db (or $OPENCODE_DB) and attributes
+uncached input tokens in each session to cold start, compaction, agent/model
+switches, instruction changes, and ordinary new content. The main loop's hit
+rate is reported separately from compaction and other auxiliary calls, because
+the session totals include them all.
+
+Usage:
+    opencode-cache-report                 # last 5 sessions
+    opencode-cache-report --last 10
+    opencode-cache-report <session-id> [<session-id> ...]
+    opencode-cache-report --misses 20 <session-id>
+"""
+
+import argparse
+import json
+import os
+import sqlite3
+import sys
+import time
+from collections import defaultdict
+
+DEFAULT_DB = os.path.expanduser("~/.local/share/opencode/opencode.db")
+
+CATEGORIES = [
+    ("cold_start", "Cold start"),
+    ("compaction", "Compaction request"),
+    ("agent_switch", "Agent switch"),
+    ("model_switch", "Model switch"),
+    ("instruction_change", "Instruction change"),
+    ("post_compaction", "First request after compaction"),
+    ("new_content", "New content (main loop)"),
+    ("auxiliary", "Other auxiliary calls"),
+]
+
+
+def fmt(n):
+    return f"{n:>10,}"
+
+
+def pct(part, total):
+    return 100.0 * part / total if total else 0.0
+
+
+def open_db(path):
+    if not os.path.exists(path):
+        sys.exit(f"opencode-cache-report: no database at {path}")
+    db = sqlite3.connect(f"file:{path}?mode=ro", uri=True)
+    db.row_factory = sqlite3.Row
+    return db
+
+
+def pick_sessions(db, requested, last):
+    if requested:
+        rows = []
+        for sid in requested:
+            row = db.execute(
+                "select id from session_v2 where id = ? or id like ? order by time_updated desc limit 1",
+                (sid, sid + "%"),
+            ).fetchone()
+            if not row:
+                print(f"opencode-cache-report: no session matching {sid}", file=sys.stderr)
+                continue
+            rows.append(row["id"])
+        return rows
+    rows = db.execute(
+        """
+        select id from session_v2
+        where id in (select distinct session_id from session_message where type = 'assistant')
+        order by time_updated desc limit ?
+        """,
+        (last,),
+    ).fetchall()
+    return [r["id"] for r in rows]
+
+
+def tokens_of(data):
+    tokens = data.get("tokens") or {}
+    inp = tokens.get("input") or 0
+    cr = (tokens.get("cache") or {}).get("read") or 0
+    out = tokens.get("output") or 0
+    return inp, cr, out
+
+
+def report_session(db, sid, max_misses):
+    session = db.execute("select * from session_v2 where id = ?", (sid,)).fetchone()
+    if not session:
+        print(f"opencode-cache-report: session {sid} disappeared", file=sys.stderr)
+        return
+    title = session["title"] or ""
+    rows = db.execute(
+        "select seq, type, data from session_message where session_id = ? order by seq",
+        (sid,),
+    ).fetchall()
+
+    buckets = defaultdict(lambda: {"input": 0, "read": 0, "output": 0, "cost": 0.0, "steps": 0})
+    total_input = total_read = total_output = 0
+    total_cost = 0.0
+    assistant_input = assistant_read = assistant_output = assistant_cost = 0.0
+    compaction_input = compaction_read = compaction_cost = 0
+    other_cost = 0.0
+    misses = []
+
+    saw_assistant = False
+    pending_compaction = False
+    pending_agent_switch = False
+    pending_model_switch = False
+    pending_instruction = []
+    last_time = None
+
+    def add(category, inp, cr, out, cost, step=None):
+        b = buckets[category]
+        b["input"] += inp
+        b["read"] += cr
+        b["output"] += out
+        b["cost"] += cost
+        b["steps"] += 1
+        if step is not None:
+            step["category"] = category
+
+    for row in rows:
+        typ = row["type"]
+        data = json.loads(row["data"] or "{}")
+        if typ == "assistant":
+            inp, cr, out = tokens_of(data)
+            cost = data.get("cost") or 0.0
+            agent = data.get("agent") or ""
+            model = data.get("model") or {}
+            variant = model.get("variant") or "default"
+            created = (data.get("time") or {}).get("created")
+            gap = int((created - last_time) / 1000) if last_time and created else 0
+            if created:
+                last_time = created
+            if not saw_assistant:
+                category = "cold_start"
+            elif pending_compaction:
+                category = "post_compaction"
+            elif pending_agent_switch:
+                category = "agent_switch"
+            elif pending_model_switch:
+                category = "model_switch"
+            elif pending_instruction:
+                category = "instruction_change"
+            else:
+                category = "new_content"
+            add(category, inp, cr, out, cost)
+            total_input += inp
+            total_read += cr
+            total_output += out
+            total_cost += cost
+            assistant_input += inp
+            assistant_read += cr
+            assistant_output += out
+            assistant_cost += cost
+            step = {
+                "seq": row["seq"],
+                "category": category,
+                "input": inp,
+                "read": cr,
+                "output": out,
+                "gap": gap,
+                "agent": agent,
+                "variant": variant,
+                "instruction_keys": ", ".join(pending_instruction),
+            }
+            misses.append(step)
+            saw_assistant = True
+            pending_compaction = False
+            pending_agent_switch = False
+            pending_model_switch = False
+            pending_instruction = []
+        elif typ == "compaction":
+            inp, cr, out = tokens_of(data)
+            cost = data.get("cost") or 0.0
+            total_input += inp
+            total_read += cr
+            total_output += out
+            total_cost += cost
+            compaction_input += inp
+            compaction_read += cr
+            compaction_cost += cost
+            step = {
+                "seq": row["seq"],
+                "category": "compaction",
+                "input": inp,
+                "read": cr,
+                "output": out,
+                "gap": 0,
+                "agent": "",
+                "variant": (data.get("model") or {}).get("variant") or "default",
+                "instruction_keys": "",
+            }
+            add("compaction", inp, cr, out, cost, step=step)
+            misses.append(step)
+            pending_compaction = True
+        elif typ == "agent-switched":
+            pending_agent_switch = True
+        elif typ == "model-switched":
+            pending_model_switch = True
+        elif typ == "system":
+            meta = data.get("metadata") or {}
+            delta = meta.get("instructionDelta") or {}
+            keys = list(delta.keys()) if isinstance(delta, dict) else []
+            if keys:
+                # A notice for a source the prompt-cache plugin pins is not a
+                # miss it cannot prevent; still report what changed.
+                pending_instruction.extend(keys)
+
+    # Session totals include auxiliary requests (title generation etc.) that
+    # have no session_message row.
+    sess_in = session["tokens_input"] or 0
+    sess_read = session["tokens_cache_read"] or 0
+    sess_out = session["tokens_output"] or 0
+    sess_cost = session["cost"] or 0.0
+    overhead_in = sess_in - total_input
+    overhead_read = sess_read - total_read
+    overhead_out = sess_out - total_output
+    other_cost = sess_cost - total_cost
+    if overhead_in or overhead_read or overhead_out:
+        add("auxiliary", overhead_in, overhead_read, overhead_out, other_cost)
+        total_input = sess_in
+        total_read = sess_read
+        total_output = sess_out
+        total_cost = sess_cost
+
+    print("=" * 100)
+    print(f"{sid}  {title}")
+    print(f"  whole session: hit {pct(sess_read, sess_read + sess_in):5.1f}%  "
+          f"input={sess_in:,}  cache_read={sess_read:,}  cost=${sess_cost:.5f}")
+    main_in = assistant_input
+    main_read = assistant_read
+    print(f"  main loop:     hit {pct(main_read, main_read + main_in):5.1f}%  "
+          f"input={main_in:,.0f}  cache_read={main_read:,.0f}  cost=${assistant_cost:.5f}")
+    if compaction_input or compaction_read:
+        print(f"  compaction:    hit {pct(compaction_read, compaction_read + compaction_input):5.1f}%  "
+              f"input={compaction_input:,}  cache_read={compaction_read:,}  cost=${compaction_cost:.5f}")
+    print()
+    print(f"  {'source':<34}{'uncached':>12}{'share':>8}{'cache read':>14}{'steps':>7}{'cost':>11}")
+    for key, label in CATEGORIES:
+        b = buckets.get(key)
+        if not b or b["steps"] == 0:
+            continue
+        print(f"  {label:<34}{fmt(b['input'])}{pct(b['input'], sess_in):7.1f}%"
+              f"{b['read']:>14,}{b['steps']:>7}{b['cost']:>11.5f}")
+    print()
+
+    ranked = sorted(misses, key=lambda s: s["input"], reverse=True)
+    shown = 0
+    for step in ranked:
+        inp = step["input"]
+        cr = step["read"]
+        tot = inp + cr
+        if inp < 5000 and pct(cr, tot) >= 60:
+            continue
+        if shown >= max_misses:
+            break
+        shown += 1
+        extra = f" [{step['instruction_keys']}]" if step["instruction_keys"] else ""
+        print(f"  seq={step['seq']:>5} {step['category']:<19} uncached={inp:>8,} "
+              f"cache_read={cr:>9,} hit={pct(cr, tot):5.1f}% out={step['output']:>6,} "
+              f"var={step['variant']:<7} agent={step['agent'] or '-':<5} gap={step['gap']}s{extra}")
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument("sessions", nargs="*", help="session IDs or unique prefixes")
+    parser.add_argument("--last", type=int, default=5, help="number of recent sessions (default 5)")
+    parser.add_argument("--misses", type=int, default=10, help="max miss rows per session (default 10)")
+    parser.add_argument("--db", default=os.environ.get("OPENCODE_DB", DEFAULT_DB))
+    args = parser.parse_args()
+
+    db = open_db(args.db)
+    sessions = pick_sessions(db, args.sessions, args.last)
+    if not sessions:
+        sys.exit("opencode-cache-report: no sessions found")
+    for sid in sessions:
+        report_session(db, sid, args.misses)
+
+
+if __name__ == "__main__":
+    main()

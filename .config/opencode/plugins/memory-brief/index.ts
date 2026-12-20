@@ -12,7 +12,16 @@
 // unchanged on every request of that session. The system prompt is the cached
 // prefix, so a brief that moved mid-session would re-bill the whole context as
 // uncached input (measured 2026-12-19: one system-prompt flip at 158k context
-// cost $0.0157; failure-hint hit the same trap).
+// cost $0.0157; failure-hint hit the same trap). The snapshot is persisted in
+// plugin storage by session ID so a plugin or location reload reuses the same
+// brief instead of re-running `mem brief` and re-billing the context.
+//
+// Registered on both `context` (agent loop) and `compaction` (checkpoint
+// summaries): each kind of request has its own hook, and a compaction request
+// whose system prompt lacked this part was billed almost entirely uncached
+// (measured 2026-12-20: 104k uncached of 110k). Any plugin that adds to the
+// system prompt must hook both or normal requests and compaction diverge at
+// the end of the system prompt.
 //
 // A failed lookup (missing `mem`, timeout) is cached too: one spawn per
 // session, never one per request, and nothing breaks the turn.
@@ -56,52 +65,81 @@ export default {
   async setup(ctx) {
     const here = ctx?.location?.directory;
     const payload = (value) => value?.data ?? value;
+    const store = ctx?.storage;
+    const keyFor = (sessionID) => `brief/${sessionID}`;
     // sessionID -> promise for that session's wrapped brief (or undefined).
     const briefs = new Map();
 
+    const stored = async (sessionID) => {
+      try {
+        const value = await store?.get(keyFor(sessionID));
+        if (typeof value === "string") return { body: value };
+        if (value && typeof value === "object" && "body" in value) {
+          return { body: typeof value.body === "string" && value.body ? value.body : undefined };
+        }
+      } catch {
+        // Storage is an optimization; fall back to computing the brief.
+      }
+      return undefined;
+    };
+
     const briefFor = (sessionID) => {
-      const cached = briefs.get(sessionID);
+      const key = String(sessionID || "");
+      if (!key) return Promise.resolve(undefined);
+      const cached = briefs.get(key);
       if (cached) return cached;
       const pending = (async () => {
+        const saved = await stored(key);
+        if (saved) return saved.body;
         let cwd = here;
         try {
-          const session = payload(await ctx.session.get({ sessionID }));
+          const session = payload(await ctx.session.get({ sessionID: key }));
           if (session?.location?.directory) cwd = session.location.directory;
         } catch {
           // Fall back to the plugin location's directory.
         }
-        return runBrief(cwd || process.cwd());
+        const body = await runBrief(cwd || process.cwd());
+        try {
+          await store?.set(keyFor(key), { body: body ?? null });
+        } catch {
+          // A failed write only loses reload persistence.
+        }
+        return body;
       })();
-      briefs.set(sessionID, pending);
+      briefs.set(key, pending);
       if (briefs.size > MAX_SESSIONS) briefs.delete(briefs.keys().next().value);
       return pending;
     };
 
-    let hook;
-    try {
-      hook = await ctx.session.hook("context", async (event) => {
-        const body = await briefFor(event.sessionID);
-        if (!body) return;
-        // Defensive: if the host ever reuses a system array across calls, do
-        // not accumulate copies of the same snapshot.
-        if (
-          event.system.some(
-            (part) =>
-              part?.type === "text" &&
-              typeof part.text === "string" &&
-              part.text.startsWith("<memory>\n"),
-          )
-        ) {
-          return;
-        }
-        event.system.push({ type: "text", text: body });
-      });
-    } catch {
-      // Without the hook the plugin is a no-op.
+    const inject = async (event) => {
+      const body = await briefFor(event?.sessionID);
+      if (!body || !Array.isArray(event?.system)) return;
+      // Defensive: if the host ever reuses a system array across calls, do
+      // not accumulate copies of the same snapshot.
+      if (
+        event.system.some(
+          (part) =>
+            part?.type === "text" &&
+            typeof part.text === "string" &&
+            part.text.startsWith("<memory>\n"),
+        )
+      ) {
+        return;
+      }
+      event.system.push({ type: "text", text: body });
+    };
+
+    const hooks = [];
+    for (const name of ["context", "compaction"]) {
+      try {
+        hooks.push(await ctx.session.hook(name, inject));
+      } catch {
+        // Without the hook that kind of request is left alone.
+      }
     }
 
     return async () => {
-      await hook?.dispose?.();
+      for (const hook of hooks) await hook?.dispose?.();
     };
   },
 };

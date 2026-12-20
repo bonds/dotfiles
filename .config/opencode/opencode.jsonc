@@ -59,7 +59,10 @@
     "build": {
       // "model": "opencode-go/deepseek-v4-flash-new"
       // "model": "opencode-go/mimo-v2.5"
-      "model": "deepinfra/deepseek-ai/DeepSeek-V4.1-Flash-1214#low"
+      // High matches plan: Deep Infra keys its prompt cache by reasoning_effort,
+      // so differing variants re-bill the whole context on every agent switch
+      // (see docs/learnings/2026-12-20-deepinfra-cache-keyed-by-reasoning-effort.md).
+      "model": "deepinfra/deepseek-ai/DeepSeek-V4.1-Flash-1214#high"
     }
   },
   "providers": {
