@@ -1,11 +1,11 @@
 final: prev: {
   osaurus = final.mkDarwinPackage rec {
     pname = "osaurus";
-    version = "1.0.23";
+    version = "1.0.24";
 
     src = prev.fetchurl {
       url = "https://github.com/osaurus-ai/osaurus/releases/download/${version}/Osaurus-${version}.dmg";
-      hash = "sha256-pL7lG64giVdl6VenLu6FAg//2EDKPzgNc/4yBgfm+AU=";
+      hash = "sha256-0yMWic1kGUs3J/tpuunBwKelLsVy05T6aI5Jk/b7Olc=";
     };
 
     nativeBuildInputs = [prev._7zz];
