@@ -4,8 +4,14 @@
 // V2 has no hook that rewrites a tool result, but it has two that together are
 // the same thing: `tool.execute.after` sees the failure (a shell command that
 // exits non-zero *completes* in V2, with the code in `result.metadata.exit`),
-// and `session.hook("context")` can push a text part onto the `system` array of
-// the outgoing request. One computes, the other attaches, exactly once.
+// and `session.hook("context")` can append a user message at the end of the
+// outgoing request's `messages`. One computes, the other attaches, exactly once.
+//
+// Append to `messages`, never to `system`: the system prompt is the cached
+// prefix, so touching it re-bills the whole context as uncached input on the
+// next request (measured 2026-12-19: one hint at 158k context cost $0.0157,
+// the same one-shot flip Pi's turn_end custom_message avoids). Appended at the
+// end, only the hint itself is uncached.
 //
 // Gated like the pi/omp extension, because recall costs a subprocess and a hint
 // costs attention: one lookup per failure class per session, three per session,
@@ -196,14 +202,18 @@ export default {
 			st.pending.push(hint);
 		});
 
-		// The next request carries it, once: `system` is the array of instruction
-		// parts assembled for this dispatch, and it is not persisted history.
+		// The next request carries it, once, as a user message at the end of the
+		// conversation. It is not persisted history, and because it lands after
+		// the cached prefix only the hint itself is billed uncached.
 		void ctx.session.hook("context", (event) => {
 			const st = sessions.get(String(event?.sessionID || ""));
 			if (!st || st.pending.length === 0) return;
 			const hint = st.pending.shift();
-			if (!Array.isArray(event.system)) return;
-			event.system.push({ type: "text", text: hint });
+			if (!Array.isArray(event.messages)) return;
+			event.messages.push({
+				role: "user",
+				content: [{ type: "text", text: hint }],
+			});
 		});
 	},
 };

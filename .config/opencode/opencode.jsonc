@@ -3,6 +3,9 @@
   "autoupdate": false,
   "default_agent": "plan",
   "snapshot": true,
+  // Summaries are written by the auto-compact plugin at a settled stop; never
+  // speculatively ahead of the built-in 85% threshold (matches pi).
+  "compaction": { "background": false },
   "agents": {
     "plan": {
       // "model": "opencode-go/deepseek-v4-flash-new"
