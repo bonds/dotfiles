@@ -38,15 +38,18 @@ tier is not a pricing gap.
 | Harness | Cost is computed | Seam | Reads the provider's reported cost? |
 |---|---|---|---|
 | pi | `tokens x model.cost` from the generated `models.json` | extensions under `.config/nix/pkgs/pi/extensions/` — `reported-cost.ts` rewrites `usage.cost` from `usage.estimated_cost`; `model-prices.ts` renders billed columns | yes, `usage.estimated_cost` per response |
-| OpenCode | server-side, from the selected model's `cost` in `opencode.jsonc` | server plugin `~/.config/opencode/plugins/deepinfra-billed-cost.ts` — a model transform, repriced from the catalogue every 30 min and on session start | no — the binary never reads `usage.estimated_cost`, so it must predict the billed rate from the published discount |
+| OpenCode | server-side, from the selected model's `cost` in the models.dev `deepinfra` catalogue entry | the models.dev catalogue — it already carries Deep Infra's billed prices (verified 2026-12-19: all 76 Deep Infra models match live `pricing × (1 − discount)`); a `cost` in `opencode.jsonc` overrides it | no — the binary never reads `usage.estimated_cost`, so it uses models.dev's already-discounted price |
 | Hermes | `agent/usage_pricing.py::estimate_usage_cost()` → `agent/turn_usage.py` → `state.db` table `session_model_usage` | `ProviderProfile.get_usage_cost()` supplied by a user provider plugin | no — the field is never parsed |
 
 pi's own detail (extension inventory, `models.json`, the `/prices` picker) is in the
 `pi-harness` skill — read it there, do not restate it here.
 
-Pitfall (OpenCode): a `cost` in a model definition is merged **after** model transforms
-run, so it silently replaces the repriced value with list. Key the model override by the
-catalogue id and omit `cost` entirely.
+Pitfall (OpenCode): a `cost` in a model definition overrides the models.dev catalogue
+entry, which already carries the billed Deep Infra rate — adding list prices there
+reintroduces the overstatement. Leave `cost` out of `opencode.jsonc`.
+models.dev is a published snapshot, not a live feed: if a Deep Infra discount changes
+and a total looks off, compare the catalogue's `metadata.discount` with models.dev's
+entry before blaming OpenCode.
 
 Pitfall (both): cost is computed once per step and history is frozen, so a pricing fix
 only affects later steps. A mid-session change produces a mixed total — that is what the
