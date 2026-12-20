@@ -165,8 +165,14 @@ if printf '%s\n' "$assets" | grep -qx "$desktop_asset"; then
   [ -z "$want_sha" ] || echo "OK: desktop zip matches the release SHA256SUMS ($got_sha)"
 
   unzip -Z1 "$dzip" > "$tmpdir/desktop-files.txt"
-  grep -qx 'OpenCode.app/Contents/Resources/app-update.yml' "$tmpdir/desktop-files.txt" \
-    || die "$desktop_asset has no OpenCode.app/Contents/Resources/app-update.yml — the install phase's strip/re-sign recipe no longer matches upstream's layout"
+  grep -qx 'OpenCode.app/Contents/Info.plist' "$tmpdir/desktop-files.txt" \
+    || die "$desktop_asset has no OpenCode.app/Contents/Info.plist — the bundle layout no longer matches upstream's"
+  # Upstream dropped app-update.yml (the Electron auto-updater config) from the
+  # desktop zip at v2.6.0; the install phase's `rm -f` is a no-op then. Keep
+  # accepting both shapes so a tag that still ships it is stripped as before.
+  if ! grep -qx 'OpenCode.app/Contents/Resources/app-update.yml' "$tmpdir/desktop-files.txt"; then
+    echo "OK: $desktop_asset ships no app-update.yml (upstream dropped the auto-updater)"
+  fi
 
   # The bundle must be the version the tag names: a stale CDN copy or the wrong
   # platform builds fine and only fails much later, in verify-darwin.sh.
