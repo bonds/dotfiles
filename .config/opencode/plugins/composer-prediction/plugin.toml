@@ -1,0 +1,7 @@
+id = "composer-prediction"
+name = "Composer Prediction"
+version = "0.1.0"
+contract = "1.22"
+entry = "init.ts"
+description = "OMP-style next-prompt prediction in the composer: after a clean turn the active model predicts your next message over the session's cached context; Tab or Right inserts it without sending."
+capabilities = ["server-rpc"]

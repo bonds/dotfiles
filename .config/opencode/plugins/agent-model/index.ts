@@ -10,10 +10,11 @@
 //
 // Two mechanisms, deliberately belt and braces:
 //
-//   - The request hook is the guarantee. Every agent-loop request gets the
-//     agent's configured effort as a request override, so the very first turn
-//     after a switch runs at the right effort no matter what the session model
-//     or the client did.
+//   - The request hook is the guarantee. Every agent-loop and transient
+//     generate request gets the agent's configured effort as a request
+//     override, so the very first turn after a switch runs at the right effort
+//     no matter what the session model or the client did, and composer
+//     predictions reuse the primary request's prompt cache.
 //   - The event reconciliation is for the indicator. On `session.agent.selected`
 //     the session model is switched to the agent's model, and a conflicting
 //     `session.model.selected` inside a short window is corrected, so the
@@ -67,16 +68,23 @@ export default {
     // Guarantee: the request effort follows the agent, whatever the session
     // model says. Only applies while the request uses the agent's configured
     // model, so a deliberately different model is not given Deep Infra knobs.
-    let effortHook;
-    try {
-      effortHook = await ctx.session.hook("context", (event) => {
-        const want = agents.get(event.agent);
-        if (!want?.variant) return;
-        if (event.model?.providerID !== want.providerID || event.model?.id !== want.id) return;
-        event.options.reasoningEffort = want.variant;
-      });
-    } catch {
-      // Without the hook the reconciliation below still runs.
+    // `generate` covers transient requests such as composer predictions, which
+    // must send the same reasoning_effort as the primary turn to hit Deep
+    // Infra's prompt cache.
+    const effortHooks = [];
+    for (const kind of ["context", "generate"]) {
+      try {
+        effortHooks.push(
+          await ctx.session.hook(kind, (event) => {
+            const want = agents.get(event.agent);
+            if (!want?.variant) return;
+            if (event.model?.providerID !== want.providerID || event.model?.id !== want.id) return;
+            event.options.reasoningEffort = want.variant;
+          }),
+        );
+      } catch {
+        // Without the hook the reconciliation below still runs.
+      }
     }
 
     // sessionID -> the model the agent switch asked for, and how long that
@@ -196,7 +204,7 @@ export default {
 
     return async () => {
       controller.abort();
-      await effortHook?.dispose?.();
+      for (const hook of effortHooks) await hook?.dispose?.();
     };
   },
 };

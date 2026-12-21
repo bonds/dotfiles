@@ -23,9 +23,10 @@
 //     later request in the session. Pin the first text seen for a session
 //     (persisted in plugin storage so a reload keeps the same date).
 //
-// Registered on both `context` (agent loop) and `compaction` (checkpoint
-// summaries) so the two requests share the same cached prefix — a compaction
-// request with a different system prompt re-bills the transcript uncached.
+// Registered on `context` (agent loop), `compaction` (checkpoint summaries),
+// and `generate` (transient requests such as composer predictions) so all
+// three share the same cached prefix — a request with a different system
+// prompt re-bills the transcript uncached.
 //
 // Note: Deep Infra keys its prompt cache by `reasoning_effort` (verified
 // 2026-12-20: same prompt at high -> low re-billed fully, high -> high and
@@ -195,7 +196,7 @@ export default {
     };
 
     const hooks = [];
-    for (const name of ["context", "compaction"]) {
+    for (const name of ["context", "compaction", "generate"]) {
       try {
         hooks.push(await ctx.session.hook(name, stabilize));
       } catch {
