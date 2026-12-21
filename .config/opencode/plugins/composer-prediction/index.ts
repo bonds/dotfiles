@@ -8,7 +8,10 @@
 // hooking `generate`, the request keeps the exact cached prefix and reasoning
 // effort of the primary turn, like OMP's `runEphemeralTurn`.
 //
-// The request is capped at 1024 output tokens and 15 seconds. A new prompt,
+// The request leaves generation options untouched so Deep Infra keys the same
+// prompt cache as the primary turn (a 1024 maxTokens cap, like OMP's when it
+// preserves the request, misses the cache here: 4224/8245 cached capped vs
+// 7936/8051 uncapped). It is bounded by a 15-second deadline; a new prompt,
 // execution, revert, move or delete aborts it; the GUI drops late answers.
 
 import { Plugin } from "@opencode/plugin";
@@ -16,7 +19,6 @@ import { Rpc } from "@opencode/plugin/rpc";
 
 const SENTINEL = "NO_PREDICTION";
 const MAX_LENGTH = 200; // Desktop's ghost-text sanitizer caps at 200 chars.
-const MAX_TOKENS = 1024;
 const DEADLINE_MS = 15_000;
 const PROMPT_TAG = "<composer-prediction>";
 
@@ -58,19 +60,6 @@ export function eligible(messages) {
     return content.some((part) => part?.type === "text" && typeof part.text === "string" && part.text.trim().length > 0);
   }
   return false;
-}
-
-function messageText(message) {
-  if (!message) return "";
-  if (typeof message === "string") return message;
-  if (typeof message.text === "string") return message.text;
-  if (typeof message.content === "string") return message.content;
-  if (Array.isArray(message.content)) {
-    return message.content
-      .map((part) => (typeof part === "string" ? part : typeof part?.text === "string" ? part.text : ""))
-      .join("\n");
-  }
-  return "";
 }
 
 export const ComposerPrediction = Rpc.define({
@@ -129,20 +118,6 @@ export default Plugin.define({
       }
     })();
 
-    // Cap only the prediction request; other session.generate callers keep
-    // their defaults. The marker is unique to this plugin's prompt.
-    let generateHook;
-    try {
-      generateHook = await ctx.session.hook("generate", (event) => {
-        const messages = Array.isArray(event.messages) ? event.messages : [];
-        const last = messages[messages.length - 1];
-        if (!messageText(last).includes(PROMPT_TAG)) return;
-        event.options.maxTokens = MAX_TOKENS;
-      });
-    } catch {
-      // Without the cap a prediction still works; it is just unbounded.
-    }
-
     const registration = await ctx.rpc.register(ComposerPrediction, {
       predict: async (input, context) => {
         const sessionID = typeof input?.sessionID === "string" ? input.sessionID : "";
@@ -176,7 +151,6 @@ export default Plugin.define({
       lifetime.abort();
       for (const controller of inflight.values()) controller.abort();
       inflight.clear();
-      await generateHook?.dispose?.();
       await registration?.dispose?.();
     };
   },
