@@ -269,6 +269,7 @@ step there is not undone by a retry.
 Cross-platform utility scripts, organized by OS:
 - `bin/` root — general utilities: `bench`, `def`, `hm-links`, `mylocation`, `rainbow`, `rdemo`, `repo2txt`, `sort_photos`, `wifi_qrcode`, `wol`, `youtube`
 - `bin/tests/run` — run every shell/plugin/hook test suite against this tree (also runs in pre-push and CI)
+- `bin/mem` — memory CLI launcher; the implementation is the `bin/lib/mem/` package (`cli`, `core`, `archive`, `archive_db`, `semantic`, `recall`, `graph`, `doctor`, …)
   - `hm-links` — audit/repair home-manager's symlinks in `$HOME`; see the nix
     AGENTS.md gotcha. `hm-links` audits, `--fix` repairs, `--scan` also finds
     orphans the current generation no longer manages.

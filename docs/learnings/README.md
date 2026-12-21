@@ -123,3 +123,4 @@ lesson that was true once is still a lesson about why it changed.
 - [2026-12-20 — OpenCode compaction requests need plugins on both context and compaction hooks](2026-12-20-opencode-compaction-needs-both-hooks.md)
 - [2026-12-20 — BSD stat is shadowed by GNU stat on PATH; use /usr/bin/stat](2026-12-20-bsd-stat-shadowed-by-gnu-coreutils.md)
 - [2026-12-20 — config is a fish alias; bash and zsh need git --git-dir/--work-tree](2026-12-20-config-alias-is-fish-only.md)
+- [2026-12-20 — A pre-push hook exports GIT_DIR, so tests that call git can clobber the real repo](2026-12-20-pre-push-hook-exports-git-dir.md)

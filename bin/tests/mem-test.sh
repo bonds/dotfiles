@@ -325,13 +325,12 @@ grep -q 'already in the inbox' "$T/out" && ok "signature ignores the anchor" \
 # candidates. Compared on the signature itself, because `distill` prints every
 # line either way.
 python3 - "$MEM" <<'PY' && ok "a tag after the anchor still dedupes" || bad "hook lines did not dedupe"
-import importlib.machinery, importlib.util, sys
-loader = importlib.machinery.SourceFileLoader("m", sys.argv[1])
-spec = importlib.util.spec_from_loader("m", loader)
-m = importlib.util.module_from_spec(spec); loader.exec_module(m)
+import pathlib, sys
+sys.path.insert(0, str(pathlib.Path(sys.argv[1]).resolve().parent / "lib"))
+from mem.inbox import candidate_signature
 a = "- [2026-12-05 10:00] bash — command not found: foo — ~/repo — session://pi/aaa-111 <!--k:deadbeef-->"
 b = "- [2026-12-06 11:00] bash — command not found: foo — ~/repo — session://omp/bbb-222 <!--k:deadbeef-->"
-sys.exit(0 if m.candidate_signature(a) == m.candidate_signature(b) else 1)
+sys.exit(0 if candidate_signature(a) == candidate_signature(b) else 1)
 PY
 
 printf '\n== distill: prints candidates and the ladder ==\n'
@@ -1099,18 +1098,18 @@ touch -t 202601010000 "$T/built/docs/learnings/x.md"
 touch -t 202601020000 "$T/edit/docs/learnings/x.md"
 MEM_INDEX_DIR="$T/index-docs" python3 - "$MEM" "$T" <<'PY' && ok "one row per doc id, newer copy wins" \
     || bad "two-copy index resolution broken"
-import importlib.machinery, importlib.util, pathlib, sys
-loader = importlib.machinery.SourceFileLoader("mem", sys.argv[1])
-spec = importlib.util.spec_from_loader("mem", loader)
-mem = importlib.util.module_from_spec(spec); loader.exec_module(mem)
+import pathlib, sys
+sys.path.insert(0, str(pathlib.Path(sys.argv[1]).resolve().parent / "lib"))
+from mem.archive_db import index_docs, open_archive
+from mem.semantic import index_units
 t = pathlib.Path(sys.argv[2])
 roots = [("learnings", t / "built" / "docs" / "learnings"),
          ("learnings", t / "edit" / "docs" / "learnings")]
-con = mem.open_archive(create=True)
-mem.index_docs(con, roots=roots)
+con = open_archive(create=True)
+index_docs(con, roots=roots)
 rows = con.execute("select id, rel from docs").fetchall()
 text = con.execute("select text from doc_sections where doc = 'learnings/x.md'").fetchall()
-units = {u["key"]: u["text"] for u in mem.index_units(roots=roots) if u["kind"] == "doc"}
+units = {u["key"]: u["text"] for u in index_units(roots=roots) if u["kind"] == "doc"}
 ok = (len(rows) == 1 and "edit" in rows[0][1]
       and any("edit copy two" in r[0] for r in text)
       and "edit copy two" in units.get("doc:learnings/x.md", ""))
@@ -1118,18 +1117,17 @@ sys.exit(0 if ok else 1)
 PY
 MEM_INDEX_DIR="$T/index-docs" python3 - "$MEM" "$T" <<'PY' && ok "a checkout-only doc survives the sweep" \
     || bad "the sweep deleted the edit checkout's doc"
-import importlib.machinery, importlib.util, pathlib, sys
-loader = importlib.machinery.SourceFileLoader("mem", sys.argv[1])
-spec = importlib.util.spec_from_loader("mem", loader)
-mem = importlib.util.module_from_spec(spec); loader.exec_module(mem)
+import pathlib, sys
+sys.path.insert(0, str(pathlib.Path(sys.argv[1]).resolve().parent / "lib"))
+from mem.archive_db import index_docs, open_archive
 t = pathlib.Path(sys.argv[2])
-con = mem.open_archive(create=True)
-mem.index_docs(con, roots=[("learnings", t / "edit" / "docs" / "learnings")])
+con = open_archive(create=True)
+index_docs(con, roots=[("learnings", t / "edit" / "docs" / "learnings")])
 con.execute("insert into docs (id, label, name, slug, dated, rel, digest, sections) "
             "values ('learnings/gone.md', 'learnings', 'gone.md', 'gone', '2026-01-01', "
             "'x', 'd', 0)")
-mem.index_docs(con, roots=[("learnings", t / "built" / "docs" / "learnings"),
-                           ("learnings", t / "edit" / "docs" / "learnings")])
+index_docs(con, roots=[("learnings", t / "built" / "docs" / "learnings"),
+                       ("learnings", t / "edit" / "docs" / "learnings")])
 ids = {r[0] for r in con.execute("select id from docs")}
 sys.exit(0 if "learnings/x.md" in ids and "learnings/gone.md" not in ids else 1)
 PY
