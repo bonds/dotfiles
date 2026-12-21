@@ -1,6 +1,7 @@
 # Doctor and the context budget
 
-Status: **proposed** (2026-10-26). Nothing built yet.
+Status: **complete** (2026-10-26) — slices 1 and 2 are built and live; the
+deferred items in §5 are not scheduled.
 Follows: [Agent memory pipeline](2026-10-25-agent-memory-pipeline.md), whose
 phases 1, 3, 3.5 and 4 are live and whose phase 5 has produced one promotion.
 

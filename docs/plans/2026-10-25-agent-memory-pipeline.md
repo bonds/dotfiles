@@ -1,11 +1,11 @@
 # Agent memory pipeline — design plan
 
-Status: **phases 1 and 3 complete 2026-10-25** — capture is *ingest*, not
-interception (§5). Phase 0 (the proxy) was built, tested, then dropped, because
-every harness already records the same facts. All four importers are live, the
-archive answers queries, and every session carries entity edges. 1,045 sessions
-and ~52k turns archived, 0 chain errors, 0 live secrets. Phase 4 (summaries) is
-next; phase 2 is parked behind its size trigger.
+Status: **in progress** (2026-12-20) — phases 1, 3, 3.5, 4 and 5 are complete.
+Capture is *ingest*, not interception (§5). Phase 0 (the proxy) was built,
+tested, then dropped, because every harness already records the same facts. All
+four importers are live, the archive answers queries, every session carries
+entity edges, summaries are indexed, and principle proposals + `mem doctor`
+ship. Phase 2 is parked behind its size trigger; phase 6 is deferred.
 
 Phase 0's code stays at `~/.config/nix/pkgs/agent-proxy/`, archived. It works —
 9 tests, verified end-to-end against Deep Infra at TTFB 0.47 s — and the review
@@ -438,8 +438,8 @@ with `~/.local/share` and `~/.config` as fallbacks.
 | **2** | **Parked** until the 2 GB / 100k-message trigger. Then: pack one file per session, *then* compress — per-file zstd saves nothing at 2.4 KB average. | `test_pack_roundtrip`; `test_stream_decompress_matches` |
 | **3** | ✅ `mem recall` over the archive and `mem show <anchor>`. **No index** — see §8: rg plus an in-memory digest map is 1.35 s over 51k files. | `test_recall_returns_cited_turn` |
 | **3.5** | ✅ Entity edges per session: file paths, commands, error signatures from tool calls (13.8k / 20.2k / 65). Derived in `write_session` so every importer contributes. | `test_edge_extracted_from_tool_call` |
-| **4** | Summarizer: goals / tried / worked / failed / gotchas / dead ends, with turn anchors. Triage first (edges make it free), and chunk long sessions — turns per session run to a median of 5 for osaurus and a max of 4,121 for opencode, so one context per session does not exist. | `test_no_durable_lessons_outcome`; `test_every_claim_has_anchor`; `test_budget_cap_stops_run`; `test_idempotent_summarize`; `test_long_session_chunked` |
-| **5** | Principle proposals as a diff; `mem doctor`; decay and contradiction passes | `test_principle_requires_anchor`; `test_conflict_detected_by_scope`; `test_doctor_reports_token_cost`; `test_proposal_is_a_diff_not_a_write` |
+| **4** | ✅ Summarizer: goals / tried / worked / failed / gotchas / dead ends, with turn anchors. Triage first (edges make it free), and chunk long sessions — turns per session run to a median of 5 for osaurus and a max of 4,121 for opencode, so one context per session does not exist. | `test_no_durable_lessons_outcome`; `test_every_claim_has_anchor`; `test_budget_cap_stops_run`; `test_idempotent_summarize`; `test_long_session_chunked` |
+| **5** | ✅ Principle proposals as a diff; `mem doctor`; statuses per proposal. Decay and contradiction passes are deferred (doctor plan §5). | `test_principle_requires_anchor`; `test_conflict_detected_by_scope`; `test_doctor_reports_token_cost`; `test_proposal_is_a_diff_not_a_write` |
 | **6** | Behavioural evals per principle (A/B with/without, N≈5–10) | `test_eval_harness_records_arm_and_outcome` |
 
 Each phase is independently useful and revertable. Phase 1 is the risky one;

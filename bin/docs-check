@@ -3,9 +3,11 @@
 #
 # Checks only facts derivable from the tree: the README Layout-table paths, the
 # generated README skills table, the pi extension/prompt/eval counts, the README
-# checks table (names and test counts), and that the pi-harness extensions table
-# covers every extension. Policy prose (who runs nr, how to push) is not checked
-# — it lives in AGENTS.md and the README points at it.
+# checks table (names and test counts), that the pi-harness extensions table
+# covers every extension, that relative markdown links resolve, and that every
+# plan under docs/plans/ has a Status line and is listed in its README index.
+# Policy prose (who runs nr, how to push) is not checked — it lives in AGENTS.md
+# and the README points at it.
 #
 # Usage:
 #   bin/docs-check          # check; exit 1 and list every drift found
@@ -239,6 +241,59 @@ while IFS= read -r entry; do
 		fail "pi-harness SKILL.md Extensions table is missing $entry"
 	fi
 done < <(ls -1 "$ext_dir" | grep -v '^tests$')
+
+# ---- check: relative markdown links resolve --------------------------------
+
+if command -v python3 > /dev/null 2>&1; then
+	python3 - "$root" "$tmp/broken-links" <<'PYLINK'
+import pathlib
+import re
+import sys
+
+root = pathlib.Path(sys.argv[1])
+out = pathlib.Path(sys.argv[2])
+broken = []
+for p in sorted(root.rglob("*.md")):
+    if ".git" in p.parts:
+        continue
+    text = p.read_text(errors="ignore")
+    # Fenced code examples may contain link-shaped text that is not a link.
+    text = re.sub(r"```.*?```", "", text, flags=re.S)
+    for m in re.finditer(r"!?\[[^\]]*\]\(([^)]+)\)", text):
+        target = m.group(1).strip()
+        if target.startswith("<") and target.endswith(">"):
+            target = target[1:-1]
+        target = target.split()[0] if target else ""
+        if not target or "://" in target or target.startswith("mailto:") or target.startswith("#"):
+            continue
+        target = target.split("#", 1)[0]
+        if not target:
+            continue
+        if not (p.parent / target).exists():
+            broken.append(f"{p.relative_to(root)} -> {m.group(1)}")
+out.write_text("\n".join(broken) + ("\n" if broken else ""))
+PYLINK
+	while IFS= read -r line; do
+		[ -n "$line" ] && fail "broken relative link: $line"
+	done < "$tmp/broken-links"
+else
+	echo "docs-check: python3 not found — skipping the relative-link check" >&2
+fi
+
+# ---- check: plans have a Status and are indexed ------------------------------
+
+if [ -f docs/plans/README.md ]; then
+	for plan in docs/plans/*.md; do
+		[ "$(basename "$plan")" = "README.md" ] && continue
+		[ -f "$plan" ] || continue
+		if ! grep -qiE '^[[:space:]]*(\*\*)?Status:(\*\*)?[[:space:]]*(\*\*)?(proposed|in progress|complete|abandoned)\b' "$plan"; then
+			fail "docs/plans/$(basename "$plan") has no Status line (proposed/in progress/complete/abandoned)"
+		fi
+		if ! grep -qF "($(basename "$plan"))" docs/plans/README.md; then
+			fail "docs/plans/$(basename "$plan") is not listed in docs/plans/README.md"
+		fi
+	done
+fi
 
 # ---- result -----------------------------------------------------------------
 

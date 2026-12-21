@@ -45,10 +45,11 @@ This is deliberately *not* the same as:
 - [2026-10-26 — Doctor and the context budget](2026-10-26-doctor-and-budget.md) —
   `mem doctor`: six checks over the always-loaded budget, the skills layer, the
   learnings index and the archive; plus the 4,000-token target and the no-net-growth
-  rule that enforces it. Proposed; slice 1 is next.
+  rule that enforces it. Complete (slices 1 and 2 built).
 - [2026-10-25 — Agent memory pipeline](2026-10-25-agent-memory-pipeline.md) —
   ingest from the native harness stores, summaries, principles with evidence
   anchors, and the Osaurus Working Folder split. Phase 0 (a proxy) was built and
-  then superseded once the stores turned out to hold the same data; phases 1–6
-  are proposed. **§5's "wire truth may be wanted later" is now being tested:
+  then superseded once the stores turned out to hold the same data; phases 1, 3,
+  3.5, 4 and 5 are complete, phase 2 is parked and phase 6 deferred. **§5's
+  "wire truth may be wanted later" is now being tested:
   see [2026-12-05](2026-12-05-wire-tee-proxy.md).**

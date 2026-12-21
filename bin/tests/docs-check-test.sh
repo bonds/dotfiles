@@ -81,6 +81,37 @@ case "$out" in
 *) bad "no path message: $out" ;;
 esac
 
+echo "== docs-check: a broken relative link =="
+fresh
+printf '\n[missing](does-not-exist.md)\n' >>"$T/tree/README.md"
+check
+[ "$rc" -ne 0 ] && ok "a broken relative link fails" || bad "broken link passed"
+case "$out" in
+*"broken relative link: README.md -> does-not-exist.md"*) ok "names the broken link" ;;
+*) bad "no link message: $out" ;;
+esac
+
+echo "== docs-check: a plan without a Status line =="
+fresh
+printf '# Fixture plan\n\nNo status here.\n' >"$T/tree/docs/plans/2026-12-31-fixture.md"
+printf -- '- [fixture](2026-12-31-fixture.md)\n' >>"$T/tree/docs/plans/README.md"
+check
+[ "$rc" -ne 0 ] && ok "a plan with no Status line fails" || bad "missing plan status passed"
+case "$out" in
+*"2026-12-31-fixture.md has no Status line"*) ok "names the plan status" ;;
+*) bad "no status message: $out" ;;
+esac
+
+echo "== docs-check: an unindexed plan =="
+fresh
+printf '# Fixture plan\n\nStatus: **proposed** (2026-12-31).\n' >"$T/tree/docs/plans/2026-12-31-fixture.md"
+check
+[ "$rc" -ne 0 ] && ok "a plan missing from the index fails" || bad "unindexed plan passed"
+case "$out" in
+*"2026-12-31-fixture.md is not listed"*) ok "names the unindexed plan" ;;
+*) bad "no index message: $out" ;;
+esac
+
 echo
 printf 'summarized: %d passed, %d failed\n' "$pass" "$fail"
 [ "$fail" -eq 0 ]
