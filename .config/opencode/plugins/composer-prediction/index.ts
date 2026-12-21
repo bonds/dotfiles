@@ -1,18 +1,21 @@
 // OMP-style composer predictions for OpenCode Desktop.
 //
-// After a turn completes cleanly, the GUI asks this server plugin for the
-// user's likely next message. The prediction runs through
-// `ctx.session.generate`, which builds the request from the session's own
-// agent, model, tools, system prompt and history and appends the prediction
-// prompt as the next user message. With prompt-cache and agent-model also
-// hooking `generate`, the request keeps the exact cached prefix and reasoning
-// effort of the primary turn, like OMP's `runEphemeralTurn`.
+// After a turn completes cleanly — or after a completed compaction — the GUI
+// asks this server plugin for the user's likely next message. The prediction
+// runs through `ctx.session.generate`, which builds the request from the
+// session's own agent, model, tools, system prompt and history and appends the
+// prediction prompt as the next user message. With prompt-cache and
+// agent-model also hooking `generate`, the request keeps the exact cached
+// prefix and reasoning effort of the primary turn, like OMP's
+// `runEphemeralTurn`. After compaction the compacted context is cold; the
+// prediction pays that miss and warms the cache for the next real message.
 //
 // The request leaves generation options untouched so Deep Infra keys the same
 // prompt cache as the primary turn (a 1024 maxTokens cap, like OMP's when it
 // preserves the request, misses the cache here: 4224/8245 cached capped vs
 // 7936/8051 uncapped). It is bounded by a 15-second deadline; a new prompt,
-// execution, revert, move or delete aborts it; the GUI drops late answers.
+// execution, compaction, revert, move or delete aborts it; the GUI drops late
+// answers.
 
 import { Plugin } from "@opencode/plugin";
 import { Rpc } from "@opencode/plugin/rpc";
@@ -49,17 +52,34 @@ export function parsePrediction(reply) {
 
 const CONVERSATION_TYPES = new Set(["user", "assistant", "shell", "compaction", "synthetic"]);
 
+function completedAssistant(message) {
+  if (message.error !== undefined || message.time?.completed === undefined || message.finish === "error") return false;
+  const content = Array.isArray(message.content) ? message.content : [];
+  return content.some((part) => part?.type === "text" && typeof part.text === "string" && part.text.trim().length > 0);
+}
+
+function completedCompaction(message) {
+  if (message.status !== "completed") return false;
+  if (typeof message.summary === "string" && message.summary.trim().length > 0) return true;
+  const native = message.native;
+  return Boolean(native && typeof native === "object" && Array.isArray(native.messages) && native.messages.length > 0);
+}
+
 export function eligible(messages) {
-  if (!Array.isArray(messages) || !messages.some((message) => message?.type === "user")) return false;
+  if (!Array.isArray(messages)) return false;
+  let latest;
   for (let index = messages.length - 1; index >= 0; index--) {
     const message = messages[index];
-    if (!CONVERSATION_TYPES.has(message?.type)) continue;
-    if (message.type !== "assistant") return false;
-    if (message.error !== undefined || message.time?.completed === undefined || message.finish === "error") return false;
-    const content = Array.isArray(message.content) ? message.content : [];
-    return content.some((part) => part?.type === "text" && typeof part.text === "string" && part.text.trim().length > 0);
+    if (CONVERSATION_TYPES.has(message?.type)) {
+      latest = message;
+      break;
+    }
   }
-  return false;
+  if (!latest) return false;
+  if (latest.type === "compaction") return completedCompaction(latest);
+  if (latest.type !== "assistant") return false;
+  if (!messages.some((message) => message?.type === "user")) return false;
+  return completedAssistant(latest);
 }
 
 export const ComposerPrediction = Rpc.define({
@@ -104,6 +124,7 @@ export default Plugin.define({
           if (!sessionID) continue;
           if (
             event.type === "session.execution.started" ||
+            event.type === "session.compaction.started" ||
             event.type === "session.inbox.enqueued" ||
             event.type === "session.revert.staged" ||
             event.type === "session.revert.committed" ||
