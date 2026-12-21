@@ -124,3 +124,5 @@ lesson that was true once is still a lesson about why it changed.
 - [2026-12-20 — BSD stat is shadowed by GNU stat on PATH; use /usr/bin/stat](2026-12-20-bsd-stat-shadowed-by-gnu-coreutils.md)
 - [2026-12-20 — config is a fish alias; bash and zsh need git --git-dir/--work-tree](2026-12-20-config-alias-is-fish-only.md)
 - [2026-12-20 — A pre-push hook exports GIT_DIR, so tests that call git can clobber the real repo](2026-12-20-pre-push-hook-exports-git-dir.md)
+- [2026-12-21 — Deep Infra's prompt cache is keyed by max_tokens too](2026-12-21-deepinfra-cache-keyed-by-max-tokens.md)
+- [2026-12-21 — OpenCode's session.generate runs only the generate hook, not context](2026-12-21-opencode-generate-has-its-own-hook.md)
