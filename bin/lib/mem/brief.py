@@ -23,7 +23,6 @@ from .nightly import report_status
 from .principles import principles_summary
 from .recheck import recheck_last
 
-
 #
 # Session-start context for a harness: what this repo already knows, and what
 # is waiting to be distilled. The harness injects it into every session's
@@ -152,7 +151,7 @@ def brief_freshness() -> dict:
     if last and last.get("ts"):
         try:
             stamp = dt.datetime.fromisoformat(str(last["ts"]))
-            out["recheck_days"] = (dt.datetime.now(dt.timezone.utc) - stamp).days
+            out["recheck_days"] = (dt.datetime.now(dt.UTC) - stamp).days
         except ValueError:
             pass
     return out

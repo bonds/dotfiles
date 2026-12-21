@@ -74,7 +74,6 @@ from .semantic import cmd_index, cmd_reextract_edges
 from .summarize import cmd_summarize
 from .why import cmd_backfill_evidence, cmd_why
 
-
 HELP_PAGE = """\
 mem — one memory store for every agent harness (pi, omp, opencode, hermes, osaurus)
 
@@ -378,7 +377,7 @@ def completions_fish(parser) -> str:
         if children:
             child_cond = cond + "; and not __fish_seen_subcommand_from " + " ".join(children) if path else cond
             helps = _subparser_helps(sub)
-            for name, child in children.items():
+            for name, _child in children.items():
                 desc = helps.get(name, "")
                 lines.append(f"complete -c mem -n {_fish_cond(child_cond)} "
                              f"-a {name} -d {_fish_quote(desc)}")

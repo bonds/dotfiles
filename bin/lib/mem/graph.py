@@ -10,18 +10,17 @@ import re
 
 from .brief import _BRIEF_ENTRY
 from .core import (
+    _DOC_ENV,
     DECISIONS,
     HOME,
     INBOX,
     PRINCIPLES,
     THREADS,
-    _DOC_ENV,
     die,
     learnings_root,
 )
 from .learn import slugify
 from .principles import principle_sections, principle_status
-
 
 #
 # The Atlas needs the same store the brief reads, but in the other direction:

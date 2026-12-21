@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import array
-from concurrent.futures import ThreadPoolExecutor
 import datetime as dt
 import hashlib
 import json
@@ -17,6 +16,7 @@ import sys
 import time
 import urllib.error
 import urllib.request
+from concurrent.futures import ThreadPoolExecutor
 
 from .archive import canonical, message_text, session_edges, write_atomic
 from .archive_db import doc_candidates, index_archive, open_archive
@@ -315,7 +315,7 @@ def cmd_index(args) -> int:
                     f"no embedder: set MEM_EMBED_CMD, or MEM_EMBED_KEY (or make "
                     f"{EMBED_MODEL} reachable at {EMBED_URL}) — {embedded} unit(s) indexed so far"
                 )
-            for (unit, digest), vector in zip(batch, vectors):
+            for (unit, digest), vector in zip(batch, vectors, strict=True):
                 con.execute(
                     "insert or replace into vec (key, kind, ref, harness, when_, role, "
                     "text_hash, dim, text, vec) values (?,?,?,?,?,?,?,?,?,?)",

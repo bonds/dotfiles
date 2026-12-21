@@ -10,7 +10,6 @@ import sys
 from .core import ARCHIVE_DB, QUERY_LOG, RECHECK_LOG, die
 from .hot import archive_sql
 
-
 RECHECK_SQL = """
 select s.harness, count(distinct s.session) sessions, count(distinct e.session) used
 from sessions s left join edges e
@@ -23,7 +22,7 @@ group by 1 order by 2 desc
 
 def query_stats(days: int = 7) -> dict:
     """The searches in QUERY_LOG — the hooks' lookups the archive cannot show."""
-    cutoff = (dt.datetime.now(dt.timezone.utc) - dt.timedelta(days=days)).isoformat()
+    cutoff = (dt.datetime.now(dt.UTC) - dt.timedelta(days=days)).isoformat()
     by: dict[str, dict] = {}
     total = hits = 0
     if QUERY_LOG.exists():
@@ -53,7 +52,7 @@ def recheck_snapshot() -> dict:
     sessions = sum(row["sessions"] for row in by)
     used = sum(row["used"] for row in by)
     return {
-        "ts": dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds"),
+        "ts": dt.datetime.now(dt.UTC).isoformat(timespec="seconds"),
         "sessions": sessions,
         "used": used,
         "pct": round(100.0 * used / sessions, 1) if sessions else 0.0,

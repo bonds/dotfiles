@@ -48,7 +48,7 @@ def cmd_why(args) -> int:
 
     # An anchor, or anything containing a session id: resolve it, then show who
     # cites it. That is the direction you want when checking a rule.
-    if target.startswith("session://") or "/" in target and "#" in target:
+    if target.startswith("session://") or ("/" in target and "#" in target):
         try:
             print(anchor_text(target))
         except ValueError as exc:
@@ -72,7 +72,6 @@ def cmd_why(args) -> int:
         if anchors:
             print("\n  evidence:")
             for anchor in dict.fromkeys(anchors):
-                field = anchor.replace("session://", "")
                 print(f"\n  {anchor}")
                 print(_anchor_preview(anchor))
     return 0
@@ -204,7 +203,7 @@ def cmd_backfill_evidence(args) -> int:
             # two entries at once and cites the index instead of the session.
             doc_turns = [d for d in digests if _is_doc_write(message_text(d))]
             for digest in doc_turns:
-                for harness, session, ts, _role in index.get(digest, []):
+                for _harness, _session, ts, _role in index.get(digest, []):
                     if ts and (write_ts is None or ts < write_ts):
                         write_ts = ts
             digests = [d for d in digests

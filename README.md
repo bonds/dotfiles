@@ -102,12 +102,15 @@ owned by `AGENTS.md`: agents run `nr` themselves; Osaurus asks Scott.
 | `what-changed-test` | 166 tests |
 | `reel-summarize-test` | 70 tests |
 
-`.config/git/hooks/pre-push` gates every push: it archives the commit being
-pushed and runs `bin/docs-check`, `bin/tests/run` (the shell, plugin and hook
-suites), builds the four cheap checks (`format-check`, `deadnix-check`,
-`statix-check`, `secrets-check`), and directly evaluates the three host
-configs. The two pytest suites are evaluated there but built only by CI (and a
-full `nix flake check`). CI also runs `bin/docs-check` and `bin/tests/run`.
+`bin/check` is the single gate for a commit tree: `bin/docs-check`,
+`bin/tests/run` (the shell, plugin and hook suites), `ruff check` on
+`bin/mem` and `bin/lib/mem` (pinned in the flake devShell), `nix flake check`
+(which builds every check for this system, including the two pytest suites),
+and direct evals of the three host configs. `.config/git/hooks/pre-push`
+archives the commit being pushed and runs it on that tree; a diff touching only
+`docs/`, `README.md`, `AGENTS.md` or `LICENSE` runs `bin/check --skip-nix`.
+CI runs the same `bin/check` on macOS and builds the NixOS toplevels on Linux
+(`main` and `workflow_dispatch` only).
 
 `bin/docs-check` fails when these docs disagree with the tree — Layout-table
 paths, the skills table, and the counts and check names quoted here. Run it

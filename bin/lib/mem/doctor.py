@@ -12,7 +12,6 @@ import shutil
 import sqlite3
 import subprocess
 
-from .archive import canonical
 from .archive_db import doc_candidates, open_archive
 from .brief import (
     brief_dotfiles_fallback,
@@ -47,7 +46,6 @@ from .nightly import (
     store_unpushed,
 )
 from .principles import principles_summary
-
 
 #
 # Report only. Nothing here edits a skill or AGENTS.md — the same hard rule as
@@ -97,7 +95,6 @@ def _skills(root: pathlib.Path) -> dict:
 
 
 def _resolvable(command: str) -> bool:
-    import shutil
 
     if shutil.which(command):
         return True

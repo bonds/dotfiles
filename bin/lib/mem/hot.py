@@ -9,10 +9,9 @@ import shlex
 import sqlite3
 
 from .archive_db import _archive_ok, open_archive
-from .core import ARCHIVE_DB, _STOPWORDS, _words, die, log_query
+from .core import _STOPWORDS, ARCHIVE_DB, _words, die, log_query
 from .prior import QUERY_SCHEMA, check_sql
 from .query import recall_archive
-
 
 #
 # The blog's L0: a materialised view of the questions this machine actually

@@ -9,7 +9,6 @@ from .core import HOME, RAW_DIR, _words
 from .hot import mcp_query
 from .query import anchor_text, recall_archive, recall_docs
 
-
 #
 # Osaurus can spawn a stdio MCP command on the host; verified 2026-10-26 with a
 # probe that read all three memory paths as uid 501. That makes this the one
@@ -91,7 +90,8 @@ def mcp_recall(arguments: dict) -> str:
         hits.extend(recall_archive(words, days, limit))
     if source in ("all", "docs"):
         hits.extend(recall_docs(words, days, limit, False))
-    tie = lambda h: (h.get("score", 0), h["when"], h.get("anchor") or h.get("doc") or h["session"])
+    def tie(h):
+        return (h.get("score", 0), h["when"], h.get("anchor") or h.get("doc") or h["session"])
     curated = sorted((h for h in hits if h["source"].startswith("docs/")),
                      key=tie, reverse=True)
     evidence = sorted((h for h in hits if not h["source"].startswith("docs/")),

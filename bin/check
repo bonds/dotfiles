@@ -1,0 +1,91 @@
+#!/usr/bin/env bash
+# check — the single gate for a commit tree.
+#
+# Runs the same checks from the pre-push hook (on the archived commit) and from
+# GitHub Actions, so the two cannot drift:
+#   1. bin/docs-check                     docs vs the tree
+#   2. bin/tests/run                      shell, plugin, hook and lint suites
+#   3. ruff check bin/mem bin/lib/mem     Python lint, pinned in the flake devShell
+#   4. nix flake check                    every check, built for this system
+#   5. direct evals of the three hosts    catches path typos the sandbox misses
+#
+#   bin/check             # everything
+#   bin/check --skip-nix  # docs + tests only (docs-only pushes)
+set -euo pipefail
+
+root="$(cd "$(dirname "$0")/.." && pwd)"
+cd "$root"
+
+skip_nix=0
+case "${1:-}" in
+--skip-nix) skip_nix=1 ;;
+--help | -h)
+	sed -n '2,14p' "$0" | sed 's/^# \{0,1\}//'
+	exit 0
+	;;
+"") ;;
+*)
+	echo "check: unknown argument: $1 (try --help)" >&2
+	exit 2
+	;;
+esac
+
+echo "check: bin/docs-check..."
+if ! ./bin/docs-check; then
+	echo "check: docs-check FAILED — fix the drift above (bin/docs-check --fix rewrites generated blocks/counts)." >&2
+	exit 1
+fi
+
+echo "check: bin/tests/run..."
+if ! ./bin/tests/run; then
+	echo "check: tests FAILED." >&2
+	exit 1
+fi
+
+if [ "$skip_nix" = 1 ]; then
+	echo "check: --skip-nix: skipping ruff and nix checks."
+	exit 0
+fi
+
+echo "check: ruff check bin/mem bin/lib/mem..."
+if ! nix develop "path:$root/.config/nix" --command ruff check "$root/bin/mem" "$root/bin/lib/mem"; then
+	echo "check: ruff FAILED." >&2
+	exit 1
+fi
+
+flake_dir="$root/.config/nix"
+if [ ! -f "$flake_dir/flake.nix" ]; then
+	echo "check: no .config/nix/flake.nix in $root — cannot run nix checks." >&2
+	exit 1
+fi
+cd "$flake_dir"
+
+echo "check: nix flake check --no-build --all-systems (evaluates every check and host)..."
+if ! nix flake check --no-build --all-systems --no-write-lock-file; then
+	echo "check: nix flake check (eval) FAILED." >&2
+	exit 1
+fi
+
+echo "check: nix flake check -L (builds this system's checks)..."
+if ! nix flake check -L --no-write-lock-file; then
+	echo "check: nix flake check FAILED." >&2
+	exit 1
+fi
+
+# Direct evals catch real config regressions (e.g. path typos like zen-icon) that
+# the sandboxed `nix eval` inside the check derivations misses on macOS (the
+# inner nix can't reach the daemon store as nixbld). Runs as the invoking user.
+echo "check: directly evaluating machine configs..."
+for target in \
+	nixosConfigurations.sophrosyne \
+	nixosConfigurations.metanoia \
+	darwinConfigurations.accismus; do
+	echo "  evaluating .#$target..."
+	if ! out=$(nix eval --raw ".#$target.config.system.build.toplevel.drvPath" 2>&1); then
+		printf '%s\n' "$out" >&2
+		echo "check: direct eval of .#$target FAILED." >&2
+		exit 1
+	fi
+done
+
+echo "check: all checks passed."

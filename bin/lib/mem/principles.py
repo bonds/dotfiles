@@ -9,12 +9,12 @@ import re
 
 from .archive import write_atomic
 from .core import (
+    _DOC_ENV,
+    _STOPWORDS,
     HOME,
     PRINCIPLES,
     RAW_DIR,
     SUMMARIES,
-    _DOC_ENV,
-    _STOPWORDS,
     die,
     dotfiles_edit_checkout,
     git_toplevel,
@@ -22,7 +22,6 @@ from .core import (
     today,
 )
 from .summarize import SUMMARY_MODEL, chat, deepinfra_key, summary_cost
-
 
 MAX_PRINCIPLES = 3
 

@@ -10,7 +10,7 @@ import re
 import shutil
 import subprocess
 import sys
-
+from typing import NoReturn
 
 # The executable wrapper (bin/mem); nightly/catchup re-invoke it per stage.
 LAUNCHER = pathlib.Path(__file__).resolve().parents[2] / "mem"
@@ -88,7 +88,7 @@ is part of the same edit. A correction that is really a fact about a project
 belongs in that repo's docs/learnings/ instead (mem learn), not here."""
 
 
-def die(msg: str, code: int = 1) -> "NoReturn":  # type: ignore[name-defined]
+def die(msg: str, code: int = 1) -> NoReturn:
     print(f"mem: {msg}", file=sys.stderr)
     raise SystemExit(code)
 
@@ -439,7 +439,7 @@ PRINCIPLES = MEMORY_DIR / "principles"
 _STOPWORDS = {
     "the", "and", "that", "with", "from", "this", "will", "when", "then", "than",
     "into", "must", "should", "never", "always", "before", "after", "which",
-    "there", "their", "them", "they", "have", "been", "being", "does", "does",
+    "there", "their", "them", "they", "have", "been", "being", "does",
     "your", "yours", "only", "also", "just", "like", "make", "makes", "made",
     "such", "some", "each", "over", "under", "more", "most", "very", "what",
     "where", "while", "without", "within", "would", "could", "about", "because",
@@ -475,7 +475,7 @@ def log_query(cmd: str, hit: bool, **fields) -> None:
     """One line per search. A failed write must never fail the search."""
     try:
         QUERY_LOG.parent.mkdir(parents=True, exist_ok=True)
-        record = {"ts": dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds"),
+        record = {"ts": dt.datetime.now(dt.UTC).isoformat(timespec="seconds"),
                   "cmd": cmd, "hit": bool(hit), **fields}
         with open(QUERY_LOG, "a", encoding="utf-8") as fh:
             fh.write(json.dumps(record, sort_keys=True) + "\n")

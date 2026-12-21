@@ -8,10 +8,9 @@ import os
 import pathlib
 import re
 
-from .core import HOME, INBOX, LADDER, _STOPWORDS
+from .core import _STOPWORDS, HOME, INBOX, LADDER
 from .hot import hot_uncurated
 from .inbox import inbox_candidates
-
 
 #
 # Two checks borrowed from the memory platforms this store deliberately does

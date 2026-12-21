@@ -7,19 +7,22 @@
 # reads workflows from the repository root, which here is $HOME, so this file
 # sits at .github/workflows/ rather than .config/nix/.github/workflows/.
 #
-# What it does: runs the shell/plugin/hook suites (`bin/tests/run`), installs
-# Nix (Determinate Systems installer, which enables flakes by default) and runs
-# `nix flake check` in .config/nix. That covers every flake check, including
-# the two Python suites — `what-changed-test` (166 tests) and
-# `reel-summarize-test` (70) — because they are `checks`, not packages. `nix
-# flake check` never builds packages, which is exactly why suites that only run
-# in a package's checkPhase are invisible to it.
+# What it does: installs Nix (Determinate Systems installer, which enables
+# flakes by default) and runs `bin/check` — the same gate as the pre-push hook:
+# docs-check, `bin/tests/run`, ruff, `nix flake check` in .config/nix and the
+# direct host evals. `nix flake check` covers every flake check, including the
+# two Python suites — `what-changed-test` (166 tests) and `reel-summarize-test`
+# (70) — because they are `checks`, not packages. `nix flake check` never builds
+# packages, which is exactly why suites that only run in a package's checkPhase
+# are invisible to it.
+#
+# A second job builds the x86_64-linux NixOS toplevels on ubuntu-24.04 (main
+# and workflow_dispatch only), catching Linux-only build failures that
+# evaluation misses.
 #
 # Not covered here, deliberately:
 #   - the 19 routing evals in .config/nix/pkgs/pi/evals/ — they need a Deep
 #     Infra API key and cost money per run, so they stay a manual step.
-#   - building the x86_64-linux toplevels; those need a Linux runner (see the
-#     optional second job below).
 #
 # Runner: macos-latest is arm64 (aarch64-darwin), matching the flake's darwin
 # system. (`macos-14` was retired: every run was cancelled in 0s with "The
@@ -58,45 +61,33 @@ jobs:
     steps:
       - uses: actions/checkout@v5
 
-      - name: docs check
-        run: ./bin/docs-check
-
       - name: Set up bun
         uses: oven-sh/setup-bun@v2
 
-      - name: tests
-        run: ./bin/tests/run
-
       - name: Install Nix
-        uses: DeterminateSystems/nix-installer-action@v14
+        uses: DeterminateSystems/nix-installer-action@v23
 
-      - name: nix flake check
-        working-directory: .config/nix
-        run: nix flake check -L
+      # bin/check is the same script the pre-push hook runs: docs-check, the
+      # shell/plugin/hook suites, ruff, nix flake check (which builds every
+      # aarch64-darwin check, including the two pytest suites) and the direct
+      # host-config evals outside the sandbox (see the note in flake/checks.nix).
+      - name: bin/check
+        run: ./bin/check
 
-      # Host-config evaluation as DIRECT evals, outside the sandbox — a
-      # sandboxed `nix eval` check cannot reach the nix daemon on macOS (see
-      # the note in flake/checks.nix). Mirrors the pre-push hook.
-      - name: evaluate machine configs
+  # Build the NixOS toplevels on Linux. `nix flake check` above only evaluates
+  # them; this catches Linux-only build failures (overlays, packages that break
+  # off macOS). main/workflow_dispatch only — a full build is slower than the
+  # flake-check job.
+  nixos-toplevels:
+    if: (github.event_name == 'push' && github.ref == 'refs/heads/main') || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v5
+      - name: Install Nix
+        uses: DeterminateSystems/nix-installer-action@v23
+      - name: build NixOS toplevels
         working-directory: .config/nix
         run: |
-          for target in \
-            nixosConfigurations.sophrosyne \
-            nixosConfigurations.metanoia \
-            darwinConfigurations.accismus; do
-            echo "evaluating .#$target..."
-            nix eval --raw ".#$target.config.system.build.toplevel.drvPath" >/dev/null
-          done
-
-  # Optional: build the two NixOS toplevels on Linux. Uncomment once a runner
-  # is available; `nix flake check` above only evaluates them.
-  #
-  # nixos-toplevels:
-  #   runs-on: ubuntu-24.04
-  #   steps:
-  #     - uses: actions/checkout@v5
-  #     - uses: DeterminateSystems/nix-installer-action@v14
-  #     - working-directory: .config/nix
-  #       run: |
-  #         nix eval --raw .#nixosConfigurations.metanoia.config.system.build.toplevel.drvPath
-  #         nix eval --raw .#nixosConfigurations.sophrosyne.config.system.build.toplevel.drvPath
+          nix build --no-link -L .#nixosConfigurations.sophrosyne.config.system.build.toplevel
+          nix build --no-link -L .#nixosConfigurations.metanoia.config.system.build.toplevel

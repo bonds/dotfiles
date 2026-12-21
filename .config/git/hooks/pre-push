@@ -2,13 +2,15 @@
 # Pre-push hook — tracked at .config/git/hooks/pre-push (not .git/hooks/).
 # Activated by core.hooksPath = ~/.config/git/hooks in the dotfiles repo's config.
 # Validates the COMMITTED tree being pushed — not a working copy — by archiving the
-# pushed commit into a temp dir and running there:
-#   bin/docs-check                            (docs vs the tree: paths, tables, counts)
-#   bin/tests/run                             (every shell/plugin/hook test suite)
-#   nix flake check --no-build --all-systems  (evaluates every check)
-#   nix build .#checks.<system>.{format,deadnix,statix,secrets}-check  (the cheap ones)
-#   nix eval --raw .#<machine>.config.system.build.toplevel.drvPath   (per machine)
-# --all-systems avoids the "omitted these incompatible systems" warning.
+# pushed commit into a temp dir and running bin/check there. bin/check is also
+# what CI runs, so the hook and GitHub Actions cannot drift:
+#   bin/docs-check                        docs vs the tree: paths, tables, counts
+#   bin/tests/run                         every shell/plugin/hook/lint suite
+#   ruff check bin/mem bin/lib/mem        Python lint (pinned devShell)
+#   nix flake check                       every check, built for this system
+#   nix eval --raw .#<machine>…drvPath    direct evals of all three hosts
+# A diff touching only docs/, README.md, AGENTS.md or LICENSE runs
+# `bin/check --skip-nix`: docs and tests still run, the Nix checks do not.
 # Bypass with: git push --no-verify
 #
 # WHY THE TEMP TREE (2026-10-31): the previous version cd'd into the checkout
@@ -34,15 +36,26 @@ dotfiles="$HOME/.local/share/dotfiles"
 git_dir="$dotfiles"
 [ -d "$git_dir/bare" ] && git_dir="$git_dir/bare"
 
-# The commit being pushed arrives on stdin as:
+# The commits being pushed arrive on stdin as:
 #   <local-ref> <local-sha> <remote-ref> <remote-sha>
 sha=""
-while read -r _lref lsha _rref _rsha; do
+docs_only=1
+while read -r _lref lsha _rref rsha; do
 	case "$lsha" in
 	0000000000000000000000000000000000000000 | "") continue ;; # deletion
 	esac
-	sha="$lsha"
-	break
+	[ -n "$sha" ] || sha="$lsha"
+	# A new branch/tag, or a remote sha we do not have, gets the full check.
+	if [ -z "$rsha" ] || [ "$rsha" = 0000000000000000000000000000000000000000 ] ||
+		! git --git-dir="$git_dir" cat-file -e "${rsha}^{commit}" 2> /dev/null; then
+		docs_only=0
+		continue
+	fi
+	changed="$(git --git-dir="$git_dir" diff --name-only "$rsha" "$lsha" 2> /dev/null || true)"
+	non_docs="$(printf '%s\n' "$changed" | grep -vE '^(docs/|README\.md$|AGENTS\.md$|LICENSE$)' || true)"
+	if [ -n "$non_docs" ]; then
+		docs_only=0
+	fi
 done
 [ -n "$sha" ] || sha="$(git --git-dir="$git_dir" rev-parse refs/heads/main 2> /dev/null || true)"
 if [ -z "$sha" ] || ! git --git-dir="$git_dir" cat-file -e "${sha}^{commit}" 2> /dev/null; then
@@ -55,69 +68,30 @@ tree="$(mktemp -d "${TMPDIR:-/tmp}/dotfiles-precheck.XXXXXX")"
 trap 'rm -rf "$tree"' EXIT
 git --git-dir="$git_dir" archive "$sha" | tar -x -C "$tree"
 
-flake_dir="$tree/.config/nix"
-if [ ! -f "$flake_dir/flake.nix" ]; then
+if [ ! -f "$tree/.config/nix/flake.nix" ]; then
 	echo "pre-push: ${sha:0:7} has no .config/nix/flake.nix — refusing to push." >&2
 	exit 1
 fi
 
-if [ ! -x "$tree/bin/docs-check" ]; then
-	echo "pre-push: ${sha:0:7} has no executable bin/docs-check — refusing to push." >&2
-	echo "  (An older commit predating docs-check? Bypass with 'git push --no-verify'.)" >&2
+if [ ! -x "$tree/bin/check" ]; then
+	echo "pre-push: ${sha:0:7} has no executable bin/check — refusing to push." >&2
+	echo "  (An older commit predating bin/check? Bypass with 'git push --no-verify'.)" >&2
 	exit 1
 fi
 
-echo "pre-push: bin/docs-check on the tree of ${sha:0:7}..."
-if ! "$tree/bin/docs-check"; then
-	echo "pre-push: docs-check FAILED — push aborted." >&2
-	echo "  Fix the docs above (bin/docs-check --fix rewrites tables/counts) or bypass with 'git push --no-verify'." >&2
-	exit 1
-fi
-
-echo "pre-push: bin/tests/run on the tree of ${sha:0:7}..."
-if ! "$tree/bin/tests/run"; then
-	echo "pre-push: tests FAILED — push aborted." >&2
-	echo "  Fix the failing suites above (run bin/tests/run locally) or bypass with 'git push --no-verify'." >&2
-	exit 1
-fi
-
-cd "$flake_dir"
-
-echo "pre-push: nix flake check --no-build --all-systems on the tree of ${sha:0:7} (format/deadnix/gitleaks/machine evals)..."
-if ! nix flake check --no-build --all-systems --no-write-lock-file 2>&1; then
-	echo "pre-push: nix flake check FAILED — push aborted." >&2
-	echo "  Fix errors above or bypass with 'git push --no-verify'." >&2
-	exit 1
-fi
-
-# That pass only EVALUATES the check derivations -- it runs none of them. So
-# format, deadnix, statix and gitleaks were never gating a push, which is how six
-# deadnix findings sat in the tree unnoticed. Build the cheap local ones, for the
-# pushing system only: --all-systems would need linux builders for the others.
-system=$(nix eval --raw --impure --expr 'builtins.currentSystem')
-for check in format-check deadnix-check statix-check secrets-check; do
-	echo "pre-push: building checks.$system.$check..."
-	if ! out=$(nix build --no-link --no-write-lock-file ".#checks.$system.$check" 2>&1); then
-		printf '%s\n' "$out" >&2
-		echo "pre-push: checks.$system.$check FAILED — push aborted." >&2
-		echo "  Fix errors above or bypass with 'git push --no-verify'." >&2
+if [ "$docs_only" = 1 ]; then
+	echo "pre-push: docs-only change — running bin/check --skip-nix on the tree of ${sha:0:7}..."
+	if ! "$tree/bin/check" --skip-nix; then
+		echo "pre-push: check FAILED — push aborted." >&2
+		echo "  Fix the failure above or bypass with 'git push --no-verify'." >&2
 		exit 1
 	fi
-done
-
-# Direct evals catch real config regressions (e.g. path typos like zen-icon) that
-# the sandboxed `nix eval` inside the check derivations misses on macOS (the inner
-# nix can't reach the daemon store as nixbld). Runs as the pushing user.
-echo "pre-push: directly evaluating machine configs..."
-for target in \
-	nixosConfigurations.sophrosyne \
-	nixosConfigurations.metanoia \
-	darwinConfigurations.accismus; do
-	echo "  evaluating .#$target..."
-	if ! nix eval --raw ".#$target.config.system.build.toplevel.drvPath" > /dev/null 2>&1; then
-		echo "pre-push: direct eval of .#$target FAILED — push aborted." >&2
-		nix eval --raw ".#$target.config.system.build.toplevel.drvPath" >&2 2>&1 || true
+else
+	echo "pre-push: running bin/check on the tree of ${sha:0:7}..."
+	if ! "$tree/bin/check"; then
+		echo "pre-push: check FAILED — push aborted." >&2
+		echo "  Fix the failure above or bypass with 'git push --no-verify'." >&2
 		exit 1
 	fi
-done
+fi
 echo "pre-push: all checks + tests + direct evals passed."

@@ -12,11 +12,11 @@ import sqlite3
 from .archive import archive_index, message_text
 from .archive_db import _fts_query, open_archive, scent_hits
 from .core import (
+    _MESSAGES,
     ARCHIVE_DB,
     DOC_ROOTS,
     HOME,
     RAW_DIR,
-    _MESSAGES,
     _matches,
     _rg_files,
     _snippet,

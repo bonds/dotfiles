@@ -346,7 +346,8 @@ def cmd_recall(args) -> int:
     # bury every learnings entry under this week's conversation it came out of,
     # which inverts the point: the distilled answer is the answer, the session is
     # its evidence.
-    by_score = lambda h: (h.get("score", 0), h["when"], h.get("anchor") or h.get("doc") or h["session"])
+    def by_score(h):
+        return (h.get("score", 0), h["when"], h.get("anchor") or h.get("doc") or h["session"])
     curated = sorted((h for h in hits if h["source"].startswith("docs/")),
                      key=by_score, reverse=True)
     evidence = sorted((h for h in hits if not h["source"].startswith("docs/")),

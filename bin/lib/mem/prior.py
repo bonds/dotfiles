@@ -8,8 +8,7 @@ import sqlite3
 
 from .archive import first_error_line
 from .archive_db import _fts_query, doc_sections, open_archive
-from .core import ARCHIVE_DB, _ANSI
-
+from .core import _ANSI, ARCHIVE_DB
 
 #
 # The failure trigger. `recall` is a closed-loop search that only runs when the

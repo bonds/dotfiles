@@ -11,6 +11,7 @@ import sqlite3
 
 from .archive import message_meta
 from .core import (
+    _DOC_ENV,
     ARCHIVE_DB,
     DOC_ROOTS,
     HOME,
@@ -19,10 +20,8 @@ from .core import (
     RAW_DIR,
     SNIPPET_CHARS,
     SUMMARIES,
-    _DOC_ENV,
     stored_digest,
 )
-
 
 #
 # The event log (raw/) is the system of record and it was unindexed: `recall` had

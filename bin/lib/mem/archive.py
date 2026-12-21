@@ -9,8 +9,7 @@ import os
 import pathlib
 import re
 
-from .core import GENESIS, RAW_DIR, _ANSI, _MESSAGES, die
-
+from .core import _ANSI, _MESSAGES, GENESIS, RAW_DIR, die
 
 # Longest and most specific first, so the generic assignment pattern cannot
 # swallow a variable name that a narrower pattern already claimed.
@@ -98,7 +97,7 @@ def redact_text(text: str) -> tuple[str, int]:
     for pattern, kind in _SECRETS:
         marker = f"[REDACTED:{kind}]"
         if pattern.groups:
-            text, hits = pattern.subn(lambda m: f"{m.group(1)} {marker}", text)
+            text, hits = pattern.subn(lambda m, _marker=marker: f"{m.group(1)} {_marker}", text)
         else:
             text, hits = pattern.subn(marker, text)
         count += hits
@@ -386,7 +385,7 @@ def session_edges(manifest: dict, turns: list) -> list[dict]:
 def ms_to_iso(value) -> str | None:
     if not value:
         return None
-    return dt.datetime.fromtimestamp(int(value) / 1000, dt.timezone.utc).isoformat(timespec="milliseconds")
+    return dt.datetime.fromtimestamp(int(value) / 1000, dt.UTC).isoformat(timespec="milliseconds")
 
 
 def cap_text(text, limit: int = 16 * 1024) -> str:

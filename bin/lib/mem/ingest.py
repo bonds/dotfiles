@@ -32,7 +32,6 @@ from .core import (
     die,
 )
 
-
 #
 # opencode's V2 store keeps one row per turn in `session_message` (type + seq +
 # a JSON `data`), which is both simpler and richer than the V1 message/part
@@ -199,7 +198,7 @@ select id, role, content, tool_calls, tool_call_id, tool_name, api_content,
 def sec_to_iso(value) -> str | None:
     if not value:
         return None
-    return dt.datetime.fromtimestamp(float(value), dt.timezone.utc).isoformat(timespec="milliseconds")
+    return dt.datetime.fromtimestamp(float(value), dt.UTC).isoformat(timespec="milliseconds")
 
 
 def hermes_digest(rows) -> str:

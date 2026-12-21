@@ -15,7 +15,6 @@ import urllib.request
 from .archive import canonical, message_path, write_atomic
 from .core import MESSAGE_CHARS, RAW_DIR, SUMMARIES, _schedule, die, stored_digest
 
-
 KEY_FILE = pathlib.Path(os.environ.get("MEM_DEEPINFRA_KEY_FILE", "/run/agenix/hermes-deepinfra"))
 
 
@@ -88,7 +87,6 @@ def deepinfra_key() -> str:
 
 
 def chat(key: str, system: str, user: str, max_tokens: int = 1500) -> tuple:
-    import urllib.request
 
     payload = {
         "model": SUMMARY_MODEL,
@@ -125,7 +123,7 @@ def chat(key: str, system: str, user: str, max_tokens: int = 1500) -> tuple:
             print(f"mem: summary request failed ({exc}), retry {attempt}/{attempts - 1} "
                   f"in {wait:.0f}s", flush=True)
             time.sleep(wait)
-        except Exception as exc:  # noqa: BLE001 - surfaced to the user
+        except Exception as exc:
             die(f"summary request failed: {exc}", 1)
     if data is None:
         die("summary request failed: no response", 1)
@@ -327,7 +325,7 @@ def cmd_summarize(args) -> int:
                 except SystemExit as exc:  # `die` in a worker: count it, keep going
                     failed += 1 if exc.code else 0
                     continue
-                except Exception as exc:  # noqa: BLE001 - one bad session must not stop the run
+                except Exception as exc:
                     print(f"mem: session failed: {exc}", flush=True)
                     failed += 1
                     continue

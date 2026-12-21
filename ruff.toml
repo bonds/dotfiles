@@ -1,0 +1,4 @@
+# Ruff config for bin/mem and bin/lib/mem (run by bin/check).
+[lint]
+select = ["E4", "E7", "E9", "F", "B", "I", "UP", "RUF"]
+ignore = ["RUF001", "RUF005"]

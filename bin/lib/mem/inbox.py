@@ -10,11 +10,11 @@ import sys
 
 from .archive import refuse_secrets
 from .core import (
+    _DOC_ENV,
+    _STOPWORDS,
     INBOX,
     INBOX_HEADER,
     MEMORY_DIR,
-    _DOC_ENV,
-    _STOPWORDS,
     die,
     dotfiles_edit_checkout,
     git_toplevel,
