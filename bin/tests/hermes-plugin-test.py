@@ -21,7 +21,10 @@ import stat
 import sys
 import tempfile
 
-PLUGIN = pathlib.Path.home() / ".config/nix/pkgs/hermes/plugins/memory-hint/__init__.py"
+PLUGIN = (
+    pathlib.Path(os.environ.get("DOTFILES_ROOT", pathlib.Path(__file__).resolve().parents[2]))
+    / ".config/nix/pkgs/hermes/plugins/memory-hint/__init__.py"
+)
 if not PLUGIN.exists():
     print(f"hermes-plugin-test: missing {PLUGIN}", file=sys.stderr)
     raise SystemExit(1)

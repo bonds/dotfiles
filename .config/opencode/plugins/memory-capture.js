@@ -28,7 +28,7 @@ import { execFile } from "node:child_process";
 import { homedir } from "node:os";
 import { join } from "node:path";
 
-const MEM = join(homedir(), "bin", "mem");
+const MEM = process.env.MEM_BIN ?? join(homedir(), "bin", "mem");
 const MAX_TEXT = 140;
 // The background server is long-lived, so the name map is bounded.
 const MAX_NAMES = 1000;
@@ -64,17 +64,39 @@ const ERROR_PHRASE = /No such file or directory|Permission denied|command not fo
 // Results, not lessons: 1 is a search that found nothing (`rg`/`grep`/`fd`),
 // 141 is SIGPIPE from `… | head`. Both are the biggest source of inbox noise.
 const NEGATIVE_EXIT = new Set([1, 141]);
+// The shell tool's "output was too large, read the file" placeholder is not
+// the error; recording it fills the inbox with identical dead-end lines.
+const PLACEHOLDER = /^\[no output; output file: /i;
+// Failures worth recording on first sight: decisions, not accidents. Mirrors
+// pi's learnings-capture so the two harnesses agree on what is immediate.
+const IMMEDIATE = [
+  /refusing to modify/i,
+  /not approved/i,
+  /permission denied/i,
+  /operation not permitted/i,
+  /publickey/i,
+  /command not found/i,
+  /cannot find module/i,
+  /is not a function/i,
+  /unknown option/i,
+  /invalid option/i,
+];
 
 // A shell command's failure: first line that reports it, else the first real
 // line, else a banner naming the exit code. Mirrors pi's learnings-capture.
 function commandFailure(content, exit) {
-  const lines = textOf(content)
+  const allLines = textOf(content)
     .replace(/\x1b\[[0-9;]*m/g, "")
     .split("\n")
     .map((line) => line.trim())
-    .filter((line) => line.length > 0 && !NOISE.some((pattern) => pattern.test(line)));
+    .filter((line) => line.length > 0);
+  const sawPlaceholder = allLines.some((line) => PLACEHOLDER.test(line));
+  const lines = allLines.filter(
+    (line) => !NOISE.some((pattern) => pattern.test(line)) && !PLACEHOLDER.test(line),
+  );
   const errorLine = lines.find((line) => ERROR_PREFIX.test(line) || ERROR_PHRASE.test(line));
   if (errorLine) return errorLine;
+  if (sawPlaceholder) return null;
   // Nothing error-shaped: on a negative exit code the output is the result of
   // a search, and its first line names nothing anyway.
   if (NEGATIVE_EXIT.has(exit)) return null;
@@ -96,11 +118,21 @@ export default {
     // One line per distinct signature: the inbox is a set of unresolved
     // lessons, not a log. Broken capture must never break a session.
     const seen = new Set();
+    // Two-strike rule, matching pi: an ordinary failure is recorded on its
+    // second sighting in a session, so an agent probing paths that were never
+    // there does not fill the inbox. A deliberate failure records at once.
+    const strikes = new Map();
     const cwd = ctx?.location?.directory || process.cwd();
 
     const capture = (tool, detail, sessionID, directory) => {
       const signature = `${tool}\u0000${detail}`;
       if (seen.has(signature)) return;
+      const deliberate = IMMEDIATE.some((pattern) => pattern.test(detail));
+      const strikeKey = `${sessionID ?? ""}\u0000${signature}`;
+      const count = (strikes.get(strikeKey) ?? 0) + 1;
+      strikes.set(strikeKey, count);
+      if (strikes.size > 200) strikes.clear();
+      if (!deliberate && count < 2) return;
       seen.add(signature);
       if (seen.size > 200) seen.clear();
       // argv only: the script reads its own path as argv[0], so passing MEM

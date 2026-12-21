@@ -4,7 +4,7 @@
 # source whose own tests fail on this machine — and revert a prebuilt-overlay
 # bump whose package is what failed to build.
 #
-# Invoked by `nr` (see ~/.config/fish/conf.d/15-functions.fish):
+# Invoked by `nr` (see ~/.config/fish/functions/nr.fish):
 #   nr-pins snapshot            before `nix flake update` — remember the revs that built
 #   nr-pins check               before `nix flake update` — drop pins no longer needed
 #   nr-pins diagnose <logfile>  after a failed build — pin the culprit input (or

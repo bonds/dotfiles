@@ -236,16 +236,17 @@
     "palimpsest": {
       "flake": false,
       "locked": {
-        "dirtyRev": "8c1bb26e8c735d1493a62687c53697c4996e4a6a-dirty",
-        "dirtyShortRev": "8c1bb26-dirty",
         "lastModified": 1797713528,
-        "narHash": "sha256-eQ3iOP/V1/TCHi5kgKVYK/SamEA2KL3pAv4ALvXZ36Q=",
-        "type": "git",
-        "url": "file:///Users/scott/src/bonds/palimpsest"
+        "narHash": "sha256-+bzDL3pVafocTWZuPhikWMSvHbphjYLHdlhhln+mtow=",
+        "owner": "bonds",
+        "repo": "palimpsest",
+        "rev": "8c1bb26e8c735d1493a62687c53697c4996e4a6a",
+        "type": "github"
       },
       "original": {
-        "type": "git",
-        "url": "file:///Users/scott/src/bonds/palimpsest"
+        "owner": "bonds",
+        "repo": "palimpsest",
+        "type": "github"
       }
     },
     "pi": {

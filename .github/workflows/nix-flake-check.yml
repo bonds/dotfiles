@@ -7,12 +7,13 @@
 # reads workflows from the repository root, which here is $HOME, so this file
 # sits at .github/workflows/ rather than .config/nix/.github/workflows/.
 #
-# What it does: installs Nix (Determinate Systems installer, which enables
-# flakes by default) and runs `nix flake check` in .config/nix. That covers
-# every flake check, including the two Python suites — `what-changed-test`
-# (166 tests) and `reel-summarize-test` (70) — because they are `checks`, not
-# packages. `nix flake check` never builds packages, which is exactly why
-# suites that only run in a package's checkPhase are invisible to it.
+# What it does: runs the shell/plugin/hook suites (`bin/tests/run`), installs
+# Nix (Determinate Systems installer, which enables flakes by default) and runs
+# `nix flake check` in .config/nix. That covers every flake check, including
+# the two Python suites — `what-changed-test` (166 tests) and
+# `reel-summarize-test` (70) — because they are `checks`, not packages. `nix
+# flake check` never builds packages, which is exactly why suites that only run
+# in a package's checkPhase are invisible to it.
 #
 # Not covered here, deliberately:
 #   - the 19 routing evals in .config/nix/pkgs/pi/evals/ — they need a Deep
@@ -20,25 +21,32 @@
 #   - building the x86_64-linux toplevels; those need a Linux runner (see the
 #     optional second job below).
 #
-# Runner: macos-14 is arm64 (aarch64-darwin), matching the flake's darwin
-# system. `nix flake check` evaluates every check for aarch64-darwin (including
-# the eval checks for the x86_64-linux hosts — evaluation is platform
-# independent) and skips x86_64-linux checks with a warning, exactly as it does
-# locally.
+# Runner: macos-latest is arm64 (aarch64-darwin), matching the flake's darwin
+# system. (`macos-14` was retired: every run was cancelled in 0s with "The
+# configuration 'macos-14-arm64-us-default' is not supported".) `nix flake
+# check` evaluates every check for aarch64-darwin (including the eval checks
+# for the x86_64-linux hosts — evaluation is platform independent) and skips
+# x86_64-linux checks with a warning, exactly as it does locally.
 name: nix flake check
 
 on:
   push:
     paths:
       - ".config/nix/**"
-      - "bin/docs-check"
+      - ".config/fish/**"
+      - ".config/git/**"
+      - ".config/opencode/**"
+      - "bin/**"
       - "README.md"
       - "AGENTS.md"
       - ".github/workflows/nix-flake-check.yml"
   pull_request:
     paths:
       - ".config/nix/**"
-      - "bin/docs-check"
+      - ".config/fish/**"
+      - ".config/git/**"
+      - ".config/opencode/**"
+      - "bin/**"
       - "README.md"
       - "AGENTS.md"
       - ".github/workflows/nix-flake-check.yml"
@@ -46,12 +54,18 @@ on:
 
 jobs:
   flake-check:
-    runs-on: macos-14
+    runs-on: macos-latest
     steps:
       - uses: actions/checkout@v4
 
       - name: docs check
         run: ./bin/docs-check
+
+      - name: Set up bun
+        uses: oven-sh/setup-bun@v2
+
+      - name: tests
+        run: ./bin/tests/run
 
       - name: Install Nix
         uses: DeterminateSystems/nix-installer-action@v14

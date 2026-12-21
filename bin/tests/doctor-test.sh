@@ -9,7 +9,8 @@
 #   bash ~/bin/tests/doctor-test.sh
 set -uo pipefail
 
-MEM="$HOME/bin/mem"
+HERE="$(cd "$(dirname "$0")" && pwd)"
+MEM="${MEM_BIN:-$HERE/../mem}"
 T=/tmp/doctor-tests
 pass=0
 fail=0
@@ -99,23 +100,29 @@ else
     bad "--json output unparseable or incomplete"
 fi
 
-echo "== the real tree =="
-out="$("$MEM" doctor 2>&1)"; rc=$?
-if [ "$rc" -eq 0 ]; then ok "the live repo passes doctor"; else bad "live repo fails doctor:"; printf '%s\n' "$out" | tail -3; fi
-if printf '%s' "$out" | grep -q '^freshness'; then ok "live doctor reports freshness"; else bad "no freshness section"; fi
-if printf '%s' "$out" | grep -qE 'last ingest [0-9]{4}-'; then ok "reports a last-ingest timestamp per harness"; else bad "no ingest timestamps"; fi
+# The real-tree checks need a machine with the live skills/docs installed;
+# CI has neither, so only the fixture cases run there.
+if [ -d "$HOME/.config/nix/agent-skills" ]; then
+	echo "== the real tree =="
+	out="$("$MEM" doctor 2>&1)"; rc=$?
+	if [ "$rc" -eq 0 ]; then ok "the live repo passes doctor"; else bad "live repo fails doctor:"; printf '%s\n' "$out" | tail -3; fi
+	if printf '%s' "$out" | grep -q '^freshness'; then ok "live doctor reports freshness"; else bad "no freshness section"; fi
+	if printf '%s' "$out" | grep -qE 'last run [0-9]{4}-'; then ok "reports a last-run timestamp per harness"; else bad "no ingest timestamps"; fi
 
-echo "== nightly =="
-rm -rf "$T/mem"
-MEMORY_DIR="$T/mem" "$MEM" nightly --no-ingest --no-summarize >/dev/null 2>&1; rc=$?
-report="$T/mem/reports/$(date +%F).md"
-if [ -f "$report" ]; then ok "nightly writes a dated report"; else bad "no report written"; fi
-if grep -q '## doctor' "$report" 2>/dev/null; then ok "the report carries the doctor stage"; else bad "report missing the doctor stage"; fi
-if [ "$rc" -eq 0 ]; then ok "nightly exits 0 when doctor passes"; else bad "nightly exited $rc"; fi
+	echo "== nightly =="
+	rm -rf "$T/mem"
+	MEMORY_DIR="$T/mem" "$MEM" nightly --no-ingest --no-summarize >/dev/null 2>&1; rc=$?
+	report="$T/mem/reports/$(date +%F).md"
+	if [ -f "$report" ]; then ok "nightly writes a dated report"; else bad "no report written"; fi
+	if grep -q '## doctor' "$report" 2>/dev/null; then ok "the report carries the doctor stage"; else bad "report missing the doctor stage"; fi
+	if [ "$rc" -eq 0 ]; then ok "nightly exits 0 when doctor passes"; else bad "nightly exited $rc"; fi
 
-rm -rf "$T/mem2"
-MEMORY_DIR="$T/mem2" "$MEM" nightly --no-ingest --no-summarize --dry-run >/dev/null 2>&1
-if [ -e "$T/mem2/reports" ]; then bad "dry run wrote a report"; else ok "dry run writes nothing"; fi
+	rm -rf "$T/mem2"
+	MEMORY_DIR="$T/mem2" "$MEM" nightly --no-ingest --no-summarize --dry-run >/dev/null 2>&1
+	if [ -e "$T/mem2/reports" ]; then bad "dry run wrote a report"; else ok "dry run writes nothing"; fi
+else
+	printf 'SKIP  real-tree and nightly checks (no ~/.config/nix/agent-skills)\n'
+fi
 
 echo
 printf 'summarized: %d passed, %d failed\n' "$pass" "$fail"

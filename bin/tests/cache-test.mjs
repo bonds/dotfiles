@@ -11,11 +11,11 @@
 
 import { mkdtempSync, writeFileSync, chmodSync, readFileSync, existsSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
-import { pathToFileURL } from "node:url";
+import { dirname, join, resolve } from "node:path";
+import { fileURLToPath, pathToFileURL } from "node:url";
 
-const HOME = process.env.HOME ?? "";
-const PLUGINS = process.env.OPENCODE_PLUGINS ?? `${HOME}/.config/opencode/plugins`;
+const ROOT = process.env.DOTFILES_ROOT ?? resolve(dirname(fileURLToPath(import.meta.url)), "../..");
+const PLUGINS = process.env.OPENCODE_PLUGINS ?? `${ROOT}/.config/opencode/plugins`;
 
 let pass = 0;
 let fail = 0;

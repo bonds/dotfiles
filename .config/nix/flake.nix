@@ -54,11 +54,11 @@
       url = "github:bonds/polyptych";
       inputs.nixpkgs.follows = "nixpkgs";
     };
-    # Palimpsest — local native macOS AI harness (~/src/bonds/palimpsest).
-    # git+file is locked to a commit: commit there, then
+    # Palimpsest — native macOS AI harness (github.com/bonds/palimpsest).
+    # Source is the GitHub repo locked to a commit: commit and push there, then
     # `nix flake update palimpsest` (or `nr --update`) to rebuild the app.
     palimpsest = {
-      url = "git+file:///Users/scott/src/bonds/palimpsest";
+      url = "github:bonds/palimpsest";
       flake = false;
     };
     # pi is declared in the nr-managed pin block above (see flake-pins.json):

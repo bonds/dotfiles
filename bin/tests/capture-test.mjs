@@ -20,12 +20,13 @@
 
 import { mkdtempSync, existsSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 
-const HOME = process.env.HOME ?? "";
-const LEARN = `${HOME}/.config/nix/pkgs/pi/extensions/learnings-capture.ts`;
-const CORRECT = `${HOME}/.config/nix/pkgs/pi/extensions/corrections-capture.ts`;
-const PLUGIN = `${HOME}/.config/opencode/plugins/memory-capture.js`;
+const ROOT = process.env.DOTFILES_ROOT ?? resolve(dirname(fileURLToPath(import.meta.url)), "../..");
+const LEARN = `${ROOT}/.config/nix/pkgs/pi/extensions/learnings-capture.ts`;
+const CORRECT = `${ROOT}/.config/nix/pkgs/pi/extensions/corrections-capture.ts`;
+const PLUGIN = `${ROOT}/.config/opencode/plugins/memory-capture.js`;
 
 // Fail loudly when the harness moves: a silently skipped suite is worse than
 // no suite.
@@ -74,20 +75,29 @@ const waitFor = async (predicate, ms = 2000) => {
 async function opencode(c, id) {
 	const dir = scratch("capture-oc-");
 	process.env.MEMORY_DIR = join(dir, "memory");
+	// Exercise the tree's own mem, not whatever the apply checkout installed.
+	process.env.MEM_BIN = `${ROOT}/bin/mem`;
 	const mod = await import(`${PLUGIN}?v=${Date.now()}-${id}`);
-	const events = [
-		{ type: "session.tool.input.started", location: { directory: "/tmp/x" }, data: { id: "call1", name: "shell" } },
-		{
-			type: "session.tool.success",
-			location: { directory: "/tmp/x" },
-			data: {
-				id: "call1",
-				sessionID: "ses_regression0",
-				metadata: { exit: c.exit },
-				content: [{ type: "text", text: c.text }],
+	// Same two-strike rule as pi: an ordinary failure is recorded on its
+	// second sighting in a session; a lone probe is not a lesson.
+	const times = c.twice === false ? 1 : 2;
+	const events = [];
+	for (let i = 0; i < times; i++) {
+		const callID = `call${i + 1}`;
+		events.push(
+			{ type: "session.tool.input.started", location: { directory: "/tmp/x" }, data: { id: callID, name: "shell" } },
+			{
+				type: "session.tool.success",
+				location: { directory: "/tmp/x" },
+				data: {
+					id: callID,
+					sessionID: "ses_regression0",
+					metadata: { exit: c.exit },
+					content: [{ type: "text", text: c.text }],
+				},
 			},
-		},
-	];
+		);
+	}
 	const ctx = {
 		location: { directory: "/tmp/x" },
 		event: {
@@ -179,16 +189,19 @@ const SIGNATURES = [
 		want: /unrecognized flag/,
 	},
 	{
+		// Unique regression tokens: `mem inbox add` refuses text already
+		// covered by docs/learnings, so a fixture that quotes a real lesson
+		// would be dropped by the learned-check, not by the picker.
 		name: "git fatal, exit 128",
 		exit: 128,
-		text: "usage: git rev-parse [<options>] <args>...\nfatal: Needed a single revision",
-		want: /Needed a single revision/,
+		text: "usage: git rev-parse [<options>] <args>...\nfatal: regression-fixture revision missing",
+		want: /regression-fixture revision missing/,
 	},
 	{
 		name: "unknown option, exit 1",
 		exit: 1,
-		text: "unknown option -ext\nusage: x509 [-C] [-addreject arg]",
-		want: /unknown option -ext/,
+		text: "unknown option -regressionfixture\nusage: x509 [-C] [-addreject arg]",
+		want: /unknown option -regressionfixture/,
 	},
 	{
 		name: "missing path, exit 1",
@@ -199,8 +212,14 @@ const SIGNATURES = [
 	{
 		name: "usage banner alone, exit 2",
 		exit: 2,
-		text: "usage: x509 [-C] [-addreject arg]",
-		want: /usage: x509/,
+		text: "usage: regressiontool [-x]",
+		want: /usage: regressiontool/,
+	},
+	{
+		name: "output-file placeholder, exit 2",
+		exit: 2,
+		text: "[no output; output file: /tmp/sh_regression.out]",
+		want: null,
 	},
 ];
 
@@ -231,11 +250,14 @@ for (const c of SIGNATURES) {
 }
 
 console.log("\n== signatures: one sighting is not enough (two-strike rule) ==");
-{
-	const c = { exit: 2, text: "rg: unrecognized flag --one-off", want: null, twice: false };
-	const line = await pi(c, "strike");
-	if (line === null) ok("pi: a lone failure is not recorded");
-	else bad("pi: a lone failure is not recorded", JSON.stringify(line));
+for (const [name, run] of [
+	["pi", pi],
+	["opencode", opencode],
+]) {
+	const c = { exit: 2, text: `rg: unrecognized flag --one-off-${name}`, want: null, twice: false };
+	const line = await run(c, `strike-${name}`);
+	if (line === null) ok(`${name}: a lone failure is not recorded`);
+	else bad(`${name}: a lone failure is not recorded`, JSON.stringify(line));
 }
 
 console.log("\n== corrections: a question is not a correction ==");

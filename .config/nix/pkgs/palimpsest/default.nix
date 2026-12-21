@@ -7,10 +7,9 @@
   bundleId = "dev.bonds.palimpsest";
 in
   # Palimpsest — native macOS AI harness (SwiftUI + AppKit, SwiftPM, zero
-  # external dependencies). Source is the local repo ~/src/bonds/palimpsest
-  # exposed as the `palimpsest` flake input (git+file, locked to a commit):
-  # bump with `nix flake update palimpsest` or `nr --update` after committing
-  # there. Development still runs straight from the checkout with `make live`.
+  # external dependencies). Source is github.com/bonds/palimpsest exposed as
+  # the `palimpsest` flake input (locked to a commit): bump with
+  # `nix flake update palimpsest` or `nr --update` after pushing there. Development still runs straight from the checkout with `make live`.
   #
   # Compiled module-by-module with Xcode's swiftc directly, the same pattern
   # as pkgs/raven-desktop and pkgs/photokit-export (SwiftPM shells out to

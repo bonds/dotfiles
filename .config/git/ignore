@@ -1,8 +1,0 @@
-.DS_Store
-.vscode
-
-**/.claude/settings.local.json
-__pycache__/
-result
-.direnv
-.config/nix/secrets/osaurus-api-key.txt

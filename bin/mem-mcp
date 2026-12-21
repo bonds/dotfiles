@@ -6,10 +6,16 @@
 # the script's basename), so this shim exists instead of configuring
 # `/Users/scott/bin/mem mcp`. The same file works in Claude Desktop and Cursor.
 #
-# Absolute paths and an explicit PATH because the spawn environment is not
-# guaranteed: the probe reported `cwd=/`, and under `env -i` a version of this
-# shim using `$HOME` tried to exec `/bin/mem`. A memory server that fails to
-# launch is invisible to the agent that needed it.
+# An explicit PATH because the spawn environment is not guaranteed: the probe
+# reported `cwd=/`, and under `env -i` a version of this shim using `$HOME`
+# tried to exec `/bin/mem`. Resolve `mem` next to this script from `$0`
+# instead — no HOME, no hardcoded username, and it works from the archived
+# tree the tests run. A memory server that fails to launch is invisible to
+# the agent that needed it.
 PATH=/usr/bin:/bin:/usr/sbin:/sbin${PATH:+:$PATH}
 export PATH
-exec /Users/scott/bin/mem mcp "$@"
+case "$0" in
+*/*) self="$0" ;;
+*) self="$(command -v "$0" 2> /dev/null || echo "$0")" ;;
+esac
+exec "$(dirname "$self")/mem" mcp "$@"

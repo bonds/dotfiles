@@ -86,7 +86,7 @@ nr                  # build and switch this machine
 nh darwin build     # build-verify only, without activating
 ```
 
-`nr` is a fish function (`conf.d/15-functions.fish`), like `config` — it does not
+`nr` is a fish function (`functions/nr.fish`, autoloaded), like `config` — it does not
 exist in bash. `nh` is the nix helper it wraps; `nh darwin build` is the
 build-without-activating form for iterating. Who may run the switch is policy,
 owned by `AGENTS.md`: agents run `nr` themselves; Osaurus asks Scott.
@@ -103,10 +103,11 @@ owned by `AGENTS.md`: agents run `nr` themselves; Osaurus asks Scott.
 | `reel-summarize-test` | 70 tests |
 
 `.config/git/hooks/pre-push` gates every push: it archives the commit being
-pushed and runs `bin/docs-check`, builds the four cheap checks (`format-check`,
-`deadnix-check`, `statix-check`, `secrets-check`), and directly evaluates the
-three host configs. The two pytest suites are evaluated there but built only by
-CI (and a full `nix flake check`).
+pushed and runs `bin/docs-check`, `bin/tests/run` (the shell, plugin and hook
+suites), builds the four cheap checks (`format-check`, `deadnix-check`,
+`statix-check`, `secrets-check`), and directly evaluates the three host
+configs. The two pytest suites are evaluated there but built only by CI (and a
+full `nix flake check`). CI also runs `bin/docs-check` and `bin/tests/run`.
 
 `bin/docs-check` fails when these docs disagree with the tree — Layout-table
 paths, the skills table, and the counts and check names quoted here. Run it

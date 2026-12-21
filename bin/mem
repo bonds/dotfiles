@@ -5762,7 +5762,10 @@ def cmd_principles(args) -> int:
     # Reading is the default. Regenerating costs a model call (~$0.02) and
     # replaces the newest file, so a bare `mem principles` used to spend money
     # and reset a half-reviewed worklist just because someone asked to see it.
-    if not getattr(args, "generate", False):
+    # `--cluster-only` and `--dry-run` explicitly ask to run the clustering
+    # without a model call, so they are not reads.
+    if not getattr(args, "generate", False) and not getattr(args, "cluster_only", False) \
+            and not getattr(args, "dry_run", False):
         found = sorted(PRINCIPLES.glob("proposed-*.md"))
         if not found:
             print("mem: no proposal file — run `mem principles --generate`")

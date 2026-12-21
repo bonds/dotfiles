@@ -4,6 +4,7 @@
 # Validates the COMMITTED tree being pushed — not a working copy — by archiving the
 # pushed commit into a temp dir and running there:
 #   bin/docs-check                            (docs vs the tree: paths, tables, counts)
+#   bin/tests/run                             (every shell/plugin/hook test suite)
 #   nix flake check --no-build --all-systems  (evaluates every check)
 #   nix build .#checks.<system>.{format,deadnix,statix,secrets}-check  (the cheap ones)
 #   nix eval --raw .#<machine>.config.system.build.toplevel.drvPath   (per machine)
@@ -68,6 +69,13 @@ if ! "$tree/bin/docs-check"; then
 	exit 1
 fi
 
+echo "pre-push: bin/tests/run on the tree of ${sha:0:7}..."
+if ! "$tree/bin/tests/run"; then
+	echo "pre-push: tests FAILED — push aborted." >&2
+	echo "  Fix the failing suites above (run bin/tests/run locally) or bypass with 'git push --no-verify'." >&2
+	exit 1
+fi
+
 cd "$flake_dir"
 # git hands a hook GIT_DIR/GIT_WORK_TREE of the *pushing* repo; keep them out of
 # nix's own git calls (belt and braces — the temp tree needs no git at all).
@@ -110,4 +118,4 @@ for target in \
 		exit 1
 	fi
 done
-echo "pre-push: all checks + direct evals passed."
+echo "pre-push: all checks + tests + direct evals passed."

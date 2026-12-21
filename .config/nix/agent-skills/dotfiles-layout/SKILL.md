@@ -150,13 +150,13 @@ step there is not undone by a retry.
   - `00-paths.fish` — env vars, PATH
   - `05-editor.fish` — EDITOR selection
   - `10-aliases.fish` — aliases
-  - `15-functions.fish` — custom functions (ls, e, tree, ping, nr, hr, age)
   - `20-ssh.fish` — SSH_AUTH_SOCK (Secretive on macOS)
   - `25-gcloud.fish` — `GOOGLE_APPLICATION_CREDENTIALS` (ADC for Google client libraries, readonly SA)
   - `30-interactive.fish` — starship, atuin, auto-tmux, fzf opts
   - `35-nix-github-token.fish` — exports `NIX_CONFIG` access-tokens from `gh auth token` (avoids GitHub rate limits during `nr --update`); no secret in the file
   - `36-gh-public-token.fish` — `gh-public` wrapper: injects a Keychain `public_repo` token as `GH_TOKEN` for third-party public repos; no secret in the file
   - `40-lm-studio.fish` — LM Studio CLI PATH (isolated from tracked files)
+- `.config/fish/functions/` — autoloaded custom functions (`nr`, `hr`, `e`, `ls`, `tree`, `age`, `myip`, `myweather`, `nix-shell`, …)
 - `.config/fish/fish_plugins` — fish plugin list
 - `.config/starship/` — prompt configs: `darwin.toml`, `linux.toml`, `openbsd.toml`, `plain.toml` (fallback when no UTF-8)
 - `.config/atuin/config.toml` — shell history database config
@@ -180,9 +180,8 @@ step there is not undone by a retry.
 
 ### Git
 - `.config/git/config` — **the global git config** (moved here from `~/.gitconfig`, which is gone; tracked in this repo). The bare repo's own config lives inside `~/.local/share/dotfiles/config` (accismus) and is managed via `config config <key> <value>`.
-- `.config/git/ignore` — **vestigial** (was the old repo-level gitignore). Untracked-file hiding via `status.showUntrackedFiles = no` in the bare repo's config makes it unnecessary.
 - `.config/git/hooks/pre-commit` — pre-commit hook (fish indent/syntax check, reject `.pyc` files). The bare repo's `core.hooksPath` points here.
-- `.config/git/hooks/pre-push` — pre-push hook (runs `nix flake check --no-build`). Same hooksPath mechanism.
+- `.config/git/hooks/pre-push` — pre-push hook (runs `bin/docs-check`, `bin/tests/run`, the Nix checks, and direct host evals). Same hooksPath mechanism.
 - `.config/git/hooks/post-receive` — post-receive hook (server-side only; on sophrosyne, checks out the work tree after a push to main).
 
 ### SSH
@@ -269,6 +268,7 @@ step there is not undone by a retry.
 ### Scripts (`bin/`)
 Cross-platform utility scripts, organized by OS:
 - `bin/` root — general utilities: `bench`, `def`, `hm-links`, `mylocation`, `rainbow`, `rdemo`, `repo2txt`, `sort_photos`, `wifi_qrcode`, `wol`, `youtube`
+- `bin/tests/run` — run every shell/plugin/hook test suite against this tree (also runs in pre-push and CI)
   - `hm-links` — audit/repair home-manager's symlinks in `$HOME`; see the nix
     AGENTS.md gotcha. `hm-links` audits, `--fix` repairs, `--scan` also finds
     orphans the current generation no longer manages.

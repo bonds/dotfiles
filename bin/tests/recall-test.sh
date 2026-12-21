@@ -13,7 +13,8 @@
 #   bash ~/bin/tests/recall-test.sh
 set -uo pipefail
 
-MEM="$HOME/bin/mem"
+HERE="$(cd "$(dirname "$0")" && pwd)"
+MEM="${MEM_BIN:-$HERE/../mem}"
 TOP=3
 
 ok() { printf '  PASS  %s\n' "$1"; pass=$((pass + 1)); }

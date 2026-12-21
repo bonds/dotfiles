@@ -20,6 +20,11 @@ For things that are still true, see:
 | `specs/2026-07-07-reel-summarize-design.md` | stage decomposition and error model | shipped |
 | `drafts/photos-direct-rsync.md` | direct-rsync variant of the photos backup | superseded by `bin/photos-backup` + `pkgs/photokit-export` |
 | `plans/photos-direct-rsync.md` | implementation plan for the above | superseded |
+| `openspec/changes/archive/2026-08-23-install-openfang/` | OpenSpec change installing Openfang | shipped (`modules/overlays/openfang`) |
+| `reports/pi-harness-declaration-report.md` | whether pi was declared in the flake | superseded by `pi` input + `pkgs/pi` |
+| `reports/pi-accismus-wiring-report.md` | wiring pi into accismus | superseded by `modules/home/pi.nix` |
+| `reports/crush-plan-mode-findings.md` | read-only Crush plan-mode investigation | reference only |
+| `reports/photos-backup-failure-logging-report.md` | sandbox-blocked photos-backup edit | superseded by `bin/photos-backup` |
 
 Supersede rather than delete: a plan that was abandoned or replaced is still a
 record of why the current shape won.

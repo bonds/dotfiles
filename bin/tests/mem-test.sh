@@ -63,6 +63,8 @@ run_sem() { # run_sem <args...> — same, with the fixture embedder
     MEM_EMBED_CMD="python3 $T/embed.py" run "$@"
 }
 
+setup
+
 printf '\n== help: one curated page, and per-command flags ==\n'
 run --help > "$T/out" 2>&1
 check_rc 0 $? "mem --help exits 0"

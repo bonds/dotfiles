@@ -124,19 +124,27 @@ const ERROR_PHRASE =
 	/No such file or directory|Permission denied|command not found|operation not permitted|\b(unknown|unrecognized|invalid) (option|flag|argument)/i;
 /** Results, not lessons: 1 is a search that found nothing, 141 is `… | head` SIGPIPE. */
 const NEGATIVE_EXIT = new Set([1, 141]);
+/** The shell tool's "output was too large, read the file" placeholder is not the error. */
+const PLACEHOLDER = /^\[no output; output file: /i;
 
 function describe(raw: string): Failure {
 	const exitCode = Number(EXIT_CODE.exec(raw)?.[1]);
-	const lines = raw
+	const allLines = raw
 		.replace(/\x1b\[[0-9;]*m/g, "") // ANSI colors
 		.split("\n")
 		.map((line) => line.trim())
-		.filter((line) => line.length > 0 && !NOISE.some((pattern) => pattern.test(line)));
+		.filter((line) => line.length > 0);
+	const sawPlaceholder = allLines.some((line) => PLACEHOLDER.test(line));
+	const lines = allLines.filter(
+		(line) => !NOISE.some((pattern) => pattern.test(line)) && !PLACEHOLDER.test(line),
+	);
 
 	// Prefer a line that reports the failure. If none does, a negative exit
 	// means the output is the result of a search — the first line of a dump
-	// names nothing, so record nothing at all.
+	// names nothing, so record nothing at all. A placeholder with no other
+	// error line is a dead end, not a lesson.
 	const errorLine = lines.find((line) => ERROR_PREFIX.test(line) || ERROR_PHRASE.test(line));
+	if (!errorLine && sawPlaceholder) return { display: "", key: "", silent: true };
 	const chosen =
 		errorLine ??
 		(exitCode !== undefined && NEGATIVE_EXIT.has(exitCode) ? undefined : lines[0]);

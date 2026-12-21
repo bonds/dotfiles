@@ -10,14 +10,17 @@
 #   bash ~/bin/tests/mcp-test.sh
 set -uo pipefail
 
-python3 - <<'MCPEOF'
+HERE="$(cd "$(dirname "$0")" && pwd)"
+
+python3 - "$HERE" <<'MCPEOF'
 import json
 import os
 import pathlib
 import subprocess
 import sys
 
-MCP = os.path.expanduser("~/bin/mem-mcp")
+HERE = pathlib.Path(sys.argv[1])
+MCP = os.environ.get("MEM_MCP") or str(HERE.parent / "mem-mcp")
 RAW = pathlib.Path(os.path.expanduser("~/.local/share/agents/raw"))
 
 passed = 0
@@ -60,21 +63,29 @@ server.stdin.flush()
 
 tools = call({"jsonrpc": "2.0", "id": 2, "method": "tools/list"})
 names = sorted(t["name"] for t in tools["result"]["tools"])
-check("exposes recall, show and learnings", names == ["learnings", "recall", "show"], str(names))
+check("exposes recall, show, query and learnings",
+      names == ["learnings", "query", "recall", "show"], str(names))
 check("every tool has a schema",
       all(t.get("inputSchema", {}).get("type") == "object" for t in tools["result"]["tools"]))
 
-recall_payload = {"query": "pipe masks exit code", "limit": 3}
+recall_payload = {"query": "flock launchd", "limit": 3}
 first = call({"jsonrpc": "2.0", "id": 3, "method": "tools/call",
               "params": {"name": "recall", "arguments": recall_payload}})
 text = first["result"]["content"][0]["text"]
-check("recall finds a known-item", "pipe-masks" in text, text[:80])
+check("recall finds a known-item", "flock-missing-under-launchd" in text, text[:80])
 check("recall is not marked as an error", not first["result"].get("isError"))
 
 again = call({"jsonrpc": "2.0", "id": 4, "method": "tools/call",
               "params": {"name": "recall", "arguments": recall_payload}})
 check("recall is idempotent (the client retries)",
       again["result"]["content"][0]["text"] == text)
+
+queried = call({"jsonrpc": "2.0", "id": 10, "method": "tools/call",
+                "params": {"name": "query",
+                           "arguments": {"sql": "select count(*) as n from sessions"}}})
+qtext = queried["result"]["content"][0]["text"]
+check("query runs read-only SQL", not queried["result"].get("isError") and qtext.strip() != "",
+      qtext[:80])
 
 manifest = next(iter(sorted(RAW.glob("sessions/*/*/*/*/session.json"))), None)
 if manifest:

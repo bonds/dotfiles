@@ -13,11 +13,11 @@
 
 import { mkdtempSync, writeFileSync, chmodSync, existsSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
-import { pathToFileURL } from "node:url";
+import { dirname, join, resolve } from "node:path";
+import { fileURLToPath, pathToFileURL } from "node:url";
 
-const HOME = process.env.HOME ?? "";
-const PLUGIN = `${HOME}/.config/opencode/plugins/failure-hint.js`;
+const ROOT = process.env.DOTFILES_ROOT ?? resolve(dirname(fileURLToPath(import.meta.url)), "../..");
+const PLUGIN = `${ROOT}/.config/opencode/plugins/failure-hint.js`;
 
 if (!existsSync(PLUGIN)) {
 	console.error(`hint-test: missing ${PLUGIN}`);
@@ -105,9 +105,12 @@ const failed = (text, exit = 128, tool = "shell", sessionID = "ses_1") => ({
 });
 
 const inject = async (hooks, sessionID = "ses_1") => {
-	const event = { sessionID, system: [{ type: "text", text: "core" }] };
+	// The hint is appended to messages, never to system: the system prompt is
+	// the cached prefix and touching it re-bills the whole context as uncached.
+	const event = { sessionID, system: [{ type: "text", text: "core" }], messages: [] };
 	await hooks["session:context"](event);
-	return event.system.length > 1 ? String(event.system.at(-1).text) : "";
+	const last = event.messages.at(-1);
+	return last ? String(last.content?.[0]?.text ?? "") : "";
 };
 
 // --- wiring ---------------------------------------------------------------
