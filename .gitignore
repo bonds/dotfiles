@@ -77,3 +77,7 @@
 # wherever it is run.
 .config/swival/
 .swival/
+
+# Python bytecode from running tests/tools in place
+__pycache__/
+*.pyc

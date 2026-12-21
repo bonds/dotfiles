@@ -5,13 +5,18 @@
 # (bin/tests/../..), not from $HOME, so the same runner works from the live
 # checkout and from the archived tree the pre-push hook and CI test.
 #
-# Suites that need this machine's real data (~/.local/share/agents) skip
-# themselves when it is absent (CI). A missing interpreter skips only the
-# suites that need it.
+# Every suite is self-contained (throwaway stores and the repo's own docs), so
+# the same run works on a clean CI runner with no ~/.local/share/agents. A
+# missing interpreter skips only the suites that need it.
 #
 #   bin/tests/run                 # run everything
 #   bin/tests/run mem-test.sh     # run only named suites
 set -uo pipefail
+
+# git exports GIT_DIR/GIT_WORK_TREE into hook environments. Tests build their
+# own throwaway repos; inheriting these made nr-guard-test's fixture commits
+# land in the real bare repo during a pre-push run. Drop them for every suite.
+unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_COMMON_DIR GIT_OBJECT_DIRECTORY GIT_PREFIX
 
 HERE="$(cd "$(dirname "$0")" && pwd)"
 ROOT="$(cd "$HERE/../.." && pwd)"
@@ -61,6 +66,7 @@ skip_test() { # <name> <reason>
 # Pure-fixture suites: throwaway dirs only, safe anywhere.
 run_test mem-test.sh bash "$HERE/mem-test.sh"
 run_test ingest-test.sh bash "$HERE/ingest-test.sh"
+run_test docs-check-test.sh bash "$HERE/docs-check-test.sh"
 run_test nr-guard-test.sh bash "$HERE/nr-guard-test.sh"
 run_test nr-update-recover-test.sh bash "$HERE/nr-update-recover-test.sh"
 
@@ -82,14 +88,10 @@ else
 	skip_test hint-test.mjs "bun not on PATH"
 fi
 
-# Live-data suites: the real archive / store must exist on this machine.
-if [ -d "$HOME/.local/share/agents/raw" ]; then
-	run_test mcp-test.sh bash "$HERE/mcp-test.sh"
-	run_test recall-test.sh bash "$HERE/recall-test.sh"
-else
-	skip_test mcp-test.sh "no archive at ~/.local/share/agents/raw"
-	skip_test recall-test.sh "no archive at ~/.local/share/agents/raw"
-fi
+# The MCP and known-item suites build their own fixtures too (the curated
+# corpus is the repo's docs/learnings), so they no longer skip on CI.
+run_test mcp-test.sh bash "$HERE/mcp-test.sh"
+run_test recall-test.sh bash "$HERE/recall-test.sh"
 
 printf '\nsummarized: %d passed, %d failed, %d skipped\n' "$pass" "$fail" "$skip"
 if [ "$fail" -gt 0 ]; then

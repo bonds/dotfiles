@@ -24,6 +24,11 @@
 # no fetcher cache. It is also stricter — it checks exactly what is being pushed.
 set -euo pipefail
 
+# Git exports GIT_DIR/GIT_WORK_TREE into hook environments. The archive and the
+# tests below build their own throwaway repos; inherited git env made the
+# nr-guard fixture commits land in the real bare repo. Drop them up front.
+unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_PREFIX GIT_COMMON_DIR GIT_OBJECT_DIRECTORY
+
 # Git dir: accismus nests it (…/dotfiles/bare); sophrosyne keeps the flat repo.
 dotfiles="$HOME/.local/share/dotfiles"
 git_dir="$dotfiles"
@@ -77,9 +82,6 @@ if ! "$tree/bin/tests/run"; then
 fi
 
 cd "$flake_dir"
-# git hands a hook GIT_DIR/GIT_WORK_TREE of the *pushing* repo; keep them out of
-# nix's own git calls (belt and braces — the temp tree needs no git at all).
-unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_PREFIX GIT_COMMON_DIR GIT_OBJECT_DIRECTORY
 
 echo "pre-push: nix flake check --no-build --all-systems on the tree of ${sha:0:7} (format/deadnix/gitleaks/machine evals)..."
 if ! nix flake check --no-build --all-systems --no-write-lock-file 2>&1; then

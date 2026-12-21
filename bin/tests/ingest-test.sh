@@ -9,7 +9,8 @@ set -uo pipefail
 
 HERE="$(cd "$(dirname "$0")/.." && pwd)"
 MEM="$HERE/mem"
-T=/tmp/ingest-tests
+T="$(mktemp -d "/tmp/ingest-tests.XXXXXX")" || exit 1
+trap 'rm -rf "$T"' EXIT
 pass=0
 fail=0
 
@@ -412,13 +413,13 @@ esac
 
 echo "== anchors: fabricated citations are dropped, real ones kept =="
 out=$(python3 -c '
-import importlib.machinery, importlib.util, pathlib
-loader = importlib.machinery.SourceFileLoader("m", str(pathlib.Path.home() / "bin/mem"))
+import importlib.machinery, importlib.util, sys
+loader = importlib.machinery.SourceFileLoader("m", sys.argv[1])
 spec = importlib.util.spec_from_loader("m", loader)
 m = importlib.util.module_from_spec(spec); loader.exec_module(m)
 body, repaired = m.repair_anchors("[turn-0] real [turn-9] invented [turn-1] real", {0, 1})
 print(f"{repaired}|{body}")
-')
+' "$MEM")
 check "counts the fabricated anchor" "1|" "${out%%|*}|"
 case "$out" in
     *"[turn-0] real  invented [turn-1] real"*) ok "keeps valid anchors, drops the rest" ;;

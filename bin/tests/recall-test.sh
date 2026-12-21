@@ -1,21 +1,42 @@
 #!/usr/bin/env bash
-# Known-item retrieval benchmark — the real archive and the curated docs.
+# Known-item retrieval benchmark — the curated docs in this repo.
 #
-# Each case is a query plus a fragment of the session or file that should
-# answer it. The question is deliberately "can it find what I know is there",
-# not "is the ranking pretty": every case here has exactly one right answer, and
-# a miss means recall cannot be trusted by the phase-5 dedupe, which uses it to
-# check a candidate principle against what docs/learnings already says.
+# Each case is a query plus a fragment of the file that should answer it. The
+# question is deliberately "can it find what I know is there", not "is the
+# ranking pretty": every case here has exactly one right answer, and a miss
+# means recall cannot be trusted by the phase-5 dedupe, which uses it to check
+# a candidate principle against what docs/learnings already says.
 #
-# Runs against the real corpus, so it belongs next to the machine's data rather
-# than in the fixture suites.
+# Self-contained: the corpus is the repo's docs/learnings and the memory store
+# is a throwaway fixture, so this runs in CI without the machine's archive.
 #
 #   bash ~/bin/tests/recall-test.sh
 set -uo pipefail
 
 HERE="$(cd "$(dirname "$0")" && pwd)"
+ROOT="$(cd "$HERE/../.." && pwd)"
 MEM="${MEM_BIN:-$HERE/../mem}"
 TOP=3
+
+T="$(mktemp -d "/tmp/recall-tests.XXXXXX")" || exit 1
+trap 'rm -rf "$T"' EXIT
+mkdir -p "$T/mem/principles" "$T/raw" "$T/index"
+cat > "$T/mem/principles/proposed-2026-01-01.md" <<'MD'
+# Proposed principles
+
+## Signal: fixture
+
+### pipe-masks-exit-code
+**Status**: proposed
+**Statement**: A pipeline reports only the last command's exit status, so a failed push can exit 0 behind tail; verify with rev-parse.
+
+### new-widget-rule
+**Status**: proposed
+**Statement**: Widgets must be greased quarterly with unobtainium.
+MD
+
+export MEMORY_DIR="$T/mem" MEMORY_RAW="$T/raw" MEM_INDEX_DIR="$T/index"
+export MEM_DOCS="$ROOT/docs/learnings" MEM_EMBED_KEY_FILE="$T/absent-secret"
 
 ok() { printf '  PASS  %s\n' "$1"; pass=$((pass + 1)); }
 bad() { printf '  FAIL  %s\n' "$1"; fail=$((fail + 1)); }

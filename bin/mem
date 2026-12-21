@@ -55,6 +55,7 @@ import os
 import pathlib
 import re
 import shlex
+import shutil
 import sqlite3
 import subprocess
 import sys
@@ -128,6 +129,47 @@ def today() -> str:
 
 def now_stamp() -> str:
     return dt.datetime.now().strftime("%Y-%m-%d %H:%M")
+
+
+def _rg_files(pattern: str, target: pathlib.Path, *, fixed: bool = False,
+              ignore_case: bool = False) -> list[str]:
+    """Paths under target whose text matches pattern: ripgrep if present, else a walk.
+
+    A clean CI runner has no ripgrep, and a search that dies with
+    FileNotFoundError is worse than the slower Python walk. `MEM_NO_RG=1`
+    forces the fallback so the suite can exercise it on a machine that has rg.
+    """
+    rg = shutil.which("rg")
+    if rg and not os.environ.get("MEM_NO_RG"):
+        argv = [rg, "-l"]
+        if ignore_case:
+            argv.append("-i")
+        if fixed:
+            argv.append("-F")
+        argv += ["--no-messages", "--", pattern, str(target)]
+        proc = subprocess.run(argv, capture_output=True, text=True)
+        if proc.returncode in (0, 1):
+            return [line for line in proc.stdout.splitlines() if line.strip()]
+    flags = re.IGNORECASE if ignore_case else 0
+    try:
+        rx = re.compile(re.escape(pattern) if fixed else pattern, flags)
+    except re.error:
+        rx = re.compile(re.escape(pattern), flags)
+    if target.is_file():
+        paths = [target]
+    elif target.is_dir():
+        paths = sorted(p for p in target.rglob("*") if p.is_file())
+    else:
+        return []
+    found = []
+    for path in paths:
+        try:
+            text = path.read_text(errors="ignore")
+        except OSError:
+            continue
+        if rx.search(text):
+            found.append(str(path))
+    return found
 
 
 # --------------------------------------------------------------------- inbox --
@@ -2595,10 +2637,8 @@ def recall_archive(words, days, limit) -> list[dict]:
     if not _MESSAGES.is_dir():
         return []
     pattern = "|".join(re.escape(w) for w in words)
-    proc = subprocess.run(
-        ["rg", "-l", "-i", "--no-messages", "--", pattern, str(_MESSAGES)],
-        capture_output=True, text=True)
-    digests = [pathlib.Path(line).stem for line in proc.stdout.splitlines() if line.strip()]
+    digests = [pathlib.Path(line).stem
+               for line in _rg_files(pattern, _MESSAGES, ignore_case=True)]
     if not digests:
         return []
     cutoff = (dt.datetime.now() - dt.timedelta(days=days)).isoformat()[:19]
@@ -2685,12 +2725,7 @@ def recall_docs(words, days, limit, include_archive=False) -> list:
     hits = []
     seen: set[tuple[str, str]] = set()
     for label, root in roots:
-        proc = subprocess.run(
-            ["rg", "-l", "-i", "--no-messages", "--", pattern, str(root)],
-            capture_output=True, text=True)
-        for found in proc.stdout.splitlines():
-            if not found.strip():
-                continue
+        for found in _rg_files(pattern, root, ignore_case=True):
             path = pathlib.Path(found)
             # An index file is a list of links; a hit there points at a lesson
             # without being one.
@@ -5570,7 +5605,17 @@ def curated_corpus() -> list:
     """The documents a proposal should be checked against before review."""
     roots = [HOME / "AGENTS.md", HOME / "DECISIONS.md"]
     roots += sorted((HOME / ".config" / "nix" / "agent-skills").glob("*/SKILL.md"))
-    roots += sorted((HOME / "docs" / "learnings").glob("*.md"))
+    # Learnings: the same roots as learning_corpus(), so an audit from a repo
+    # checkout, the edit tree, or a MEM_DOCS fixture sees the docs it asks about.
+    if _DOC_ENV:
+        roots += sorted(pathlib.Path(_DOC_ENV).glob("*.md"))
+    else:
+        learn_dirs = [root / "docs" / "learnings"
+                      for root in (git_toplevel(), dotfiles_edit_checkout())
+                      if root is not None]
+        learn_dirs.append(learnings_root())
+        for learn_dir in dict.fromkeys(learn_dirs):
+            roots += sorted(learn_dir.glob("*.md"))
     corpus = []
     for path in roots:
         if not path.exists() or path.name == "README.md":
@@ -6673,16 +6718,12 @@ def _cited_by(needle: str) -> list:
     for root in roots:
         if not root.exists():
             continue
-        target = str(root)
-        proc = subprocess.run(["rg", "-l", "-F", "--no-messages", "--", needle, target],
-                              capture_output=True, text=True)
-        for line in proc.stdout.splitlines():
-            if line.strip():
-                path = pathlib.Path(line)
-                try:
-                    found.append(str(path.relative_to(HOME)))
-                except ValueError:
-                    found.append(str(path))  # outside $HOME, e.g. a fixture
+        for line in _rg_files(needle, root, fixed=True):
+            path = pathlib.Path(line)
+            try:
+                found.append(str(path.relative_to(HOME)))
+            except ValueError:
+                found.append(str(path))  # outside $HOME, e.g. a fixture
     return sorted(set(found))
 
 
@@ -6840,10 +6881,9 @@ def cmd_backfill_evidence(args) -> int:
         for phrase in _phrases(text):
             if best is not None:
                 break
-            proc = subprocess.run(["rg", "-l", "-i", "-F", "--no-messages", "--",
-                                   phrase, str(RAW_DIR / "messages")],
-                                  capture_output=True, text=True)
-            digests = [pathlib.Path(line).stem for line in proc.stdout.splitlines() if line.strip()]
+            digests = [pathlib.Path(line).stem
+                       for line in _rg_files(phrase, RAW_DIR / "messages",
+                                             fixed=True, ignore_case=True)]
             # Drop the write that created the entry, and any later echo of it: the
             # learnings README lists every title, so a `cat` of the index matches
             # two entries at once and cites the index instead of the session.

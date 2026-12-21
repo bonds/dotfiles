@@ -7,9 +7,13 @@
 #   bash ~/bin/tests/mem-test.sh
 set -uo pipefail
 
+# Never inherit a hook's GIT_DIR/GIT_WORK_TREE: fixtures make their own repos.
+unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_COMMON_DIR GIT_OBJECT_DIRECTORY GIT_PREFIX
+
 HERE="$(cd "$(dirname "$0")/.." && pwd)"
 MEM="$HERE/mem"
-T=/tmp/mem-tests
+T="$(mktemp -d "/tmp/mem-tests.XXXXXX")" || exit 1
+trap 'rm -rf "$T"' EXIT
 pass=0
 fail=0
 
@@ -321,8 +325,10 @@ grep -q 'already in the inbox' "$T/out" && ok "signature ignores the anchor" \
 # candidates. Compared on the signature itself, because `distill` prints every
 # line either way.
 python3 - "$MEM" <<'PY' && ok "a tag after the anchor still dedupes" || bad "hook lines did not dedupe"
-import importlib.machinery, sys
-m = importlib.machinery.SourceFileLoader("m", sys.argv[1]).load_module()
+import importlib.machinery, importlib.util, sys
+loader = importlib.machinery.SourceFileLoader("m", sys.argv[1])
+spec = importlib.util.spec_from_loader("m", loader)
+m = importlib.util.module_from_spec(spec); loader.exec_module(m)
 a = "- [2026-12-05 10:00] bash — command not found: foo — ~/repo — session://pi/aaa-111 <!--k:deadbeef-->"
 b = "- [2026-12-06 11:00] bash — command not found: foo — ~/repo — session://omp/bbb-222 <!--k:deadbeef-->"
 sys.exit(0 if m.candidate_signature(a) == m.candidate_signature(b) else 1)
@@ -450,7 +456,7 @@ setup
 mkdir -p "$T/raw/messages/r1" "$T/raw/sessions/pi/2026/11/sess-r"
 printf '{"role":"user","content":[{"type":"text","text":"retry schedule fixture, padded past the index floor with filler words"}]}' \
     > "$T/raw/messages/r1/r1.json"
-printf '{"i":0,"msg":"r1","role":"user","ts":"%s"}\n' "$(date -u -Iseconds)" \
+printf '{"i":0,"msg":"r1","role":"user","ts":"%s"}\n' "$(date -u +%Y-%m-%dT%H:%M:%S+00:00)" \
     > "$T/raw/sessions/pi/2026/11/sess-r/turns.jsonl"
 python3 - "$T" <<'PY' &
 import http.server, sys, time
@@ -523,7 +529,7 @@ mkdir -p "$T/raw/messages/w1" "$T/raw/sessions/pi/2026/11/sess-w"
 # holds. `mem recall flock --mode semantic` did exactly that on the real index.
 printf '{"role":"user","content":[{"type":"text","text":"mutex push remote other and this sentence is only padding, written to clear the index floor"}]}' \
     > "$T/raw/messages/w1/w1.json"
-printf '{"i":0,"msg":"w1","role":"user","ts":"%s"}\n' "$(date -u -Iseconds)" \
+printf '{"i":0,"msg":"w1","role":"user","ts":"%s"}\n' "$(date -u +%Y-%m-%dT%H:%M:%S+00:00)" \
     > "$T/raw/sessions/pi/2026/11/sess-w/turns.jsonl"
 run_sem index > "$T/out" 2>&1
 check_rc 0 $? "index builds the diluted passage"
@@ -1093,8 +1099,10 @@ touch -t 202601010000 "$T/built/docs/learnings/x.md"
 touch -t 202601020000 "$T/edit/docs/learnings/x.md"
 MEM_INDEX_DIR="$T/index-docs" python3 - "$MEM" "$T" <<'PY' && ok "one row per doc id, newer copy wins" \
     || bad "two-copy index resolution broken"
-import importlib.machinery, pathlib, sys
-mem = importlib.machinery.SourceFileLoader("mem", sys.argv[1]).load_module()
+import importlib.machinery, importlib.util, pathlib, sys
+loader = importlib.machinery.SourceFileLoader("mem", sys.argv[1])
+spec = importlib.util.spec_from_loader("mem", loader)
+mem = importlib.util.module_from_spec(spec); loader.exec_module(mem)
 t = pathlib.Path(sys.argv[2])
 roots = [("learnings", t / "built" / "docs" / "learnings"),
          ("learnings", t / "edit" / "docs" / "learnings")]
@@ -1110,8 +1118,10 @@ sys.exit(0 if ok else 1)
 PY
 MEM_INDEX_DIR="$T/index-docs" python3 - "$MEM" "$T" <<'PY' && ok "a checkout-only doc survives the sweep" \
     || bad "the sweep deleted the edit checkout's doc"
-import importlib.machinery, pathlib, sys
-mem = importlib.machinery.SourceFileLoader("mem", sys.argv[1]).load_module()
+import importlib.machinery, importlib.util, pathlib, sys
+loader = importlib.machinery.SourceFileLoader("mem", sys.argv[1])
+spec = importlib.util.spec_from_loader("mem", loader)
+mem = importlib.util.module_from_spec(spec); loader.exec_module(mem)
 t = pathlib.Path(sys.argv[2])
 con = mem.open_archive(create=True)
 mem.index_docs(con, roots=[("learnings", t / "edit" / "docs" / "learnings")])
@@ -1274,7 +1284,7 @@ grep -q '^baseline recorded ' "$T/out" && ok "a first reading says it is the bas
 [ ! -f "$T/state/recheck.jsonl" ] && ok "--no-save records nothing" \
     || bad "an ad-hoc look became the baseline"
 run recheck > "$T/out" 2>&1
-[ "$(wc -l < "$T/state/recheck.jsonl")" = 1 ] && ok "a real run stores one snapshot" \
+[ "$(wc -l < "$T/state/recheck.jsonl" | tr -d ' ')" = 1 ] && ok "a real run stores one snapshot" \
     || bad "history: $(cat "$T/state/recheck.jsonl")"
 run recheck --no-save > "$T/out" 2>&1
 grep -q 'since 2026-.*: +0 sessions, +0 used' "$T/out" && ok "the next reading prints the delta" \
@@ -1630,7 +1640,14 @@ serve() { # serve <failures> — start the fake endpoint; sets $URL, stops with 
     # the caller's `$(...)` open forever, and the pid must outlive a subshell.
     python3 "$SRV" "$T/port" "$1" > "$T/srv.log" 2>&1 &
     echo $! > "$T/srv.pid"
-    for _ in 1 2 3 4 5 6 7 8 9 10; do [ -s "$T/port" ] && break; sleep 0.2; done
+    # 10s, not 2s: HTTPServer.server_bind does a reverse lookup that can stall
+    # on a cold CI runner, and a slow start must not look like a refused port.
+    for _ in $(seq 100); do [ -s "$T/port" ] && break; sleep 0.1; done
+    if [ ! -s "$T/port" ]; then
+        printf 'serve: fixture server did not start: %s\n' "$(cat "$T/srv.log" 2>/dev/null)" >&2
+        URL="http://127.0.0.1:1/v1/chat/completions"
+        return
+    fi
     URL="http://127.0.0.1:$(cat "$T/port")/v1/chat/completions"
 }
 stop_server() {
@@ -1751,7 +1768,7 @@ setup
 run catchup --no-index --harness pi > "$T/out" 2>&1
 check_rc 0 $? "catchup runs"
 grep -q 'ingest pi .* ok' "$T/out" && ok "it ingests" || bad "no ingest stage: $(cat "$T/out")"
-grep -q 'doctor .* ok' "$T/out" && ok "and audits" || bad "no doctor stage"
+grep -qE '^  doctor +(ok|exit [0-9]+)' "$T/out" && ok "and audits" || bad "no doctor stage"
 grep -q 'summarize' "$T/out" && bad "catchup spent money on summaries" || ok "it never summarizes"
 grep -q 'distill' "$T/out" && bad "catchup distilled" || ok "and never distills"
 [ -d "$T/mem/reports" ] && [ -n "$(ls -A "$T/mem/reports" 2>/dev/null)" ] \

@@ -15,6 +15,9 @@
 # sophrosyne is configured the same way.
 set -uo pipefail
 
+# Never inherit a hook's GIT_DIR/GIT_WORK_TREE: fixtures make their own repos.
+unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_COMMON_DIR GIT_OBJECT_DIRECTORY GIT_PREFIX
+
 # Fixture commits need an identity; set once, before any of them run.
 export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@t GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@t
 

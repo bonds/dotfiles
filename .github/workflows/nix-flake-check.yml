@@ -56,7 +56,7 @@ jobs:
   flake-check:
     runs-on: macos-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
 
       - name: docs check
         run: ./bin/docs-check
@@ -94,7 +94,7 @@ jobs:
   # nixos-toplevels:
   #   runs-on: ubuntu-24.04
   #   steps:
-  #     - uses: actions/checkout@v4
+  #     - uses: actions/checkout@v5
   #     - uses: DeterminateSystems/nix-installer-action@v14
   #     - working-directory: .config/nix
   #       run: |
