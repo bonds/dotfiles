@@ -188,7 +188,7 @@ def recall_docs_indexed(words, days, limit, include_archive=False) -> list[dict]
                "where docs_fts match ? and d.dated >= ?")
         if not include_archive:
             sql += " and d.label != 'archive'"
-        sql += " order by rank limit ?"
+        sql += " order by rank, d.id limit ?"
         rows = con.execute(sql, (_fts_query(words, "AND"), cutoff, limit)).fetchall()
         coverage: dict[str, float] = {}
         if len({row["id"] for row in rows}) < limit:
@@ -221,7 +221,8 @@ def recall_docs_indexed(words, days, limit, include_archive=False) -> list[dict]
         previous = best.get(row["id"])
         if previous is None or hit["score"] > previous["score"]:
             best[row["id"]] = hit
-    return sorted(best.values(), key=lambda h: h["score"], reverse=True)[:limit]
+    return sorted(best.values(), key=lambda h: (h["score"], h["when"], h["session"]),
+                  reverse=True)[:limit]
 
 
 # How much of a whole-session anchor `mem show` prints before it counts the

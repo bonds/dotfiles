@@ -119,7 +119,10 @@ def _rg_files(pattern: str, target: pathlib.Path, *, fixed: bool = False,
         argv += ["--no-messages", "--", pattern, str(target)]
         proc = subprocess.run(argv, capture_output=True, text=True)
         if proc.returncode in (0, 1):
-            return [line for line in proc.stdout.splitlines() if line.strip()]
+            # Sorted: rg's parallel walk order varies between calls, and a
+            # recall that returns tied hits in a different order each time is
+            # not idempotent (MCP clients retry).
+            return sorted(line for line in proc.stdout.splitlines() if line.strip())
     flags = re.IGNORECASE if ignore_case else 0
     try:
         rx = re.compile(re.escape(pattern) if fixed else pattern, flags)

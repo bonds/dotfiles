@@ -532,7 +532,8 @@ def scent_hits(words: list[str], days: int, limit: int) -> list[dict] | None:
             return con.execute(
                 "select harness, session, kind, i, ts, "
                 "snippet(scent, 5, '…', '…', '…', 18) as snip, bm25(scent) as rank "
-                "from scent where scent match ? and kind = ? order by rank limit ?",
+                "from scent where scent match ? and kind = ? "
+                "order by rank, harness, session, kind, i limit ?",
                 (_fts_query(words), kind, cap)).fetchall()
         except sqlite3.OperationalError:
             return []

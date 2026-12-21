@@ -91,10 +91,11 @@ def mcp_recall(arguments: dict) -> str:
         hits.extend(recall_archive(words, days, limit))
     if source in ("all", "docs"):
         hits.extend(recall_docs(words, days, limit, False))
+    tie = lambda h: (h.get("score", 0), h["when"], h.get("anchor") or h.get("doc") or h["session"])
     curated = sorted((h for h in hits if h["source"].startswith("docs/")),
-                     key=lambda h: (h.get("score", 0), h["when"]), reverse=True)
+                     key=tie, reverse=True)
     evidence = sorted((h for h in hits if not h["source"].startswith("docs/")),
-                      key=lambda h: (h.get("score", 0), h["when"]), reverse=True)
+                      key=tie, reverse=True)
     lines = []
     for group, cap in ((curated, limit), (evidence, limit * 2)):
         for h in group[:cap]:
