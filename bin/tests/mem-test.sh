@@ -458,7 +458,8 @@ printf '{"role":"user","content":[{"type":"text","text":"retry schedule fixture,
 printf '{"i":0,"msg":"r1","role":"user","ts":"%s"}\n' "$(date -u +%Y-%m-%dT%H:%M:%S+00:00)" \
     > "$T/raw/sessions/pi/2026/11/sess-r/turns.jsonl"
 python3 - "$T" <<'PY' &
-import http.server, sys, time
+import http.server, socket, sys, time
+socket.getfqdn = lambda *_a: "127.0.0.1"  # no reverse DNS stall on CI
 seen = []
 class H(http.server.BaseHTTPRequestHandler):
     def do_POST(self):
@@ -1606,7 +1607,8 @@ printf '\n== summarize: a transient 429 is retried, not fatal ==\n'
 setup
 SRV="$T/srv.py"
 cat > "$SRV" <<'SRV'
-import http.server, json, pathlib, sys
+import http.server, json, pathlib, socket, sys
+socket.getfqdn = lambda *_a: "127.0.0.1"  # no reverse DNS stall on CI
 fails = int(sys.argv[2])
 hits = {"n": 0}
 class H(http.server.BaseHTTPRequestHandler):
