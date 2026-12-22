@@ -13,13 +13,15 @@
 # Usage: bin/restore-check
 #   Test overrides: RESTORE_CHECK_PLATFORM, RESTORE_CHECK_HOST,
 #   RESTORE_CHECK_AGE_IDENTITY, RESTORE_CHECK_AGENIX_DIR,
-#   RESTORE_CHECK_SECRETIVE_SOCKET, RESTORE_CHECK_DST_TOKEN.
+#   RESTORE_CHECK_SECRETIVE_SOCKET, RESTORE_CHECK_DST_TOKEN,
+#   RESTORE_CHECK_PASSAGE_STORE.
 set -uo pipefail
 
 platform="${RESTORE_CHECK_PLATFORM:-$(uname -s)}"
 host="${RESTORE_CHECK_HOST:-$(hostname -s 2>/dev/null || hostname 2>/dev/null || true)}"
 host="${host%%.*}"
 age_identity="${RESTORE_CHECK_AGE_IDENTITY:-/etc/age/identity}"
+passage_store="${RESTORE_CHECK_PASSAGE_STORE:-$HOME/.config/passage/store}"
 agenix_dir="${RESTORE_CHECK_AGENIX_DIR:-/run/agenix}"
 secretive_socket="${RESTORE_CHECK_SECRETIVE_SOCKET:-$HOME/Library/Containers/com.maxgoedjen.Secretive.SecretAgent/Data/socket.ssh}"
 dst_token="${RESTORE_CHECK_DST_TOKEN:-/var/lib/dst-server/cluster_token.txt}"
@@ -77,6 +79,13 @@ elif yk_out="$(age-plugin-yubikey --list 2>&1)"; then
 	ok "passage/YubiKey" "identities file present; YubiKey detected"
 else
 	bad "passage/YubiKey" "age-plugin-yubikey --list failed: $yk_out"
+fi
+if [ ! -d "$passage_store" ]; then
+	bad "passage store" "missing: $passage_store"
+elif [ -z "$(find "$passage_store" -type f -name '*.age' -print -quit 2>/dev/null)" ]; then
+	bad "passage store" "no entries (*.age) under $passage_store"
+else
+	ok "passage store" "entries present under $passage_store"
 fi
 
 # 4. GitHub CLI auth and the classic public_repo Keychain token.

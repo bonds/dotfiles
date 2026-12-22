@@ -28,8 +28,8 @@ expect_out() {
 }
 
 setup() {
-	rm -rf "${T:?}/tree" "${T:?}/bin" "${T:?}/log"
-	mkdir -p "$T/tree/bin/darwin" "$T/tree/.config/nix/modules" "$T/bin" "$T/log"
+	rm -rf "${T:?}/tree" "${T:?}/bin" "${T:?}/log" "${T:?}/home"
+	mkdir -p "$T/tree/bin/darwin" "$T/tree/.config/nix/modules" "$T/bin" "$T/log" "$T/home"
 	cp "$CHECK_SRC" "$T/tree/bin/check"
 	cp "$HELPER_SRC" "$T/tree/bin/check-devshell"
 	chmod +x "$T/tree/bin/check" "$T/tree/bin/check-devshell"
@@ -78,10 +78,12 @@ TESTS
 	: >"$T/log/check"
 	: >"$T/log/nix"
 	: >"$T/log/tools"
+	: >"$T/log/mem"
 }
 
 run_check() {
-	out=$(PATH="$T/bin:$PATH" CHECK_LOG="$T/log/check" NIX_LOG="$T/log/nix" TOOL_LOG="$T/log/tools" \
+	out=$(HOME="$T/home" PATH="$T/bin:$PATH" CHECK_LOG="$T/log/check" NIX_LOG="$T/log/nix" \
+		TOOL_LOG="$T/log/tools" MEM_LOG="$T/log/mem" MEM_RC="${MEM_RC:-0}" \
 		"$T/tree/bin/check" "$@" 2>&1)
 	rc=$?
 }
@@ -163,6 +165,44 @@ if grep -q 'nix flake check --no-build --all-systems' "$T/log/nix" 2>/dev/null &
 	ok "full check runs flake checks and direct evals"
 else
 	bad "full check skipped Nix checks: $(cat "$T/log/nix" 2>/dev/null)"
+fi
+
+# 6. Local mem doctor runs only when ~/.local/share/agents exists.
+setup
+mkdir -p "$T/home/.local/share/agents"
+cat >"$T/tree/bin/mem" <<'MEM'
+#!/usr/bin/env bash
+printf 'mem %s\n' "$*" >>"$MEM_LOG"
+echo "mem doctor: fixture"
+exit "${MEM_RC:-0}"
+MEM
+chmod +x "$T/tree/bin/mem"
+run_check --skip-nix
+expect_rc "local check passes with a clean mem doctor" 0
+expect_out "local check reports mem doctor" "mem doctor: fixture"
+if grep -q '^mem doctor$' "$T/log/mem" 2>/dev/null; then
+	ok "mem doctor runs when the agents store exists"
+else
+	bad "mem doctor did not run: $(cat "$T/log/mem" 2>/dev/null)"
+fi
+setup
+mkdir -p "$T/home/.local/share/agents"
+cat >"$T/tree/bin/mem" <<'MEM'
+#!/usr/bin/env bash
+printf 'mem %s\n' "$*" >>"$MEM_LOG"
+echo "mem doctor: failing fixture"
+exit 1
+MEM
+chmod +x "$T/tree/bin/mem"
+MEM_RC=1 run_check --skip-nix
+expect_rc "mem doctor failure exits 1" 1
+expect_out "mem doctor failure is reported" "mem doctor FAILED"
+setup
+run_check --skip-nix
+if grep -q '^mem ' "$T/log/mem" 2>/dev/null; then
+	bad "mem doctor ran without the agents store"
+else
+	ok "mem doctor is skipped without ~/.local/share/agents"
 fi
 
 printf '\n%d passed, %d failed\n' "$pass" "$fail"

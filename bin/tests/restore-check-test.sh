@@ -26,11 +26,12 @@ expect_out() {
 setup() {
 	rm -rf "${T:?}/home" "${T:?}/age" "${T:?}/agenix" "${T:?}/agenix.d1" "${T:?}/bin"
 	mkdir -p "$T/home/.config/nix" "$T/home/.config/git/hooks" \
-		"$T/home/.config/passage" "$T/age" "$T/agenix" "$T/bin"
+		"$T/home/.config/passage/store" "$T/age" "$T/agenix" "$T/bin"
 	printf 'flake\n' >"$T/home/.config/nix/flake.nix"
 	printf '#!/bin/sh\nexit 0\n' >"$T/home/.config/git/hooks/pre-commit"
 	chmod +x "$T/home/.config/git/hooks/pre-commit"
 	printf 'AGE-PLUGIN-YUBIKEY-TEST\n' >"$T/home/.config/passage/identities"
+	printf 'AGE-ENCRYPTED\n' >"$T/home/.config/passage/store/NIX_CONFIG.age"
 	printf 'AGE-SECRET-KEY-TEST\n' >"$T/age/identity"
 	printf 'secret\n' >"$T/agenix/hermes-deepinfra"
 	printf 'dst-token\n' >"$T/dst-token"
@@ -87,6 +88,7 @@ run_check Darwin accismus
 expect_rc "healthy accismus passes" 0
 expect_out "checks Secretive" "Secretive SSH agent"
 expect_out "checks passage/YubiKey" "passage/YubiKey"
+expect_out "checks passage store" "passage store"
 expect_out "checks gh auth" "gh auth"
 expect_out "checks Keychain token" "gh-public Keychain token"
 expect_out "checks agenix identity" "agenix identity"
@@ -165,6 +167,18 @@ ln -s "$T/agenix.d1" "$T/agenix"
 run_check Darwin accismus
 expect_rc "symlinked agenix mount passes" 0
 expect_out "symlinked agenix mount is read" "decrypted secrets present"
+
+# 13. Missing or empty passage store.
+setup
+rm -rf "$T/home/.config/passage/store"
+run_check Darwin accismus
+expect_rc "missing passage store fails" 1
+expect_out "missing passage store is named" "missing: $T/home/.config/passage/store"
+setup
+rm "$T/home/.config/passage/store/NIX_CONFIG.age"
+run_check Darwin accismus
+expect_rc "empty passage store fails" 1
+expect_out "empty passage store is named" "no entries (*.age)"
 
 printf '\n%d passed, %d failed\n' "$pass" "$fail"
 [ "$fail" -eq 0 ]

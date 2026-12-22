@@ -5,12 +5,13 @@
 # pushed commit into a temp dir and running bin/check there. bin/check is also
 # what CI runs, so the hook and GitHub Actions cannot drift:
 #   bin/docs-check                        docs vs the tree: paths, tables, counts
+#   mem doctor                            local only, when ~/.local/share/agents exists
 #   bin/tests/run                         every shell/plugin/hook/lint suite
-#   ruff check bin/mem bin/lib/mem        Python lint (pinned devShell)
+#   ruff check all Python                 Python lint (pinned devShell)
 #   nix flake check                       every check, built for this system
 #   nix eval --raw .#<machine>…drvPath    direct evals of all three hosts
 # A diff that does not touch .config/nix/ runs `bin/check --skip-nix`: docs,
-# tests, fish and shell checks still run, the Nix checks do not.
+# tests, fish/shell checks and ruff still run, the Nix checks do not.
 # Bypass with: git push --no-verify
 #
 # WHY THE TEMP TREE (2026-10-31): the previous version cd'd into the checkout

@@ -4,14 +4,14 @@
 # Runs the same checks from the pre-push hook (on the archived commit) and from
 # GitHub Actions, so the two cannot drift:
 #   1. bin/docs-check                     docs vs the tree
-#   2. bin/check-devshell                 fish syntax/format, shellcheck, bin/tests/run
-#      (in the flake devShell: fish, bun, python3, jq, ruff)
-#   3. ruff check bin/mem bin/lib/mem     Python lint (devShell, skipped with --skip-nix)
+#   2. mem doctor                         local-only, when ~/.local/share/agents exists
+#   3. bin/check-devshell                 fish syntax/format, shellcheck, bin/tests/run,
+#      ruff check all Python               (in the flake devShell)
 #   4. nix flake check                    every check, built for this system
 #   5. direct evals of the three hosts    catches path typos the sandbox misses
 #
 #   bin/check             # everything
-#   bin/check --skip-nix  # docs, lint, fish/shell checks + tests (non-nix pushes)
+#   bin/check --skip-nix  # docs, fish/shell checks, tests and ruff (non-nix pushes)
 set -euo pipefail
 
 root="$(cd "$(dirname "$0")/.." && pwd)"
@@ -21,7 +21,7 @@ skip_nix=0
 case "${1:-}" in
 --skip-nix) skip_nix=1 ;;
 --help | -h)
-	sed -n '2,15p' "$0" | sed 's/^# \{0,1\}//'
+	sed -n '2,14p' "$0" | sed 's/^# \{0,1\}//'
 	exit 0
 	;;
 "") ;;
@@ -37,8 +37,18 @@ if ! ./bin/docs-check; then
 	exit 1
 fi
 
+# Local-only: catch a stale AGENTS.md/skills budget before a push. CI runners
+# have no shared agent store, so they skip this.
+if [ -d "$HOME/.local/share/agents" ] && [ -x "$root/bin/mem" ]; then
+	echo "check: mem doctor..."
+	if ! "$root/bin/mem" doctor; then
+		echo "check: mem doctor FAILED." >&2
+		exit 1
+	fi
+fi
+
 echo "check: devShell checks (fish, shellcheck, tests, ruff)..."
-if ! nix develop "path:$root/.config/nix" --command "$root/bin/check-devshell" "$root" "$skip_nix"; then
+if ! nix develop "path:$root/.config/nix" --command "$root/bin/check-devshell" "$root"; then
 	echo "check: devShell checks FAILED." >&2
 	exit 1
 fi

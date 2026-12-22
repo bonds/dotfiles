@@ -104,7 +104,7 @@ curl -fsSL https://raw.githubusercontent.com/bonds/dotfiles/main/bin/bootstrap |
 ```
 
 After activation, `bin/restore-check` verifies the local-only checklist below
-(Secretive socket/key, passage + YubiKey, `gh` auth and the Keychain
+(Secretive socket/key, passage store + YubiKey, `gh` auth and the Keychain
 `gh-public-token`, agenix identity/secrets, and sophrosyne's DST token) and
 exits nonzero if anything required is missing. The manual recipes remain here
 as the reference and fallback:
@@ -204,23 +204,25 @@ earlier run's status.
 | `what-changed-test` | 166 tests |
 | `reel-summarize-test` | 70 tests |
 
-`bin/check` is the single gate for a commit tree: `bin/docs-check`, then one
-`nix develop` invocation of `bin/check-devshell` for fish syntax/format,
-shellcheck over every tracked shell script, `bin/tests/run` (shell, plugin,
-extension, nr-pins and hook suites) and `ruff check` on `bin/mem` and
-`bin/lib/mem`, then `nix flake check` (which builds every check for this system,
-including the two pytest suites) and direct evals of the three host configs.
-The devShell pins fish, bun, python3, jq, shellcheck and ruff, so tests do not
-silently skip on a runner without the host tools. `.config/git/hooks/pre-push`
-archives the commit being pushed and runs `bin/check` on that tree; a diff that
-does not touch `.config/nix/` runs `bin/check --skip-nix` (docs-check, fish/shell
-lint and tests still run; ruff and the Nix checks do not). CI runs the same
-`bin/check` on macOS, `bin/check --skip-nix` on Linux, and builds the NixOS
-toplevels on Linux (`main` and `workflow_dispatch` only).
+`bin/check` is the single gate for a commit tree: `bin/docs-check`, a local
+`mem doctor` (when `~/.local/share/agents` exists), then one `nix develop`
+invocation of `bin/check-devshell` for fish syntax/format, shellcheck over every
+tracked shell script, `bin/tests/run` (shell, plugin, extension, nr-pins and
+hook suites) and `ruff check` on every Python file, then
+`nix flake check` (which builds every check for this system, including the two
+pytest suites) and direct evals of the three host configs. The devShell pins
+fish, bun, python3, jq, shellcheck and ruff, so tests do not silently skip on a
+runner without the host tools. `.config/git/hooks/pre-push` archives the commit
+being pushed and runs `bin/check` on that tree; a diff that does not touch
+`.config/nix/` runs `bin/check --skip-nix` (docs-check, fish/shell lint, tests
+and ruff still run; the Nix checks do not). CI runs the same `bin/check` on
+macOS, `bin/check --skip-nix` plus `nix flake check -L` on Linux, and builds the
+NixOS toplevels on Linux (`main` and `workflow_dispatch` only).
 
 `bin/docs-check` fails when these docs disagree with the tree — Layout-table
-paths, the skills table, and the counts and check names quoted here. Run it
-after editing docs; `--fix` regenerates the marked blocks and counts.
+paths, the skills table, the counts and check names quoted here, and every
+executable under `bin/` missing from the dotfiles-layout inventory. Run it after
+editing docs; `--fix` regenerates the marked blocks and counts.
 
 ## Agent harness
 
