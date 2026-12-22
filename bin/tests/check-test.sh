@@ -38,6 +38,9 @@ setup() {
 	printf '#!/usr/bin/env bash\necho nested\n' >"$T/tree/bin/darwin/nested"
 	printf '#!/bin/sh\necho nixscript\n' >"$T/tree/.config/nix/modules/nested.sh"
 	printf 'function fixture\nend\n' >"$T/tree/.config/nix/fixture.fish"
+	# A fish script without the .fish extension must still be syntax-checked.
+	printf '#!/usr/bin/env fish\nfunction fixture\nend\n' >"$T/tree/bin/darwin/fishscript"
+	chmod +x "$T/tree/bin/darwin/fishscript"
 	printf 'print("fixture")\n' >"$T/tree/.config/nix/fixture.py"
 	cat >"$T/bin/nix" <<'NIX'
 #!/usr/bin/env bash
@@ -111,6 +114,7 @@ else
 	bad "--skip-nix did not invoke check-devshell: $(cat "$T/log/nix" 2>/dev/null)"
 fi
 if grep -q '^fish_indent ' "$T/log/tools" 2>/dev/null &&
+	grep -q '^fish --no-execute .*bin/darwin/fishscript' "$T/log/tools" 2>/dev/null &&
 	grep -q '^shellcheck ' "$T/log/tools" 2>/dev/null &&
 	grep -qF 'bin/darwin/nested' "$T/log/tools" 2>/dev/null &&
 	grep -qF '.config/nix/modules/nested.sh' "$T/log/tools" 2>/dev/null; then
