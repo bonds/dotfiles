@@ -18,7 +18,7 @@ ROOT="$(cd "$HERE/../.." && pwd)"
 MEM="${MEM_BIN:-$HERE/../mem}"
 TOP=3
 
-T="$(mktemp -d "/tmp/recall-tests.XXXXXX")" || exit 1
+T="$(mktemp -d "${TMPDIR:-/tmp}/recall-tests.XXXXXX")" || exit 1
 trap 'rm -rf "$T"' EXIT
 mkdir -p "$T/mem/principles" "$T/raw" "$T/index"
 cat > "$T/mem/principles/proposed-2026-01-01.md" <<'MD'

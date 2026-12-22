@@ -14,12 +14,14 @@ function nr
     end
     command mkdir -p $HOME/.cache/nr
     set -l _nr_rc_file $HOME/.cache/nr/last.rc
+    set -l _nr_run_id_file $HOME/.cache/nr/run.id
     # Run in the foreground when invoked interactively (output streams live
     # to the terminal). When invoked non-interactively (agents, scripts,
     # cron), re-exec inside a named tmux session so the full build output
     # survives and can be inspected afterwards.
     if not status is-interactive; and not set -q TMUX; and not set -q NR_TMUX_GUARD
         set -x NR_TMUX_GUARD 1
+        set -l _nr_expected_id
         # An existing session means a run that has not finished. Reporting it as
         # "started" made a retried run look like it had done the work when it had
         # done nothing at all — the worst possible answer after an interruption.
@@ -31,6 +33,9 @@ function nr
                 return 1
             end
             echo "nr: waiting for the existing 'nr-build' session" >&2
+            if test -f $_nr_run_id_file
+                set _nr_expected_id (string trim < $_nr_run_id_file)
+            end
         else
             # Pass the arguments through a NUL-separated file: the tmux command
             # stays a constant shell string, so spaces, quotes and an empty
@@ -40,10 +45,13 @@ function nr
             else
                 printf '' >$HOME/.cache/nr/args
             end
-            # Drop the previous result so --wait can tell a missing status (the
-            # worker never ran) from a stale one.
+            # Tag this run with a fresh id and drop the previous result, so
+            # --wait can tell a missing status (the worker never ran) from a
+            # stale one left by an earlier run or a joined legacy session.
+            set _nr_expected_id (printf '%s-%s-%s' (date +%s) $fish_pid (random))
+            printf '%s\n' $_nr_expected_id >$_nr_run_id_file
             command rm -f $_nr_rc_file
-            set -l _nr_worker "fish -c 'nr (string split0 < ~/.cache/nr/args)'"
+            set -l _nr_worker "env NR_RUN_ID=$_nr_expected_id fish -c 'nr (string split0 < ~/.cache/nr/args)'"
             if not tmux new-session -d -s nr-build "$_nr_worker"
                 echo "nr: could not start the tmux session 'nr-build'" >&2
                 return 1
@@ -61,13 +69,18 @@ function nr
             while tmux has-session -t nr-build 2>/dev/null
                 sleep 1
             end
-            if not test -f $_nr_rc_file
-                echo "nr: tmux session 'nr-build' ended without writing $_nr_rc_file — the run did not start" >&2
+            if test -z "$_nr_expected_id"
+                echo "nr: tmux session 'nr-build' has no run id — cannot tell which run finished" >&2
                 return 1
             end
-            set -l _nr_rc (string trim < $_nr_rc_file)
+            set -l _nr_result_file $HOME/.cache/nr/result.$_nr_expected_id
+            if not test -f $_nr_result_file
+                echo "nr: tmux session 'nr-build' ended without writing a result for this run — the run did not finish" >&2
+                return 1
+            end
+            set -l _nr_rc (string trim < $_nr_result_file)
             if not string match -qr '^[0-9]+$' -- "$_nr_rc"
-                echo "nr: invalid exit status in $_nr_rc_file: '$_nr_rc'" >&2
+                echo "nr: invalid exit status in $_nr_result_file: '$_nr_rc'" >&2
                 return 1
             end
             return $_nr_rc
@@ -76,6 +89,9 @@ function nr
     end
     __nr_run $_nr_args
     set -l _nr_status $status
+    if set -q NR_RUN_ID; and test -n "$NR_RUN_ID"
+        printf '%s\n' $_nr_status >$HOME/.cache/nr/result.$NR_RUN_ID
+    end
     printf '%s\n' $_nr_status >$_nr_rc_file
     return $_nr_status
 end

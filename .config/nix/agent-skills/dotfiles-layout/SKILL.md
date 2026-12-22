@@ -99,9 +99,10 @@ automatic:
 - **`nr` from a non-interactive shell detaches** into tmux session `nr-build` and
   returns immediately, so its exit code is the *launcher's*, not the build's:
   `exit=0` proves nothing. Use `nr --wait` to wait for the session and return the
-  build's status; the worker writes `~/.cache/nr/last.rc` on every exit path, so
-  a plain detach leaves the result there once the session ends. `fish -i -c nr`
-  also waits and runs in the foreground.
+  build's status; the worker writes `~/.cache/nr/last.rc` on every exit path
+  (and a per-run result file so a joined wait cannot return an earlier run's
+  status), so a plain detach leaves the result there once the session ends.
+  `fish -i -c nr` also waits and runs in the foreground.
 - **a change to `nr` itself is applied by the run *after* it** — `fish` sources
   `conf.d/` (where the `nr` function lives) before `nr` applies `main`, so the
   code that runs is the old one. Re-run to exercise the edit.
@@ -129,11 +130,12 @@ one line of a shared `README.md` index — `git hash-object -w` plus
 `git update-index --cacheinfo 100644,<blob>,<path>`.
 
 A push is slower than it looks: `.config/git/hooks/pre-push` archives the commit
-being pushed and runs `bin/check` on it — docs-check, the test suites, ruff,
-`nix flake check` (which builds every check for this system, including the two
-pytest suites) and the per-machine `drvPath` evals — so it takes a few minutes.
-A diff touching only `docs/`, `README.md`, `AGENTS.md` or `LICENSE` runs
-`bin/check --skip-nix` instead and skips the Nix part. A tool timeout kills the
+being pushed and runs `bin/check` on it — docs-check, fish/shell lint, the test
+suites, ruff, `nix flake check` (which builds every check for this system,
+including the two pytest suites) and the per-machine `drvPath` evals — so it
+takes a few minutes. A diff that does not touch `.config/nix/` runs
+`bin/check --skip-nix` instead and skips ruff and the Nix checks (docs, lint and
+tests still run). A tool timeout kills the
 hook mid-flight and the push simply does not happen, with nothing in the output
 saying so: give the call a long timeout and confirm with `rev-parse` rather than
 an exit code. (The hook documents `git push --no-verify`; a timeout is the usual

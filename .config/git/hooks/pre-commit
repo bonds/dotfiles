@@ -19,6 +19,21 @@ if git diff --cached --name-only --diff-filter=A | grep -q '\.pyc$'; then
   exit 1
 fi
 
+# Secret scan on the staged diff. gitleaks is in the flake devShell, so use it
+# directly when installed and fall back to `nix develop` otherwise.
+scan_secrets() {
+  if command -v gitleaks >/dev/null 2>&1; then
+    gitleaks git --staged -c .config/nix/.gitleaks.toml --no-banner
+  else
+    nix develop path:.config/nix --command gitleaks git --staged -c .config/nix/.gitleaks.toml --no-banner
+  fi
+}
+if ! scan_secrets; then
+  echo "ERROR: gitleaks found a potential secret in staged changes."
+  echo "  Fix/unstage the finding, or add a precise allowlist to .config/nix/.gitleaks.toml."
+  exit 1
+fi
+
 # Fish style and syntax check
 fish_staged=$(git diff --cached --name-only --diff-filter=ACM | grep '\.fish$' || true)
 if [ -n "$fish_staged" ]; then

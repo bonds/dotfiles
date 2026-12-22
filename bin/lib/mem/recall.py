@@ -61,6 +61,13 @@ def ingested_sessions() -> dict[str, set[str]]:
         con.close()
 
 
+def _fit_path(value: str, width: int = 80) -> str:
+    """Keep the filename visible when a path is too long for the display."""
+    if len(value) <= width:
+        return value
+    return "…" + value[-(width - 1):]
+
+
 def _session_from_name(path: pathlib.Path) -> str:
     """The session id in `<timestamp>_<id>.jsonl`, the name both stores use."""
     return path.stem.rsplit("_", 1)[-1]
@@ -389,9 +396,11 @@ def cmd_recall(args) -> int:
         for h in group[:cap]:
             role = f" ({h['role']})" if h.get("role") else ""
             # A doc's locator is its path: the slug alone is truncated at 38
-            # characters, and the reader can open the file from the path.
+            # characters, and the reader can open the file from the path. Keep
+            # the tail (filename) when a long path has to be shortened.
+            locator = _fit_path(h["doc"]) if h.get("doc") else str(h["session"])[:38]
             head = (f"{h['when'][:16]:16}  {h['source']:16}  "
-                    f"{(h.get('doc') or str(h['session'])[:38])[:80]}{role}")
+                    f"{locator}{role}")
             # The anchor is what makes a hit checkable: `mem show <anchor>` prints
             # the verbatim turn, so a summary or a snippet is one hop from its
             # evidence instead of a session id to search again.

@@ -13,7 +13,7 @@
 # pointing here.  See AGENTS.md §Git tracking strategy.
 set -euo pipefail
 
-while read oldrev newrev refname; do
+while read -r _oldrev _newrev refname; do
 	case "$refname" in
 	refs/heads/main)
 		echo "post-receive: checking out main to $HOME..."

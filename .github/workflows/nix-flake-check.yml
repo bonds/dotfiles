@@ -35,20 +35,16 @@ name: nix flake check
 on:
   push:
     paths:
-      - ".config/nix/**"
-      - ".config/fish/**"
-      - ".config/git/**"
-      - ".config/opencode/**"
+      - ".config/**"
+      - "docs/**"
       - "bin/**"
       - "README.md"
       - "AGENTS.md"
       - ".github/workflows/nix-flake-check.yml"
   pull_request:
     paths:
-      - ".config/nix/**"
-      - ".config/fish/**"
-      - ".config/git/**"
-      - ".config/opencode/**"
+      - ".config/**"
+      - "docs/**"
       - "bin/**"
       - "README.md"
       - "AGENTS.md"

@@ -114,8 +114,46 @@ git --git-dir="$HOME/.local/share/dotfiles" --work-tree="$HOME" checkout -f main
 ```
 
 The checkout brings `.config/git/hooks/post-receive`, which checks out `main`
-into `$HOME` on every push from accismus. Metanoia keeps the same flat shape at
-`~/.config/dotfiles`.
+into `$HOME` on every push from accismus.
+
+**metanoia (flat bare repo at `~/.config/dotfiles`):**
+
+```bash
+git clone --bare git@github.com:bonds/dotfiles.git ~/.config/dotfiles
+git --git-dir="$HOME/.config/dotfiles" config core.hooksPath "$HOME/.config/git/hooks"
+git --git-dir="$HOME/.config/dotfiles" config status.showUntrackedFiles no
+git --git-dir="$HOME/.config/dotfiles" --work-tree="$HOME" checkout -f main
+```
+
+Then the first activation on a fresh metanoia host is
+`nixos-rebuild switch --flake ~/.config/nix#metanoia`; after that `nr` takes
+over.
+
+### Restore by hand
+
+The repo tracks only encrypted secrets. After the checkout, restore the local
+identities and credentials that are deliberately not in git:
+
+- **SSH / Secretive:** create or restore the Secretive Secure Enclave key(s)
+  used for GitHub and sophrosyne; `~/.ssh/config` is tracked at
+  `.config/ssh/config`, while `~/.local/ssh/known_hosts` is local state.
+- **passage:** the store and identities under `.config/passage/` are tracked,
+  but the YubiKey(s) named in `.config/passage/identities` are hardware: plug
+  one in to decrypt entries. `PASSAGE_DIR` and `PASSAGE_IDENTITIES_FILE` are set
+  in `.config/fish/conf.d/00-paths.fish`.
+- **GitHub credentials:** sign in with the fine-grained PAT via
+  `gh auth login`; store the classic `public_repo` token in the macOS Keychain
+  (`security add-generic-password -U -s gh-public-token -a bonds -w …`) — see
+  the `gh-credentials` skill.
+- **agenix:** `/etc/age/identity` is generated on first activation from the
+  host's ed25519 SSH host key (`hosts/accismus/configuration.nix`,
+  `hosts/sophrosyne/configuration.nix`). Existing `secrets/*.age` files need
+  either that key restored or a rekey with `agenix`; plaintext then mounts under
+  `/run/agenix/`.
+- **sophrosyne host-local state:** `/etc/ssh/authorized_keys.d/scott` is written
+  by activation, but host-local credentials such as the DST cluster token
+  (`/var/lib/dst-server/cluster_token.txt`) and the Samba `photo-backup`
+  password are not in the repo — see the `machines-and-services` skill.
 
 ## The flake
 
@@ -131,7 +169,8 @@ build-without-activating form for iterating. Who may run the switch is policy,
 owned by `AGENTS.md`: agents run `nr` themselves; Osaurus asks Scott.
 Non-interactive runs detach into tmux session `nr-build` and record their exit
 status in `~/.cache/nr/last.rc`; `nr --wait` waits for the session and returns
-that status.
+that status, using a per-run result file so a joined wait cannot return an
+earlier run's status.
 
 `nix flake check` runs six checks:
 
@@ -144,15 +183,17 @@ that status.
 | `what-changed-test` | 166 tests |
 | `reel-summarize-test` | 70 tests |
 
-`bin/check` is the single gate for a commit tree: `bin/docs-check`,
-`bin/tests/run` (the shell, plugin and hook suites), `ruff check` on
-`bin/mem` and `bin/lib/mem` (pinned in the flake devShell), `nix flake check`
+`bin/check` is the single gate for a commit tree: `bin/docs-check`, fish
+syntax/format and shellcheck lint, `bin/tests/run` (the shell, plugin and hook
+suites), `ruff check` on `bin/mem` and `bin/lib/mem` (all pinned in the flake
+devShell), `nix flake check`
 (which builds every check for this system, including the two pytest suites),
 and direct evals of the three host configs. `.config/git/hooks/pre-push`
-archives the commit being pushed and runs it on that tree; a diff touching only
-`docs/`, `README.md`, `AGENTS.md` or `LICENSE` runs `bin/check --skip-nix`.
-CI runs the same `bin/check` on macOS and builds the NixOS toplevels on Linux
-(`main` and `workflow_dispatch` only).
+archives the commit being pushed and runs it on that tree; a diff that does not
+touch `.config/nix/` runs `bin/check --skip-nix` (docs-check, fish/shell lint
+and tests still run; ruff and the Nix checks do not). CI runs the same
+`bin/check` on macOS and builds the NixOS toplevels on Linux (`main` and
+`workflow_dispatch` only).
 
 `bin/docs-check` fails when these docs disagree with the tree — Layout-table
 paths, the skills table, and the counts and check names quoted here. Run it
@@ -181,6 +222,7 @@ description:
 | `harness-cost-accounting` | Use when a harness's reported spend looks wrong, when adding billed-vs-list pricing to a harness, or when you need to find which file computes cost. |
 | `machines-and-services` | Use for anything involving those machines, their disks, backups, doas or sudo prompts, or long-running services. |
 | `memory` | Use before re-deriving something you may have done before, when something surprised you, a tool failed, the user corrected you or stated a rule, when asked to distill the inbox, or when deciding where a lesson belongs. |
+| `nix-packaging` | Use when adding or updating a prebuilt app or CLI package, debugging a packaged app that won't launch, or touching overlay verify scripts. |
 | `nix-updates` | Use when a dependency bump fails to build, a pin was added or expired, an overlay release builds but the app is broken, or you are touching nr-pins, flake-pins.json or modules/overlays/*/verify-*.sh. |
 | `nixos-channel-upgrade` | Use when upgrading a flake's NixOS release channel. |
 | `nixpkgs-channel-upgrade` | Use when bumping every host to a new release channel. |

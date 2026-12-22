@@ -33,8 +33,10 @@ From any non-fish shell (agents, scripts, CI), `nr` is a shim installed on the p
 ```bash
 # Agent / script use: --wait starts (or joins) the tmux session, waits for it,
 # and returns the build's exit status. The worker writes the status to
-# ~/.cache/nr/last.rc on every exit path; output stays in ~/.cache/nr/last.log
-# (and the tmux pane). A missing status file means the run never started.
+# ~/.cache/nr/last.rc on every exit path, plus a per-run result file that
+# --wait uses so a joined session cannot return an earlier run's status; output
+# stays in ~/.cache/nr/last.log (and the tmux pane). A missing result file
+# means that run did not finish.
 nr --wait
 
 # A plain non-interactive `nr` still detaches and returns 0 immediately; poll
@@ -181,7 +183,7 @@ modules/           # Shared modules
 - **home-manager does not remove a directory symlink when a managed path becomes per-file links.** HM re-links every managed file on each activation, but `cleanOldGen` only removes leaves. So if a path changes from one whole-dir `home.file` symlink to per-file entries (e.g. `~/.pi/agent/skills` → `~/.pi/agent/skills/<name>`), the old directory symlink survives and keeps resolving into an OLD generation — and dangles once that generation is collected. Observed 2026-10-18 as pi's `[Skill conflicts]`: every skill was visible twice, once through the stale dir symlink. `bin/hm-links` audits (`hm-links`), repairs (`--fix`), and finds leftovers the current generation no longer manages (`--scan`); `modules/home/base.nix` runs `hm-links --fix --quiet --generation "$newGenPath"` after `linkGeneration` on every activation, so this self-heals. **Pass `$newGenPath`, never the gcroot:** home-manager only re-points `~/.local/state/home-manager/gcroots/current-home` at the very end of activation (`nix-store --add-root`, near the end of the script), so reading it mid-activation resolves to the PREVIOUS generation — a "repair" there relinks every file backwards and silently undoes `linkNewGen` (observed: 40 links reverted to the old generation, while the new generation was correct). Gotchas in writing it: `home-files` is itself a symlink to `<hash>-home-manager-files`, so resolve it before comparing targets; and BSD `find -lname` does not let `*` cross `/`, so `-lname '*/home-manager-files/*'` matches nothing while `'*home-manager-files*'` works.
 - **`inputs.nixpkgs.follows` can break things on stable channels.** Letting an input follow your nixpkgs can cause build failures if the input expects newer nixpkgs APIs than the stable channel provides. If an input fails to build on a stable channel, remove its follows so it uses its own pinned nixpkgs. This has happened with home-manager and arion in the past.
 - **`nix flake check` works on darwin** — NixOS configs evaluate fine cross-platform. Cannot cross-build x86_64 from aarch64 though; build directly on the target machine or deploy via `--target-host`. Runs `format-check` (alejandra), `deadnix-check`, `statix-check`, `secrets-check` (gitleaks), and the two pytest suites from the root flake's `checks`: `what-changed-test` (nix-what-changed) and `reel-summarize-test` (reel-summarize). The non-hermetic `photo-export-test` (host Xcode) is NOT a check — it lives under `packages` and is built explicitly with `nix build .#photo-export-test` on a machine that has Xcode, because `nix flake check` builds every check and would fail without that exact Xcode.
-- **Re-signing icon-baked bundles (`codesign --force --deep --sign -`).** Any overlay that rewrites a signed macOS bundle — Hermes' Info.plist+icon, opencode-desktop's `app-update.yml` removal, NeoCode — must re-sign ad-hoc as the last install step, or the broken seal makes macOS report the app as "damaged". Verify with `codesign --verify --deep --strict <app>` on the built out-path. Two traps: (1) a symlink pointing outside the bundle is an "invalid destination for symbolic link in bundle" — Hermes must COPY its `dist`/`package.json`, not symlink them, before signing; (2) osaurus is deliberately NOT re-signed and does NOT bake its icon (its bundle is notarized — see §B). **Zen is deliberately NOT in this list any more** — its bundle is a pristine `undmg` extraction and keeps Mozilla's original signature (see §B.1).
+- **Re-signing icon-baked bundles (`codesign --force --deep --sign -`).** Any overlay that rewrites a signed macOS bundle — Hermes' Info.plist+icon, opencode-desktop's `app-update.yml` removal, NeoCode — must re-sign ad-hoc as the last install step, or the broken seal makes macOS report the app as "damaged". Verify with `codesign --verify --deep --strict <app>` on the built out-path. Two traps: (1) a symlink pointing outside the bundle is an "invalid destination for symbolic link in bundle" — Hermes must COPY its `dist`/`package.json`, not symlink them, before signing; (2) osaurus is deliberately NOT re-signed and does NOT bake its icon (its bundle is notarized — see the `nix-packaging` skill). **Zen is deliberately NOT in this list any more** — its bundle is a pristine `undmg` extraction and keeps Mozilla's original signature (see `nix-packaging` → `references/macos-apps.md`).
 - **After changing an app's icon, relaunch the Dock (`killall Dock`) — and usually Finder too.** macOS caches app icons in `iconservices`; replacing the `.icns` in a bundle (or redeploying the bundle) does NOT refresh the Dock tile, Spotlight, or Finder. The bundle can be provably correct (`md5` of `Contents/Resources/<icon>.icns` matches, `CFBundleIconFile` points at it) while the Dock still shows the old icon. Fix: `killall Dock` (and `killall Finder` if Finder/Quick Look is stale). If it still doesn't take, `touch` the `.app` bundle and `killall Dock` again. This bit us after swapping the Raven placeholder icon — the icon was correct on disk the whole time.
 - **`statix-check` must NOT use `--config`** — statix silently ignores config files inside `/nix/store` (oppiliappan/statix#71), and flake checks run with cwd = `${self}` which IS a store path. The `statix.toml` at the repo root (disabling `repeated_keys`) is auto-discovered by name, so the check runs plain `statix check .`. Don't run `statix fix` unprompted — the W20 `repeated_keys` lint is intentionally disabled because NixOS modules idiomatically repeat attrset keys (e.g. `boot.loader.*`, multiple `systemd.services.*`).
 - **`nixos-rebuild switch` needs sudo.** Remote deploy from laptop uses `--target-host scott@host --use-remote-sudo`. Passwordless sudo (`NOPASSWD` in sudoers) is needed for automated deploys.
@@ -200,7 +202,7 @@ modules/           # Shared modules
 - **After every nix file change, always run the build step to catch errors before attempting a switch.** The switch step requires `sudo` which may fail remotely; the build step catches evaluation and compilation errors first. Do not commit and push changes to sophrosyne or metanoia without first building remotely to verify they compile clean.
 - **When changes require a reboot to take effect (kernel params, boot config), tell the user explicitly.** After a successful switch, check whether any changes need a reboot — `boot.kernelParams` changes always do, as do filesystem changes and some systemd settings. Say "reboot needed" rather than just "run nr".
 - **After each batch of changes, commit and push to all remotes** (`git push origin && git push sophrosyne`).
-- **Hooks are in `.config/git/hooks/` (tracked in git, `hooksPath = .config/git/hooks` in repo git config).** Currently: `pre-commit` (rejects `.pyc` files, checks fish formatting/syntax) and `pre-push` (archives the pushed tree and runs `bin/check` there; docs-only diffs pass `--skip-nix`). Bypass the pre-push hook with `git push --no-verify`. The flake checks cover only `.config/nix`; `bin/docs-check` covers the repo-root docs (`README.md`, `AGENTS.md`).
+- **Hooks are in `.config/git/hooks/` (tracked in git, `hooksPath = .config/git/hooks` in repo git config).** Currently: `pre-commit` (rejects `.pyc` files, checks fish formatting/syntax, scans staged changes with gitleaks) and `pre-push` (archives the pushed tree and runs `bin/check` there; diffs that do not touch `.config/nix/` pass `--skip-nix`, while docs-check, fish/shell lint and tests still run). Bypass the pre-push hook with `git push --no-verify`. The flake checks cover only `.config/nix`; `bin/docs-check` covers the repo-root docs (`README.md`, `AGENTS.md`).
 - **Pushing to a checked-out branch on a remote** requires the remote repo to have `receive.denyCurrentBranch = updateInstead`. This does **not** apply to sophrosyne — its dotfiles repo is bare (see below), so pushes land on a branch that is not checked out and no `denyCurrentBranch` config is needed.
 - **Sophrosyne's dotfiles repo is a BARE repo at `~/.local/share/dotfiles/`**, not a normal clone. Verified 2026-10-11: `git --git-dir=$HOME/.local/share/dotfiles config --get core.bare` → `true`, `git --git-dir=$HOME/.local/share/dotfiles worktree list` → `/home/scott/.local/share/dotfiles (bare)`, and `~/.git` does not exist. A `post-receive` hook (via `core.hooksPath` → `~/.config/git/hooks`) checks out `main` into `$HOME` on each push to `main`. Do NOT set `core.bare = false`. `.ssh/authorized_keys` is not tracked in git; each machine's nix activation script creates the symlink to `~/.config/ssh/keys` with the correct OS-specific path.
 - **Accismus dotfiles: git dir `~/.local/share/dotfiles/bare`, apply checkout `$HOME`, edit checkout `~/.local/share/dotfiles/worktree` (restructured 2026-10-31).**  
@@ -220,173 +222,13 @@ modules/           # Shared modules
 - **The opencode overlay on accismus (`modules/overlays/opencode/default.nix`) pins the V2 line on purpose.** V2 is a rewrite: the CLI is published only on npm (`@opencode/cli` → payload `@opencode/cli-darwin-arm64`), so `update.sh` walks the `v2.*` git tags instead of `releases/latest` (which still points at the V1 line), validates the tarball's npm `sha512` integrity and the payload's `--version`, then rewrites the pin. nixpkgs' `opencode` is the V1 line — do not substitute it. V1 and V2 share the `opencode` binary name and config dirs, so they cannot coexist: roll back with `git revert` of the bump commit + `nr`.
   - **`opencode-desktop` follows the same V2 tag since v2.2.5**, the first V2 release with Electron assets (`opencode-desktop-mac-arm64.zip`, 756 MB unpacked — every bump adds ~320 MiB to the store). `update.sh` bumps it from that tag, cross-checks the zip against the release's `SHA256SUMS`, and leaves the pin alone (warning, not a `die`) on a tag that ships no desktop asset. Bundle layout is unchanged from V1: strip `Contents/Resources/app-update.yml` to kill the built-in auto-updater, re-sign ad-hoc, `dontFixup = true`.
 - **`nr --update` on darwin uses `update.sh` scripts, not `nix-update`.** Binary overlays under `modules/overlays/<pkg>/` are updated by their own `update.sh` scripts (called from `nr --update`), not by `nix-update`. `nix-update` doesn't work here because the packages live under `modules/overlays/` (not `pkgs/`) and use the `mkDarwinPackage` wrapper instead of `stdenv.mkDerivation`. The `update.sh` scripts handle both version bumps and SRI hash recomputation. If you add a new binary overlay, write an `update.sh` for it and wire it into `nr` — don't add it to a `nix-update` loop.
-## Packaging apps (prebuilt macOS .app / Python CLIs)
 
-Hard-won lessons from packaging GUI/CLI tools into this flake (raven, orca, DaisyDisk overlays).
+## Packaging apps
 
-### A. Prebuilt macOS .app from a DMG
-
-- **Extract DMGs with `undmg`, not `7zz`.** 7zz drops the per-file `com.apple.cs.*` xattrs carrying the vendor's sealed-resource signature, forcing an ad-hoc re-sign — and on Sequoia `spctl` *assesses* ad-hoc-signed bundles as rejected even when `codesign --verify` passes (note: `spctl` rejection ≠ won't launch — see §B.1). `undmg` preserves the original notarized Developer ID signature so no re-sign is needed. (Exception: the neo-code overlay deliberately 7zz-extracts + ad-hoc re-signs an upstream fork that has no usable Developer ID signature.)
-- **When an app won't launch ("damaged and can't be opened"), run `spctl -a -vvv -t exec <app>` FIRST.** `codesign --verify` passing is NOT sufficient — Gatekeeper requires a notarized Developer ID trust anchor. Don't chase quarantine/xattrs before checking spctl.
-
-### B. Where the .app lives + the icon / signature mechanism
-
-- **GUI apps live in `home.packages`** (`home.packages = [ pkgs.<app> ];`), which Home Manager copies to `~/Applications/Home Manager Apps/<App>.app` — a stable, user-owned, Spotlight-indexed path. This is the accepted, corrected arrangement (the earlier blanket "never in `environment.systemPackages`" rule is relaxed). It avoids nix-darwin's system stager, which stages apps to `/Applications/Nix Apps` and re-registers them with LaunchServices on every activation; stale registrations accumulate (old/GC'd `/nix/store` paths, dead volumes) and `open -a <name>` resolves the name across ALL registrations — landing on a rejected or nonexistent bundle → "damaged". Precedent: `modules/home/photo-export.nix`, `modules/home/orca.nix`, `modules/home/macos-apps.nix` (daisydisk, ghosttile, osaurus, openfang-desktop, zen-browser), `modules/home/hermes-desktop-app.nix`. Zen is unified across accismus + metanoia on the local `modules/overlays/zen-browser` overlay (darwin .dmg / linux tarball); see the overlay's `update.sh` and `sources.json`.
-- **Exception — Secretive must be a real copy in `/Applications`.** Secretive
-  (Secure Enclave SSH agent) refuses to run from `~/Applications/Home Manager
-  Apps` or the `/nix/store` path it resolves to (upstream #810 / #77 — its
-  `SecretAgent` login-item helper fails to start elsewhere), so it is
-  deliberately **NOT** in `home.packages`. Instead
-  `home.activation.secretiveApplications` (`modules/home/macos-apps.nix`) `rm -rf`s
-  and `ditto`s `${pkgs.secretive}/Applications/Secretive.app` to
-  `/Applications/Secretive.app` on every activation, then `lsregister -f`s it.
-  Don't move it back into `home.packages` — that would leave a second,
-  launchable copy for Spotlight / `open -a Secretive` to pick by mistake.
-- **Custom-icon mechanism: `FinderInfo` xattr (and/or baking).** The durable, signature-safe way to display a custom icon is to apply it to the Home Manager copy with an `osascript` `NSWorkspace setIcon:forFile:options:2` call, which writes the `FinderInfo` xattr (`home.activation.zenIcon` / `home.activation.osaurusIcon` in `modules/home/macos-apps.nix`) — it is independent of the bundle and does not affect the code signature. Baking a `.icns` into the bundle (`Contents/Resources/firefox.icns`) is an optional second step, but it *rewrites* the bundle: fine only for an ad-hoc-signed/notarized-free bundle, NEVER for one with a Developer ID signature you want to keep (see the CRITICAL GOTCHA below). Zen no longer bakes — its icon is **FinderInfo-only** so the bundle stays pristine; macOS may prefer the bundle's own `Assets.car`, which is exactly why the xattr (the stronger display override) is what actually shows.
-- **CRITICAL GOTCHA — baking into a Developer-ID-signed bundle breaks the seal.** Rewriting a bundle that carries a Developer ID signature + hardened runtime invalidates its code signature; Gatekeeper then kills the app with "a sealed resource is missing or invalid" (verified: `codesign -dvvv` shows `flags=0x10000(runtime)` on the broken build). A broken seal alone is fatal.
-  - **Historic fix (superseded for Zen): ad-hoc re-sign** (`codesign --force --deep --sign -`) as the last install step. It drops the hardened-runtime flag (`0x10000(runtime)` → `0x2(adhoc)`), so `amfid` permits the app. **Do NOT re-sign with `--options runtime`** — adding the hardened-runtime flag back makes it fail again. This remains the adopted approach for overlays that *must* rewrite a bundle (Hermes, opencode-desktop). **Zen no longer needs it** because it no longer rewrites the bundle at all (§B.1).
-  - **Notarized-app exception (osaurus):** a *notarized* bundle cannot be re-signed and must never have its icon baked — rewriting `Contents` invalidates its signature and Gatekeeper rejects it (and on Sequoia `spctl` rejects ad-hoc bundles outright). Its icon is applied **only** via the `FinderInfo` xattr, never baked.
-  - **Better fix — don't rewrite the bundle at all.** Where a feature can be delivered outside the bundle, do that and keep the original signature. Zen does exactly this: policies via macOS managed preferences and the icon via the `FinderInfo` xattr, so the bundle is a pristine `undmg` extraction and Mozilla's Developer ID + hardened runtime survive untouched (§B.1).
-- **Cleanup when a stale registration already exists:** `sudo rm -rf "/Applications/Nix Apps/<App>.app"`, then `lsregister -u <stale /nix/store path or dead /Volumes path>`, then `killall Finder`. `lsregister -u` alone is temporary — the next activation re-registers it, which is why the Home Manager move is the durable fix.
-
-#### B.1 Zen.app: policies via managed preferences, bundle untouched (2026-10-01)
-
-**Current design (supersedes the bake + re-sign approach below).** Zen's DMG is
-`undmg`-extracted into `$out/Applications/Zen.app` and that is *all* the darwin
-overlay does — no `policies.json`, no icon baking, no `codesign`. Nothing is
-written into the bundle, so **Mozilla's original Developer ID signature +
-hardened runtime survive** (`Authority=Developer ID Application: Mauro Baladés
-(9V5K9TP787)`, `flags=0x10000(runtime)`, `codesign --verify --deep --strict`
-rc=0) and **no ad-hoc re-sign is needed**. The two features that used to force a
-bundle rewrite are now delivered outside it:
-
-- **Enterprise policies → macOS managed preferences.** Set via
-  `targets.darwin.defaults."app.zen-browser.zen" = { EnterprisePoliciesEnabled =
-  true; } // (import ./zen-policies.nix);` in `modules/home/macos-apps.nix` —
-  **not** `programs.firefox`, whose profile management (`profiles.ini`,
-  `user.js`, extension prefs) would risk taking over the owner's hand-built
-  2.1 GB profile ("the profile trap" below). `modules/home/zen-policies.nix`
-  stays the single policy source (the Linux `wrapFirefox` branch consumes it
-  too).
-  - **`defaults write` is required, not a raw `.plist` write.** macOS caches
-    preferences; dropping a plist file into `~/Library/Preferences` does **not**
-    invalidate the cache, so Zen never sees it. Zen issue
-    [zen-browser/desktop#12363](https://github.com/zen-browser/desktop/issues/12363)
-    (closed "not a bug") confirms `defaults write app.zen-browser.zen <Key>
-    <value>` is the supported mechanism. home-manager's `targets.darwin.defaults`
-    writer emits `run /usr/bin/defaults import app.zen-browser.zen
-    <generated.plist>` (verified in the generated `activate` and its
-    `app.zen-browser.zen.plist`), which goes through the `defaults` CLI and
-    flushes the cache — so the Nix→plist translation (nested `ExtensionSettings`,
-    `Preferences` with `Status = "locked"`, bools→`true/false`, ints staying
-    ints) is what Zen ends up reading. Confirmed surviving the conversion with
-    `plutil -p`.
-
-  **Verified empirically (headless, 2026-10-01).** Importing the module's exact
-  generated plist via `defaults import` and launching the pristine built bundle
-  headless, then reading `Services.policies` over Marionette
-  (`-remote-allow-system-access` → chrome context), showed all policies active:
-  `DisableTelemetry`, `DisableFirefoxStudies`, `DisableAppUpdate`,
-  `ManualAppUpdateOnly`, `DisableFirefoxAccounts`, `DisableAccounts`,
-  `DisableFirefoxScreenshots`, `OverrideFirstRunPage`, `OverridePostUpdatePage`,
-  `DontCheckDefaultBrowser`, `DisplayBookmarksToolbar`, `EnableTrackingProtection`,
-  `SearchEngines`, `Preferences` (all 19, `signon.rememberSignons` /
-  `browser.contentblocking.category` reported locked) and `ExtensionSettings`
-  (all 11 extensions). `DisablePocket` is set in `zen-policies.nix` but is
-  **absent from `getActivePolicies()`** — Firefox removed the Pocket policy
-  (Pocket was discontinued 2025); it is inert, not a misconfiguration. The same
-  result was visible in a headless `about:policies` screenshot (policies listed
-  under "Active"). **When re-verifying, prefer the Marionette read over an
-  OCR'd screenshot** — the screenshot is legible but OCR mis-reads the long
-  extension IDs.
-- **Custom icon → `FinderInfo` xattr only.** `home.activation.zenIcon`
-  (`NSWorkspace setIcon:forFile:options:2`) applies it to the Home Manager copy;
-  since the bundle is no longer modified this is the *only* icon mechanism.
-
-**Launch test (verified 2/2).** A temp copy of the built bundle `open`-ed twice
-started the process both times (`pgrep` confirmed the
-`/private/tmp/zenlaunch/.../zen` path), then the process was killed. Real prefs
-were exported/restored around the test and the real `installs.ini` /
-`profiles.ini` / `Profiles/` were confirmed byte-identical afterwards.
-
-**What follows is the HISTORICAL approach — superseded, kept so the reasoning
-isn't repeated blindly.** It shipped baking the icon and `policies.json` into a
-`undmg`-extracted bundle with Mozilla's Developer ID signature intact → the
-code-signature **seal broke** → macOS reported "Zen.app is damaged and can't be
-opened" and refused to launch. The then-fix was an **ad-hoc re-sign** as the
-last install step.
-
-**The two false leads — do not repeat them.**
-
-- *"The re-sign broke it."* Wrong — the re-sign is what **fixed** it. A single
-  flaky `open` trial made the un-re-signed store bundle look like it worked. A
-  repeated A/B matrix (2 rounds each) settled it: no-re-sign → FAILS 2/2,
-  ad-hoc re-sign → LAUNCHES 2/2. **Always repeat launch tests; one `open` is not
-  evidence.**
-- *"The store bundle launches, so the deployed copy is the problem."* Same flaky
-  trial, same error. The deployed copy was a **stale generation** built before
-  the re-sign was added.
-
-**The verified mechanism of that era.** A broken seal alone is **fatal**
-(Gatekeeper kills the app). An ad-hoc signature is **not** fatal — it was the
-cure, because `--sign -` drops the hardened-runtime flag. Re-signing ad-hoc
-**with** `--options runtime` **fails** (the flag comes back). The better fix is
-the one now in place: **write nothing into the bundle**, so there is no seal to
-break and no re-sign to keep.
-
-**`spctl` vs launch — not the same gate.** `spctl -a -vvv -t exec` *assesses*
-against a notarized Developer ID trust anchor and will report an ad-hoc bundle
-as "rejected" — yet the app still **launches** (verified). Do not treat an
-`spctl` rejection as proof the app is broken; test an actual launch. Conversely,
-a broken seal *does* block launch even when `codesign --verify` passes — so
-check both, and trust the launch test.
-
-**The icon display trap.** Baking the icon is necessary but **not sufficient**:
-macOS may prefer the bundle's own `Assets.car` over any baked `.icns`. The
-reliable override is the **FinderInfo xattr** written by the `home.activation`
-step (§B). This is why the original design used it — and why removing it (in
-favour of baking alone) made the custom icon disappear. With the bundle now
-untouched the xattr is also the *only* mechanism.
-
-**The profile trap — moving the app spawns a fresh profile.** Zen keys its
-"install" identity by the **app's filesystem path** (a hash in
-`~/Library/Application Support/zen/installs.ini`). Moving the app from
-`/Applications/Nix Apps/Zen.app` to `~/Applications/Home Manager Apps/Zen.app`
-changes that hash, so Zen treats it as a **brand-new install** and creates an
-empty profile — your real profile (bookmarks, logins, containers) is left
-behind. Fix: remap the new install hash to the existing profile in
-`installs.ini` (and `profiles.ini`), e.g.
-
-```
-[7CCE27C76CD2D5B5]              # hash of ~/Applications/Home Manager Apps/Zen.app
-Default=Profiles/z8ofj1q4.Default (release)
-Locked=1
-```
-
-Back up both `.ini` files first. Also: **test launches create junk profiles** —
-a harness that launches Zen repeatedly litters `Profiles/` with empty
-`Default (release)-N` dirs and repoints `installs.ini` at them. Clean those up
-and restore the real profile afterwards.
-
-**Stale Spotlight / LaunchServices entries.** Old
-`/nix/store/.../Applications/Zen.app` bundles stay indexed by Spotlight and
-registered with LaunchServices. `lsregister -u <path>` unregisters them but does
-**not** purge the Spotlight index — those entries clear when the store paths are
-GC'd. `open -a Zen` resolves the name across ALL registrations, so a stale one
-can win and produce "damaged".
-
-### C. Python CLI/TUI apps (buildPythonApplication)
-
-- **Prefer the release WHEEL over the sdist** when the project ships prebuilt web-UI assets — sdists often omit them and the CLI errors at runtime ("No page is built").
-- **`format = "wheel"` installs NOTHING if `src` is not named `*.whl`** (wheelUnpackPhase copies to `dist/<src.name>` and the installer only matches `dist/*.whl`). Name the fetch `<pkg>-<ver>-py3-none-any.whl`.
-- **Detached child processes do NOT inherit the wrapper's in-process `sys.path`.** If a package re-spawns itself via `[sys.executable, "-m", "<pkg>"]`, export `PYTHONPATH` (the package's own site-packages + propagated deps) via `makeWrapperArgs`, or the child dies with `No module named <pkg>`.
-- **Version-range mismatch with nixpkgs?** Override the single dep with `overridePythonAttrs` and set `dontCheckRuntimeDeps = true` rather than letting the mismatch fail the build.
-- **CLI tools never appear in Spotlight** (no .app bundle) — expected, not a bug.
-
-### D. Verification discipline
-
-- **Build-green is NOT done.** For GUI apps, prove `spctl -a -vvv -t exec <app>` accepts the bundle; for CLI apps, actually run the binary (`--version`, `--help`, or the failing subcommand) from the built system out-path.
-- **Prefer fast checks** (`nix-instantiate --parse`, targeted `nix eval`) over full builds / `nix flake check` — long ones can blow a 30-minute agent time budget. The pre-push hook runs `bin/check` (docs-check, tests, ruff, full `nix flake check` and direct host evals) on push anyway; `bin/check --skip-nix` is the docs-only shortcut.
+Prebuilt macOS `.app` bundles, Python CLIs and their verification rules are in
+the `nix-packaging` skill
+(`.config/nix/agent-skills/nix-packaging/SKILL.md`) — load it before adding or
+updating one. Keep this file for build/tree gotchas, not packaging detail.
 
 ## Repo workflow
 

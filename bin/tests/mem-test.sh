@@ -12,7 +12,7 @@ unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_COMMON_DIR GIT_OBJECT_DIRECTORY G
 
 HERE="$(cd "$(dirname "$0")/.." && pwd)"
 MEM="$HERE/mem"
-T="$(mktemp -d "/tmp/mem-tests.XXXXXX")" || exit 1
+T="$(mktemp -d "${TMPDIR:-/tmp}/mem-tests.XXXXXX")" || exit 1
 trap 'rm -rf "$T"' EXIT
 pass=0
 fail=0

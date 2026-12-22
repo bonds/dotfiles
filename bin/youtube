@@ -2,7 +2,7 @@
 
 usage="Usage: youtube [-adp] <search terms>"
 
-args=`getopt adp $* 2>/dev/null`
+args=$(getopt adp "$@" 2>/dev/null)
 
 if [ $? -ne 0 ]; then
     echo "$usage"

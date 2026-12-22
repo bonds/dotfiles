@@ -9,7 +9,7 @@ set -uo pipefail
 
 HERE="$(cd "$(dirname "$0")" && pwd)"
 ROOT="$(cd "$HERE/../.." && pwd)"
-T="$(mktemp -d "/tmp/docs-check-tests.XXXXXX")" || exit 1
+T="$(mktemp -d "${TMPDIR:-/tmp}/docs-check-tests.XXXXXX")" || exit 1
 trap 'rm -rf "$T"' EXIT
 
 pass=0

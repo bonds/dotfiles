@@ -37,8 +37,8 @@
 
 ### Git
 - `.config/git/config` — **the global git config** (moved here from `~/.gitconfig`, which is gone; tracked in this repo). The bare repo's own config lives inside `~/.local/share/dotfiles/config` (accismus) and is managed via `config config <key> <value>`.
-- `.config/git/hooks/pre-commit` — pre-commit hook (fish indent/syntax check, reject `.pyc` files). The bare repo's `core.hooksPath` points here.
-- `.config/git/hooks/pre-push` — pre-push hook (archives the pushed tree and runs `bin/check` there; docs-only diffs use `--skip-nix`). Same hooksPath mechanism.
+- `.config/git/hooks/pre-commit` — pre-commit hook (fish indent/syntax check, reject `.pyc` files, gitleaks staged secret scan). The bare repo's `core.hooksPath` points here.
+- `.config/git/hooks/pre-push` — pre-push hook (archives the pushed tree and runs `bin/check` there; diffs without `.config/nix/` changes use `--skip-nix`). Same hooksPath mechanism.
 - `.config/git/hooks/post-receive` — post-receive hook (server-side only; on sophrosyne, checks out the work tree after a push to main).
 
 ### SSH
@@ -77,7 +77,7 @@
 ### Scripts (`bin/`)
 Cross-platform utility scripts, organized by OS:
 - `bin/` root — general utilities: `bench`, `def`, `hm-links`, `mylocation`, `rainbow`, `rdemo`, `repo2txt`, `sort_photos`, `wifi_qrcode`, `wol`, `youtube`
-- `bin/check` — the single gate (docs-check, tests, ruff, `nix flake check`, direct host evals); used by the pre-push hook and CI; `--skip-nix` for docs-only diffs
+- `bin/check` — the single gate (docs-check, fish/shell lint, tests, ruff, `nix flake check`, direct host evals); used by the pre-push hook and CI; `--skip-nix` for non-nix diffs
 - `bin/tests/run` — run every shell/plugin/hook test suite against this tree (also runs in pre-push and CI)
 - `bin/mem` — memory CLI launcher; the implementation is the `bin/lib/mem/` package (`cli`, `core`, `archive`, `archive_db`, `semantic`, `recall`, `graph`, `doctor`, …)
   - `hm-links` — audit/repair home-manager's symlinks in `$HOME`; see the nix

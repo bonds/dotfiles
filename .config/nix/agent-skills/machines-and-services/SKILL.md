@@ -74,7 +74,7 @@ Three machines managed from this repo:
     - **Resumable:** `~/.cache/photo-export-manifest.txt` tracks completed UUIDs; `yyyy/mm` date dirs; atomic `.part`+rename.
     - **Safety guard:** `photo-export` refuses to write when dest is the SMB mount path but isn't actually mounted (prevents silent local-disk writes).
 - **metanoia** — NixOS workstation (x86_64-linux)
-  - **Dotfiles:** Should be migrated to the bare-repo approach when back online (same as accismus/sophrosyne).
+  - **Dotfiles:** flat bare repo at `~/.config/dotfiles` with work tree `$HOME` (same shape as sophrosyne); bootstrap commands are in `README.md` → Bootstrap.
 - **sophrosyne** — NixOS server at `sophrosyne.local` / `home.ggr.com` (x86_64-linux)
   - **Dotfiles** use the same bare-repo approach. Remote push target for this machine: `scott@home.ggr.com:~/.local/share/dotfiles`. The bare repo has a `post-receive` hook at `~/.local/share/dotfiles/hooks/post-receive` (installed manually during bootstrap; tracked in the repo at `.config/git/hooks/post-receive` and pointed to via `core.hooksPath`) that checks out the work tree to `$HOME` on each push to `main`.
   - **mDNS name can come back as `sophrosyne-2.local`:** avahi renames itself when its startup probe is answered, and a rebuild that restarts `avahi-daemon` is enough to trigger it (the outgoing instance's records answer the new one's probe). Nothing actually owns `sophrosyne.local` in that case, and the suffix sticks until the daemon restarts again. Fix: `ssh sophrosyne 'doas /run/current-system/sw/bin/systemctl restart avahi-daemon'`, then confirm the journal says `Host name is sophrosyne.local`. Symptom to recognise: `ping sophrosyne-2.local` resolves to 192.168.4.43 while `sophrosyne.local` does not.

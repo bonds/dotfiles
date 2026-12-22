@@ -1,37 +1,32 @@
 #!/bin/sh
 
-function movemp4 {
+movemp4() {
+	created=$(mediainfo --Output=JSON "$1" | jq '.media.track[] | select(."@type" == "General") | .Encoded_Date' | xargs)
 
-created=$(mediainfo --Output=JSON $1 | jq '.media.track[] | select(."@type" == "General") | .Encoded_Date' | xargs)
+	year=$(date -jf "%Z %F %T" "$created" "+%Y")
+	month=$(date -jf "%Z %F %T" "$created" "+%m")
+	day=$(date -jf "%Z %F %T" "$created" "+%d")
 
- year=$(date -jf "%Z %F %T" "$created" "+%Y")
-month=$(date -jf "%Z %F %T" "$created" "+%m")
-  day=$(date -jf "%Z %F %T" "$created" "+%d")
-
-dest=$PWD/$year/$month/$day/$(basename $1)
-echo move $1 to $dest
-mkdir -p $(dirname $dest) && mv $1 $dest
-
+	dest="$PWD/$year/$month/$day/$(basename "$1")"
+	echo "move $1 to $dest"
+	mkdir -p "$(dirname "$dest")" && mv "$1" "$dest"
 }
 
-function movejpg {
+movejpg() {
+	created=$(exiftran -d "$1" | grep Date | grep Original | sed 's/.*(Original)\(.*\)/\1/' | xargs)
 
-created=$(exiftran -d $1 | grep Date | grep Original | sed 's/.*(Original)\(.*\)/\1/' | xargs)
+	year=$(date -jf "%Y:%m:%d %T" "$created" "+%Y")
+	month=$(date -jf "%Y:%m:%d %T" "$created" "+%m")
+	day=$(date -jf "%Y:%m:%d %T" "$created" "+%d")
 
- year=$(date -jf "%Y:%m:%d %T" "$created" "+%Y")
-month=$(date -jf "%Y:%m:%d %T" "$created" "+%m")
-  day=$(date -jf "%Y:%m:%d %T" "$created" "+%d")
-
-dest=$PWD/$year/$month/$day/$(basename $1)
-echo move $1 to $dest
-mkdir -p $(dirname $dest) && mv $1 $dest
-
+	dest="$PWD/$year/$month/$day/$(basename "$1")"
+	echo "move $1 to $dest"
+	mkdir -p "$(dirname "$dest")" && mv "$1" "$dest"
 }
 
-for item in $(find $PWD -iname '*.mp4'); do
-   movemp4 $item
+find "$PWD" -iname '*.mp4' -print | while IFS= read -r item; do
+	movemp4 "$item"
 done
-for item in $(find $PWD -iname '*.jpg'); do
-   movejpg $item
+find "$PWD" -iname '*.jpg' -print | while IFS= read -r item; do
+	movejpg "$item"
 done
-

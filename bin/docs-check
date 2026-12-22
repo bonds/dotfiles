@@ -54,8 +54,13 @@ pi_skill=.config/nix/agent-skills/pi-harness/SKILL.md
 skill_start='<!-- docs-check:skills -->'
 skill_end='<!-- /docs-check -->'
 
-ext_count=$(ls -1 "$ext_dir" | grep -v '^tests$' | wc -l | tr -d ' ')
-prompt_count=$(ls -1 "$prompt_dir"/*.md | wc -l | tr -d ' ')
+ext_count=0
+for d in "$ext_dir"/*; do
+	[ -e "$d" ] || continue
+	[ "$(basename "$d")" = tests ] && continue
+	ext_count=$((ext_count + 1))
+done
+prompt_count=$(find "$prompt_dir" -maxdepth 1 -name '*.md' | wc -l | tr -d ' ')
 eval_count=$(grep -c '^### ' "$evals")
 what_tests=$(grep -rh 'def test_' .config/nix/pkgs/nix-what-changed --include='*.py' | wc -l | tr -d ' ')
 reel_tests=$(grep -rh 'def test_' .config/nix/pkgs/reel-summarize --include='*.py' | wc -l | tr -d ' ')
@@ -235,12 +240,14 @@ done
 
 # ---- check: pi-harness Extensions table covers every entry ------------------
 
-while IFS= read -r entry; do
-	[ -n "$entry" ] || continue
+for entry_path in "$ext_dir"/*; do
+	[ -e "$entry_path" ] || continue
+	entry=$(basename "$entry_path")
+	[ "$entry" = tests ] && continue
 	if ! grep -qF "\`$entry\`" "$pi_skill" && ! grep -qF "\`$entry/\`" "$pi_skill"; then
 		fail "pi-harness SKILL.md Extensions table is missing $entry"
 	fi
-done < <(ls -1 "$ext_dir" | grep -v '^tests$')
+done
 
 # ---- check: relative markdown links resolve --------------------------------
 

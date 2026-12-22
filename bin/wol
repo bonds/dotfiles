@@ -1,10 +1,16 @@
-#!/bin/sh
-
+#!/usr/bin/env bash
+# Send a wake-on-LAN magic packet.
 # https://stackoverflow.com/questions/31588035/bash-one-line-command-to-send-wake-on-lan-magic-packet-without-specific-tool
+set -euo pipefail
 
-MAC=$1
+MAC=${1:?usage: wol <mac>}
 Broadcast=255.255.255.255
 PortNumber=4000
+mac=${MAC//:/}
 
-# echo -e $(echo $(printf 'f%.0s' {1..12}; printf "$(echo $MAC | sed 's/://g')%.0s" {1..16}) | sed -e 's/../\\x&/g') | nc -w1 -u -b $Broadcast $PortNumber
-echo -e $(echo $(printf 'f%.0s' {1..12}; printf "$(echo $MAC | sed 's/://g')%.0s" {1..16}) | sed -e 's/../\\x&/g') | socat - UDP-DATAGRAM:255.255.255.255:4000,broadcast
+payload=$(printf 'f%.0s' {1..12})
+for _ in {1..16}; do
+	payload+=$mac
+done
+escaped=$(printf '%s' "$payload" | sed 's/../\\x&/g')
+printf '%b' "$escaped" | socat - "UDP-DATAGRAM:${Broadcast}:${PortNumber},broadcast"

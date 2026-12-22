@@ -127,3 +127,4 @@ lesson that was true once is still a lesson about why it changed.
 - [2026-12-21 — Deep Infra's prompt cache is keyed by max_tokens too](2026-12-21-deepinfra-cache-keyed-by-max-tokens.md)
 - [2026-12-21 — OpenCode's session.generate runs only the generate hook, not context](2026-12-21-opencode-generate-has-its-own-hook.md)
 - [2026-12-21 — OpenCode Desktop trusts GUI plugins by content hash, so edits need a restart and a trust prompt](2026-12-21-opencode-desktop-plugin-trust-content-hash.md)
+- [2026-12-21 — gitleaks 8.30.1's `protect --staged` alias scans nothing](2026-12-21-gitleaks-protect-staged-scans-nothing.md)

@@ -76,6 +76,13 @@ run_test docs-check-test.sh bash "$HERE/docs-check-test.sh"
 run_test nr-guard-test.sh bash "$HERE/nr-guard-test.sh"
 run_test nr-update-recover-test.sh bash "$HERE/nr-update-recover-test.sh"
 run_test hm-links-test.sh bash "$HERE/hm-links-test.sh"
+run_test check-test.sh bash "$HERE/check-test.sh"
+
+if have fish; then
+	run_test nr-wrapper-test.sh bash "$HERE/nr-wrapper-test.sh"
+else
+	skip_test nr-wrapper-test.sh "fish not on PATH"
+fi
 
 if have python3; then
 	run_test doctor-test.sh bash "$HERE/doctor-test.sh"

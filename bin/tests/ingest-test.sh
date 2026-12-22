@@ -9,7 +9,7 @@ set -uo pipefail
 
 HERE="$(cd "$(dirname "$0")/.." && pwd)"
 MEM="$HERE/mem"
-T="$(mktemp -d "/tmp/ingest-tests.XXXXXX")" || exit 1
+T="$(mktemp -d "${TMPDIR:-/tmp}/ingest-tests.XXXXXX")" || exit 1
 trap 'rm -rf "$T"' EXIT
 pass=0
 fail=0
