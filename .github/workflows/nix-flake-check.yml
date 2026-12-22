@@ -57,9 +57,14 @@ on:
       - ".github/workflows/nix-flake-check.yml"
   workflow_dispatch:
 
+permissions:
+  contents: read
+  actions: write
+
 jobs:
   flake-check:
     runs-on: macos-latest
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v5
 
@@ -68,6 +73,17 @@ jobs:
 
       - name: Install Nix
         uses: DeterminateSystems/nix-installer-action@v23
+
+      - name: Cache Nix store
+        uses: nix-community/cache-nix-action@v7
+        with:
+          primary-key: nix-${{ runner.os }}-${{ github.job }}-${{ hashFiles('.config/nix/flake.lock', '.config/nix/**/*.nix') }}
+          restore-prefixes-first-match: nix-${{ runner.os }}-${{ github.job }}-
+          gc-max-store-size-macos: 4G
+          purge: true
+          purge-prefixes: nix-${{ runner.os }}-${{ github.job }}-
+          purge-created: 0
+          purge-primary-key: never
 
       # bin/check is the same script the pre-push hook runs: docs-check, the
       # shell/plugin/hook suites, ruff, nix flake check (which builds every
@@ -88,6 +104,16 @@ jobs:
       - uses: actions/checkout@v5
       - name: Install Nix
         uses: DeterminateSystems/nix-installer-action@v23
+      - name: Cache Nix store
+        uses: nix-community/cache-nix-action@v7
+        with:
+          primary-key: nix-${{ runner.os }}-${{ github.job }}-${{ hashFiles('.config/nix/flake.lock', '.config/nix/**/*.nix') }}
+          restore-prefixes-first-match: nix-${{ runner.os }}-${{ github.job }}-
+          gc-max-store-size-linux: 2G
+          purge: true
+          purge-prefixes: nix-${{ runner.os }}-${{ github.job }}-
+          purge-created: 0
+          purge-primary-key: never
       - name: build NixOS toplevels
         working-directory: .config/nix
         run: |
@@ -106,6 +132,16 @@ jobs:
       - uses: actions/checkout@v5
       - name: Install Nix
         uses: DeterminateSystems/nix-installer-action@v23
+      - name: Cache Nix store
+        uses: nix-community/cache-nix-action@v7
+        with:
+          primary-key: nix-${{ runner.os }}-${{ github.job }}-${{ hashFiles('.config/nix/flake.lock', '.config/nix/**/*.nix') }}
+          restore-prefixes-first-match: nix-${{ runner.os }}-${{ github.job }}-
+          gc-max-store-size-linux: 2G
+          purge: true
+          purge-prefixes: nix-${{ runner.os }}-${{ github.job }}-
+          purge-created: 0
+          purge-primary-key: never
       - name: bin/check --skip-nix
         run: ./bin/check --skip-nix
       - name: nix flake check -L
