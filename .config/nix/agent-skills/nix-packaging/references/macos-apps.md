@@ -9,9 +9,9 @@ Hard-won lessons from packaging GUI/CLI tools into this flake (raven, orca, Dais
 
 ### B. Where the .app lives + the icon / signature mechanism
 
-- **GUI apps live in `home.packages`** (`home.packages = [ pkgs.<app> ];`), which Home Manager copies to `~/Applications/Home Manager Apps/<App>.app` — a stable, user-owned, Spotlight-indexed path. This is the accepted, corrected arrangement (the earlier blanket "never in `environment.systemPackages`" rule is relaxed). It avoids nix-darwin's system stager, which stages apps to `/Applications/Nix Apps` and re-registers them with LaunchServices on every activation; stale registrations accumulate (old/GC'd `/nix/store` paths, dead volumes) and `open -a <name>` resolves the name across ALL registrations — landing on a rejected or nonexistent bundle → "damaged". Precedent: `modules/home/photo-export.nix`, `modules/home/orca.nix`, `modules/home/macos-apps.nix` (daisydisk, ghosttile, osaurus, openfang-desktop, zen-browser), `modules/home/hermes-desktop-app.nix`. Zen is unified across accismus + metanoia on the local `modules/overlays/zen-browser` overlay (darwin .dmg / linux tarball); see the overlay's `update.sh` and `sources.json`.
+- **GUI apps live in `home.packages`** (`home.packages = [ pkgs.<app> ];`), which Home Manager copies to `$HOME/Applications/Home Manager Apps/<App>.app` — a stable, user-owned, Spotlight-indexed path. This is the accepted, corrected arrangement (the earlier blanket "never in `environment.systemPackages`" rule is relaxed). It avoids nix-darwin's system stager, which stages apps to `/Applications/Nix Apps` and re-registers them with LaunchServices on every activation; stale registrations accumulate (old/GC'd `/nix/store` paths, dead volumes) and `open -a <name>` resolves the name across ALL registrations — landing on a rejected or nonexistent bundle → "damaged". Precedent: `modules/home/photo-export.nix`, `modules/home/orca.nix`, `modules/home/macos-apps.nix` (daisydisk, ghosttile, osaurus, openfang-desktop, zen-browser), `modules/home/hermes-desktop-app.nix`. Zen is unified across accismus + metanoia on the local `modules/overlays/zen-browser` overlay (darwin .dmg / linux tarball); see the overlay's `update.sh` and `sources.json`.
 - **Exception — Secretive must be a real copy in `/Applications`.** Secretive
-  (Secure Enclave SSH agent) refuses to run from `~/Applications/Home Manager
+  (Secure Enclave SSH agent) refuses to run from `$HOME/Applications/Home Manager
   Apps` or the `/nix/store` path it resolves to (upstream #810 / #77 — its
   `SecretAgent` login-item helper fails to start elsewhere), so it is
   deliberately **NOT** in `home.packages`. Instead
@@ -129,14 +129,14 @@ untouched the xattr is also the *only* mechanism.
 **The profile trap — moving the app spawns a fresh profile.** Zen keys its
 "install" identity by the **app's filesystem path** (a hash in
 `~/Library/Application Support/zen/installs.ini`). Moving the app from
-`/Applications/Nix Apps/Zen.app` to `~/Applications/Home Manager Apps/Zen.app`
+`/Applications/Nix Apps/Zen.app` to `$HOME/Applications/Home Manager Apps/Zen.app`
 changes that hash, so Zen treats it as a **brand-new install** and creates an
 empty profile — your real profile (bookmarks, logins, containers) is left
 behind. Fix: remap the new install hash to the existing profile in
 `installs.ini` (and `profiles.ini`), e.g.
 
 ```
-[7CCE27C76CD2D5B5]              # hash of ~/Applications/Home Manager Apps/Zen.app
+[7CCE27C76CD2D5B5]              # hash of $HOME/Applications/Home Manager Apps/Zen.app
 Default=Profiles/z8ofj1q4.Default (release)
 Locked=1
 ```

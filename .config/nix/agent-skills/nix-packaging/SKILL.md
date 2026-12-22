@@ -8,7 +8,7 @@ the task needs it.
 
 - [Prebuilt macOS apps and signatures](references/macos-apps.md) — DMG
   extraction (`undmg` vs `7zz`), where GUI apps live (`home.packages` /
-  `~/Applications/Home Manager Apps`), icon and `FinderInfo` xattr mechanisms,
+  `$HOME/Applications/Home Manager Apps`), icon and `FinderInfo` xattr mechanisms,
   the notarized/ad-hoc signature rules, and Zen's managed-preferences history.
 - [Python CLI/TUI apps](references/python-cli.md) — release wheels vs sdists,
   `format = "wheel"` naming, wrapper `PYTHONPATH`, dependency overrides.
