@@ -98,7 +98,9 @@ def main() -> int:
     kind_of = hook.get("inbox_kind")
     if kind_of is None:  # the pre-fix hook wrote every candidate as kind 'bash'
         failures.append("hook has no inbox_kind() — every candidate lands as kind 'bash'")
-        kind_of = lambda _tool: "bash"
+
+        def kind_of(_tool):
+            return "bash"
     check("kind: tool name", kind_of("read_file"), "read_file")
     check("kind: punctuation", kind_of("MCP.tool-call"), "mcp_tool_call")
     check("kind: empty", kind_of(""), "tool")

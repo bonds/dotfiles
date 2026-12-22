@@ -1,5 +1,6 @@
 import unittest
 from unittest.mock import patch
+
 from reel_summarize.cli import entry
 
 
@@ -20,7 +21,7 @@ class TestCLI(unittest.TestCase):
     def test_keep_artifacts_flag(self, mock_run):
         with patch("sys.argv", ["reel-summarize", "https://instagram.com/reel/xyz", "--keep-artifacts"]):
             entry()
-            args, kwargs = mock_run.call_args
+            _args, kwargs = mock_run.call_args
             self.assertTrue(kwargs["keep_artifacts"])
 
     @patch("reel_summarize.cli.run")

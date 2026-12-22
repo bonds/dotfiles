@@ -5,7 +5,6 @@ import sys
 from reel_summarize.config import Config
 from reel_summarize.errors import SummaryError
 
-
 _PROMPT_TEMPLATES = {
     "instagram": (
         "You are summarizing an Instagram Reel.\n"

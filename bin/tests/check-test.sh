@@ -38,6 +38,7 @@ setup() {
 	printf '#!/usr/bin/env bash\necho nested\n' >"$T/tree/bin/darwin/nested"
 	printf '#!/bin/sh\necho nixscript\n' >"$T/tree/.config/nix/modules/nested.sh"
 	printf 'function fixture\nend\n' >"$T/tree/.config/nix/fixture.fish"
+	printf 'print("fixture")\n' >"$T/tree/.config/nix/fixture.py"
 	cat >"$T/bin/nix" <<'NIX'
 #!/usr/bin/env bash
 printf 'nix %s\n' "$*" >>"$NIX_LOG"
@@ -96,7 +97,7 @@ run_check --bogus
 expect_rc "unknown argument exits 2" 2
 expect_out "unknown argument is named" "unknown argument: --bogus"
 
-# 2. --skip-nix runs docs-check, fish/shell lint and tests, but no ruff or flake checks.
+# 2. --skip-nix runs docs-check, fish/shell lint, tests and ruff, but no flake checks.
 setup
 run_check --skip-nix
 expect_rc "--skip-nix exits 0" 0
@@ -115,10 +116,15 @@ if grep -q '^fish_indent ' "$T/log/tools" 2>/dev/null &&
 else
 	bad "--skip-nix missed a shell/fish check: $(cat "$T/log/tools" 2>/dev/null)"
 fi
-if grep -qE '^ruff|flake check|nix eval' "$T/log/nix" "$T/log/tools" 2>/dev/null; then
-	bad "--skip-nix invoked Nix checks: $(cat "$T/log/nix" "$T/log/tools" 2>/dev/null)"
+if grep -q '^ruff check ' "$T/log/tools" 2>/dev/null; then
+	ok "--skip-nix runs ruff"
 else
-	ok "--skip-nix skips ruff, flake checks and evals"
+	bad "--skip-nix skipped ruff: $(cat "$T/log/tools" 2>/dev/null)"
+fi
+if grep -qE 'flake check|nix eval' "$T/log/nix" 2>/dev/null; then
+	bad "--skip-nix invoked Nix checks: $(cat "$T/log/nix" 2>/dev/null)"
+else
+	ok "--skip-nix skips flake checks and evals"
 fi
 
 # 3. docs-check failure aborts before tests.

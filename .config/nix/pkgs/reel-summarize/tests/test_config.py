@@ -2,7 +2,8 @@ import json
 import os
 import tempfile
 import unittest
-from reel_summarize.config import Config, load, discover_osaurus
+
+from reel_summarize.config import discover_osaurus, load
 
 
 class TestConfig(unittest.TestCase):

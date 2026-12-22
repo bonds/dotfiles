@@ -6,14 +6,12 @@ Run with: python -m pytest tests/test_regressions.py -v
 
 from __future__ import annotations
 
-import os
 import re
 import tempfile
 
 from what_changed import cache, urls
 from what_changed.config import Config, load
-from what_changed.differ import PackageChange
-from what_changed.fetch import _extract_text, _HTMLTextExtractor
+from what_changed.fetch import _HTMLTextExtractor
 from what_changed.spellfix import fix
 from what_changed.summarize import (
     CURATE_PROMPTS,
@@ -23,7 +21,6 @@ from what_changed.summarize import (
     _postprocess,
     _smarter_truncate,
 )
-
 
 # ── Regression 1: gh_timeout field name mismatch ─────────────────────
 # Bug: config.py had `github_timeout` but fetch.py referenced `cfg.gh_timeout`.
@@ -78,7 +75,6 @@ def test_config_default_prompt_is_valid():
 
 def test_benchmark_config_model_consistency():
     """Benchmark default should match Config default when no --models given."""
-    from what_changed.benchmark import run_sample, REFERENCE
     # Just verify the module imports and Config().model is reasonable
     cfg = Config()
     assert cfg.model, "Config must have a default model"
@@ -164,7 +160,7 @@ def test_known_merges_specific_cases():
         "addresspace": "address space",
         "mimallocator": "mimalloc allocator",
     }
-    for wrong, expected in cases.items():
+    for wrong in cases:
         result = _postprocess([wrong], cfg)
         assert len(result) > 0, f"KNOWN_MERGES should fix '{wrong}'"
         # The fix may not be exact due to other post-processing, but the merge should be split

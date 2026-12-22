@@ -1,5 +1,5 @@
 import unittest
-from unittest.mock import patch, MagicMock
+from unittest.mock import patch
 
 from reel_summarize.config import Config
 from reel_summarize.stages.laya import filter_lines

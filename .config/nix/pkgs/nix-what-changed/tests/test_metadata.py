@@ -1,6 +1,11 @@
 import json
 
-from what_changed.metadata import _metadata_expr, _system_name, get_flake_repo, get_src_url
+from what_changed.metadata import (
+    _metadata_expr,
+    _system_name,
+    get_flake_repo,
+    get_src_url,
+)
 
 _GH_ERMES = {
     "lastModified": 1787914865,

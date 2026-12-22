@@ -9,11 +9,12 @@ from reel_summarize.config import Config, whisper_model_path
 
 def transcribe(audio_path: str, cfg: Config) -> list[dict]:
     import time
-    import transcribe_cpp
 
     # Read the 16kHz mono WAV file into float32 PCM
     # ffmpeg already converted to 16kHz mono WAV in audio_extract.py
     import wave
+
+    import transcribe_cpp
 
     with wave.open(audio_path, "rb") as wf:
         assert wf.getframerate() == 16000, f"Expected 16kHz, got {wf.getframerate()}Hz"

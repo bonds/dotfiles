@@ -2,13 +2,12 @@ from __future__ import annotations
 
 import json
 import os
-import sqlite3
 import shutil
+import sqlite3
 import subprocess
-import sys
 import tempfile
 
-from reel_summarize.errors import DownloadError, ReelError
+from reel_summarize.errors import DownloadError
 
 
 def _extract_zen_cookies(container_id: str = "1") -> str | None:
@@ -65,7 +64,7 @@ def _cookies_opt() -> list[str]:
     cookies_file = os.environ.get("REEL_SUMMARIZE_COOKIES")
     if cookies_file:
         try:
-            with open(cookies_file, "r", encoding="utf-8") as fh:
+            with open(cookies_file, encoding="utf-8") as fh:
                 data = fh.read()
             with tempfile.NamedTemporaryFile(
                 mode="w", suffix=".txt", delete=False, encoding="utf-8"

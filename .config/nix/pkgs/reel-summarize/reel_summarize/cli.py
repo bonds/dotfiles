@@ -1,16 +1,17 @@
 from __future__ import annotations
 
 import argparse
-import os
 import sys
 
-from reel_summarize.config import Config, load as load_config
+from reel_summarize.config import Config
+from reel_summarize.config import load as load_config
 from reel_summarize.pipeline import run, run_stage
 
 
 def _ensure_ollama_model(model: str, cfg: Config):
-    import httpx
     import subprocess
+
+    import httpx
 
     resp = httpx.get(f"{cfg.host}/api/tags", timeout=10)
     resp.raise_for_status()

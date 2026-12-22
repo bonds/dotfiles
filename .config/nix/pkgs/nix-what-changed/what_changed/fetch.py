@@ -64,7 +64,7 @@ def _extract_text(html: str) -> str | None:
     if not data.strip():
         return None
     if not re.search(r"(?i)<(?:html|!doctype)\b", data[:500]):
-        lines = [l.strip() for l in data.split("\n") if l.strip()]
+        lines = [line.strip() for line in data.split("\n") if line.strip()]
         return "\n".join(lines) if lines else None
     m = re.search(
         r'<div[^>]*class\s*=\s*"[^"]*\bmw-parser-output\b[^"]*"[^>]*>', data
@@ -74,7 +74,7 @@ def _extract_text(html: str) -> str | None:
     parser = _HTMLTextExtractor()
     parser.feed(data)
     result = "".join(parser.text)
-    lines = [l.strip() for l in result.split("\n") if l.strip()]
+    lines = [line.strip() for line in result.split("\n") if line.strip()]
     return "\n".join(lines) if lines else None
 
 

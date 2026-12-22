@@ -102,14 +102,14 @@ def fit_mapping(
     raw: list[float], labels: list[int]
 ) -> list[list[float]]:
     """Return [[raw_score, calibrated_p], ...] over sorted observed scores."""
-    return pav_fit(list(zip(raw, labels)))
+    return pav_fit(list(zip(raw, labels, strict=False)))
 
 
 def load_pairs(preds_path: Path, gold_path: Path) -> tuple[list[float], list[int]]:
     preds = json.loads(preds_path.read_text())
     gold = json.loads(gold_path.read_text())
     gold_lines = gold["lines"]
-    by_key = {(l["transcript_id"], l["line_index"]): l for l in gold_lines}
+    by_key = {(line["transcript_id"], line["line_index"]): line for line in gold_lines}
     raw, labels = [], []
     missing = 0
     for p in preds:

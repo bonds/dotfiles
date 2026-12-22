@@ -5,11 +5,10 @@
 # ShellCheck, bun, python3, jq and ruff all come from the pinned environment
 # and a test cannot silently skip just because the host lacks fish or bun.
 #
-# Usage: check-devshell <repo-root> [skip-nix]
+# Usage: check-devshell <repo-root>
 set -euo pipefail
 
 root="${1:?check-devshell: missing repo root}"
-skip_nix="${2:-0}"
 cd "$root"
 
 echo "check: fish syntax and formatting..."
@@ -56,13 +55,19 @@ if ! ./bin/tests/run; then
 	exit 1
 fi
 
-if [ "$skip_nix" = 1 ]; then
-	echo "check: --skip-nix: skipping ruff (Nix checks run outside the devShell)."
-	exit 0
-fi
-
-echo "check: ruff check bin/mem bin/lib/mem..."
-if ! ruff check "$root/bin/mem" "$root/bin/lib/mem"; then
-	echo "check: ruff FAILED." >&2
-	exit 1
+echo "check: ruff check all tracked Python..."
+python_files=()
+while IFS= read -r f; do
+	[ -f "$f" ] || continue
+	python_files+=("$f")
+done < <(find . -type f -name '*.py' \
+	-not -path './.git/*' \
+	-not -path './.ruff_cache/*' \
+	-not -path './.mypy_cache/*' \
+	-not -path '*/__pycache__/*' | sort)
+if [ "${#python_files[@]}" -gt 0 ]; then
+	if ! ruff check "${python_files[@]}"; then
+		echo "check: ruff FAILED." >&2
+		exit 1
+	fi
 fi

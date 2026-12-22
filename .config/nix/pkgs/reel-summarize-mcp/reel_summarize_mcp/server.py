@@ -17,7 +17,6 @@ carry ``Authorization: Bearer <token>``.
 
 from __future__ import annotations
 
-import asyncio
 import json
 import os
 import threading
@@ -25,6 +24,7 @@ import time
 import uuid
 
 from mcp.server import Server, ServerRequestContext
+from mcp.server.streamable_http_manager import StreamableHTTPSessionManager
 from mcp.types import (
     CallToolRequestParams,
     CallToolResult,
@@ -33,8 +33,6 @@ from mcp.types import (
     TextContent,
     Tool,
 )
-from mcp.server.streamable_http_manager import StreamableHTTPSessionManager
-
 from reel_summarize.config import load as load_config
 from reel_summarize.pipeline import run_structured
 from reel_summarize.stages.download import fetch_metadata

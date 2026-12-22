@@ -7,25 +7,33 @@ import shutil
 import sys
 import tempfile
 
-from reel_summarize.config import Config, resolve_model_name, whisper_model_path, MODELS_DIR, MODEL_URL
+from reel_summarize.config import (
+    MODEL_URL,
+    Config,
+    resolve_model_name,
+    whisper_model_path,
+)
 from reel_summarize.errors import ReelError
+from reel_summarize.stages.audio_extract import extract_audio
 from reel_summarize.stages.download import download
 from reel_summarize.stages.download import fetch_metadata as fetch_ig_metadata
-from reel_summarize.stages.audio_extract import extract_audio
 from reel_summarize.stages.frame_extract import extract_frames
+from reel_summarize.stages.laya import filter_lines
+from reel_summarize.stages.summarize import generate_summary, generate_summary_chunked
 from reel_summarize.stages.transcribe import transcribe, transcribe_text
 from reel_summarize.stages.vision import analyze_frames, format_vision_timeline
-from reel_summarize.stages.summarize import generate_summary, generate_summary_chunked
+
 # YouTube platform branch: audio-only ingest, captions-first transcript with
 # whisper fallback, no frames/vision, map-reduce summary for long transcripts.
 # stages.youtube.fetch_metadata is aliased so it doesn't shadow the Instagram one.
 from reel_summarize.stages.youtube import (
-    is_youtube_url,
     download_audio,
     fetch_captions,
+    is_youtube_url,
+)
+from reel_summarize.stages.youtube import (
     fetch_metadata as fetch_youtube_metadata,
 )
-from reel_summarize.stages.laya import filter_lines
 
 _LOCK_PATH = os.path.expanduser("~/.cache/reel-summarize.lock")
 
@@ -42,6 +50,7 @@ def _ensure_model(cfg: Config, model: str, label: str):
 
 def _ensure_ollama_model(model: str, cfg: Config):
     import subprocess
+
     import httpx
 
     resp = httpx.get(f"{cfg.host}/api/tags", timeout=10)
@@ -137,7 +146,8 @@ def run_structured(
         _ensure_model(cfg, cfg.summarize_model, "summary")
         _ensure_whisper_model(cfg)
 
-        p = lambda m: print(m, file=sys.stderr, flush=True)
+        def p(m):
+            print(m, file=sys.stderr, flush=True)
 
         segments = []
         frames = []
@@ -274,7 +284,8 @@ def run_stage(stage: str, url: str, cfg: Config, keep_artifacts: bool = False):
     platform = "youtube" if is_yt else "instagram"
 
     try:
-        p = lambda m: print(m, file=sys.stderr, flush=True)
+        def p(m):
+            print(m, file=sys.stderr, flush=True)
 
         if stage == "metadata":
             metadata = fetch_youtube_metadata(url) if is_yt else fetch_ig_metadata(url)

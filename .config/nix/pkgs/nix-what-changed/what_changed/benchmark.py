@@ -19,7 +19,7 @@ import sys
 import time
 
 from what_changed.config import Config
-from what_changed.summarize import KNOWN_MERGES, _parse_bullets, _postprocess, summarize
+from what_changed.summarize import KNOWN_MERGES, _postprocess, summarize
 
 REFERENCE = {
     "capstone": {
@@ -193,7 +193,8 @@ async def main():
         print(f"{r['model']:<35s} {r['sample']:<20s} {r['time_s']:>5.1f}s  {r['post_bullets']}/{r['expected']:<2d}     {r['quality']:<.2f}  {r['post_merges']}")
 
     if args.save and results:
-        import os.path, platform
+        import os.path
+        import platform
         # Save to repo source if writable, otherwise cache
         src_dir = os.path.join(os.path.dirname(__file__), "..", "benchmarks")
         cache_dir = os.path.join(os.path.expanduser("~/.cache/what-changed"), "benchmarks")

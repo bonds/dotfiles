@@ -134,8 +134,8 @@ being pushed and runs `bin/check` on it — docs-check, fish/shell lint, the tes
 suites, ruff, `nix flake check` (which builds every check for this system,
 including the two pytest suites) and the per-machine `drvPath` evals — so it
 takes a few minutes. A diff that does not touch `.config/nix/` runs
-`bin/check --skip-nix` instead and skips ruff and the Nix checks (docs, lint and
-tests still run). **Prefer `bin/push-both`**: it archives HEAD, runs `bin/check`
+`bin/check --skip-nix` instead and skips the Nix checks (docs, lint, tests and
+ruff still run). **Prefer `bin/push-both`**: it archives HEAD, runs `bin/check`
 once on that tree, pushes both remotes with `--no-verify`, and verifies both
 refs with `rev-parse`, instead of paying for the full check twice. A tool timeout
 kills the hook mid-flight and the push simply does not happen, with nothing in

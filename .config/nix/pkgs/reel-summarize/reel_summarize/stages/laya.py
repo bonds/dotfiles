@@ -32,6 +32,7 @@ existing summarizer path is unchanged.
 """
 from __future__ import annotations
 
+import itertools
 import json
 import os
 import sys
@@ -115,7 +116,7 @@ def _pav_lookup(raw: float, mapping: list[list[float]]) -> float:
         return mapping[0][1]
     if raw >= mapping[-1][0]:
         return mapping[-1][1]
-    for (r0, c0), (r1, c1) in zip(mapping, mapping[1:]):
+    for (r0, c0), (r1, c1) in itertools.pairwise(mapping):
         if r0 <= raw <= r1:
             if r1 == r0:
                 return c1

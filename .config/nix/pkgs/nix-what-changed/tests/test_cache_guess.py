@@ -4,7 +4,6 @@ import asyncio
 import time
 
 import pytest
-
 from what_changed import cache, cli, urls
 from what_changed.config import Config
 

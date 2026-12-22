@@ -18,7 +18,7 @@ import json
 import os
 import re
 import subprocess
-from typing import Any, Dict, Optional
+from typing import Any
 
 MEM = os.environ.get("MEM_BIN") or os.path.expanduser("~/bin/mem")
 MAX_PER_SESSION = 3
@@ -55,7 +55,7 @@ EXCEPTION_LINE = re.compile(r"^[A-Za-z_][\w.]*: \S")
 
 # Per session: hints sent, classes answered, lookups already paid for (a miss is
 # cached too). Bounded by the session count of one process.
-_state: Dict[str, Dict[str, Any]] = {}
+_state: dict[str, dict[str, Any]] = {}
 
 
 def _text(result: Any) -> str:
@@ -81,7 +81,7 @@ def _text(result: Any) -> str:
     return ""
 
 
-def _exit_code(result: Any) -> Optional[int]:
+def _exit_code(result: Any) -> int | None:
     if isinstance(result, str):
         try:
             return _exit_code(json.loads(result))
@@ -107,7 +107,7 @@ def _exit_code(result: Any) -> Optional[int]:
     return None
 
 
-def _failure_line(text: str, exit_code: Optional[int]) -> str:
+def _failure_line(text: str, exit_code: int | None) -> str:
     cleaned = re.sub(r"\x1b\[[0-9;]*m", "", str(text or ""))
     lines = [line.strip() for line in cleaned.splitlines() if line.strip()]
     for index, line in enumerate(lines):
@@ -131,7 +131,7 @@ def _signature(line: str) -> str:
     return out.strip()[:160]
 
 
-def _lookup(line: str, session_id: Optional[str]) -> Optional[dict]:
+def _lookup(line: str, session_id: str | None) -> dict | None:
     args = [MEM, "prior", line[:MAX_QUERY], "--harness", "hermes", "--json"]
     if session_id:
         args += ["--session", str(session_id)]
@@ -184,7 +184,7 @@ def _format(prior: dict) -> str:
     return "\n".join(lines)[:MAX_CHARS]
 
 
-def _rewrite(result: Any, hint: str) -> Optional[str]:
+def _rewrite(result: Any, hint: str) -> str | None:
     """The result with the hint appended, as a string — the only shape the hook accepts."""
     if isinstance(result, dict):
         copy = dict(result)
@@ -204,13 +204,13 @@ def _rewrite(result: Any, hint: str) -> Optional[str]:
 
 
 def _on_transform_tool_result(
-    tool_name: Optional[str] = None,
+    tool_name: str | None = None,
     result: Any = None,
-    session_id: Optional[str] = None,
-    status: Optional[str] = None,
-    error_message: Optional[str] = None,
+    session_id: str | None = None,
+    status: str | None = None,
+    error_message: str | None = None,
     **_: Any,
-) -> Optional[str]:
+) -> str | None:
     try:
         if tool_name in SEARCH_TOOLS:
             return None
@@ -248,7 +248,7 @@ def _on_transform_tool_result(
         state["seen"].add(key)
         state["count"] += 1
         return _rewrite(result, hint)
-    except Exception:  # noqa: BLE001 — a broken hint must never break the tool result
+    except Exception:  # a broken hint must never break the tool result
         return None
 
 

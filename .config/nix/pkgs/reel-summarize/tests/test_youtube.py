@@ -1,19 +1,20 @@
+import itertools
 import json
 import os
 import tempfile
 import unittest
-from unittest.mock import patch, MagicMock
+from unittest.mock import MagicMock, patch
 
 from reel_summarize.config import Config
 from reel_summarize.errors import DownloadError
+from reel_summarize.stages.summarize import generate_summary_chunked, split_text
 from reel_summarize.stages.youtube import (
-    is_youtube_url,
+    _parse_json3,
+    _parse_vtt,
     download_audio,
     fetch_captions,
-    _parse_vtt,
-    _parse_json3,
+    is_youtube_url,
 )
-from reel_summarize.stages.summarize import split_text, generate_summary_chunked
 
 
 class TestIsYoutubeUrl(unittest.TestCase):
@@ -195,7 +196,7 @@ class TestSplitText(unittest.TestCase):
         for c in chunks:
             self.assertLessEqual(len(c), 1000)
         # consecutive chunks overlap: the seam region appears in both
-        for a, b in zip(chunks, chunks[1:]):
+        for a, b in itertools.pairwise(chunks):
             seam = b[: min(60, len(b))]
             self.assertIn(seam.rstrip(), a)
         # no text lost: first chunk starts at the beginning, last ends at end

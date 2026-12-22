@@ -1,6 +1,5 @@
 """Lightweight spell check and word-split for LLM output artifacts."""
 
-import re
 
 try:
     from spellchecker import SpellChecker

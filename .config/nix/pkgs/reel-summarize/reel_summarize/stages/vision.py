@@ -243,7 +243,7 @@ def format_vision_timeline(frames: list[str], vision_results: list[dict], fps: i
             parts.append(f"scene: {scene}")
         if objects:
             objs_desc = ", ".join(
-                (f"{o.get('name')}{': ' + o['detail'] if o.get('detail') else ''}" for o in objects)
+                f"{o.get('name')}{': ' + o['detail'] if o.get('detail') else ''}" for o in objects
             )
             parts.append(f"objects: {objs_desc}")
         if parts:

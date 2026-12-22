@@ -2,6 +2,7 @@
 
 import httpx
 from mcp.server import Server, ServerRequestContext
+from mcp.server.streamable_http_manager import StreamableHTTPSessionManager
 from mcp.types import (
     CallToolRequestParams,
     CallToolResult,
@@ -10,7 +11,6 @@ from mcp.types import (
     TextContent,
     Tool,
 )
-from mcp.server.streamable_http_manager import StreamableHTTPSessionManager
 
 
 def _tools():

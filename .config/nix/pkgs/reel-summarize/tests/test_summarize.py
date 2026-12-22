@@ -1,12 +1,10 @@
-import sys
 import unittest
 from unittest.mock import MagicMock, patch
+
 from reel_summarize.config import Config
 from reel_summarize.errors import SummaryError
 from reel_summarize.stages.summarize import (
     generate_summary,
-    generate_summary_chunked,
-    split_text,
 )
 
 

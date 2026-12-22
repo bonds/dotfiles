@@ -1,5 +1,6 @@
 import unittest
-from unittest.mock import patch, MagicMock
+from unittest.mock import patch
+
 from reel_summarize.config import Config
 from reel_summarize.pipeline import run
 
@@ -29,7 +30,7 @@ class TestPipeline(unittest.TestCase):
         mock_summary.return_value = "summary text"
 
         cfg = Config()
-        with patch("builtins.print") as mock_print:
+        with patch("builtins.print"):
             run("https://instagram.com/reel/xyz", cfg, keep_artifacts=True)
             mock_summary.assert_called_once()
             kwargs = mock_summary.call_args.kwargs

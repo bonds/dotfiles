@@ -42,8 +42,10 @@ def fetch_metadata(url: str) -> dict:
     caption, channel/uploader → author) but keeps the raw JSON so livestreams
     can be rejected before any download starts.
     """
-    from reel_summarize.stages.download import _cookies_opt
-    from reel_summarize.stages.download import _parse_metadata  # local import, used below
+    from reel_summarize.stages.download import (
+        _cookies_opt,
+        _parse_metadata,  # local import, used below
+    )
 
     result = subprocess.run(
         ["yt-dlp", "--dump-json", "--match-filter", "!is_live", *_cookies_opt(), url],
@@ -83,7 +85,9 @@ def download_audio(url: str, work_dir: str, timeout: int = 300) -> str:
             capture_output=True, text=True, timeout=timeout,
         )
     except subprocess.TimeoutExpired:
-        raise DownloadError(f"yt-dlp timed out after {timeout}s downloading audio from {url}")
+        raise DownloadError(
+            f"yt-dlp timed out after {timeout}s downloading audio from {url}"
+        ) from None
     if result.returncode != 0:
         raise DownloadError(
             f"yt-dlp failed to download audio from {url}: "
@@ -132,7 +136,7 @@ def _parse_vtt(text: str) -> list[dict]:
             if cleaned:
                 cue.append(cleaned)
             i += 1
-        fresh = [l for l in cue if l not in prev_lines]
+        fresh = [line for line in cue if line not in prev_lines]
         prev_lines = cue
         if fresh:
             segments.append({"start": start, "end": end, "text": " ".join(fresh)})

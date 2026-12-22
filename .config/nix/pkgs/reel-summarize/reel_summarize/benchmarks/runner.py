@@ -12,7 +12,6 @@ import datetime
 import json
 import os
 import sys
-import time
 
 from reel_summarize.benchmarks.scoring import (
     BenchmarkResult,
@@ -21,7 +20,8 @@ from reel_summarize.benchmarks.scoring import (
     VisionMetrics,
     word_count,
 )
-from reel_summarize.config import Config, load as load_config
+from reel_summarize.config import Config
+from reel_summarize.config import load as load_config
 
 SAMPLES_DIR = os.path.join(os.path.dirname(__file__), "..", "..", "benchmarks", "samples")
 RESULTS_DIR = os.path.join(os.path.dirname(__file__), "..", "..", "benchmarks", "results")
@@ -159,15 +159,15 @@ def run_sample(sample_id: str, sample_def: dict, backends: list[str]) -> list[Be
                 else:
                     original_call = vision_mod._call_ollama_vision
 
-                def timed_call(image_b64, cfg_ref):
+                def timed_call(image_b64, cfg_ref, _original=original_call, _metrics=vision_metrics):
                     with Timer() as ft:
-                        result = original_call(image_b64, cfg_ref)
-                    vision_metrics.per_frame_s.append(ft.elapsed)
+                        result = _original(image_b64, cfg_ref)
+                    _metrics.per_frame_s.append(ft.elapsed)
                     # Check if JSON parsing succeeded (non-empty text or scene)
                     if result.get("text") or result.get("scene"):
-                        vision_metrics.json_ok += 1
+                        _metrics.json_ok += 1
                     else:
-                        vision_metrics.json_fail += 1
+                        _metrics.json_fail += 1
                     return result
 
                 # Temporarily swap the caller

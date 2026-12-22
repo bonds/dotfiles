@@ -1,9 +1,12 @@
-import json
-import os
-import tempfile
 import unittest
-from unittest.mock import patch, MagicMock
 
+from reel_summarize.benchmarks.runner import (
+    _load_sample_defs,
+    _load_sample_frames,
+    _load_sample_metadata,
+    _load_sample_transcript,
+    print_table,
+)
 from reel_summarize.benchmarks.scoring import (
     BenchmarkResult,
     SummaryMetrics,
@@ -11,13 +14,6 @@ from reel_summarize.benchmarks.scoring import (
     VisionMetrics,
     count_word_merges,
     word_count,
-)
-from reel_summarize.benchmarks.runner import (
-    _load_sample_defs,
-    _load_sample_frames,
-    _load_sample_metadata,
-    _load_sample_transcript,
-    print_table,
 )
 
 

@@ -1,17 +1,16 @@
 import argparse
 import os
-import time
-import subprocess
 import re
 import shutil
+import subprocess
+import time
+from datetime import UTC, datetime
 from pathlib import Path
-from datetime import datetime, timezone
-from typing import Optional
 
 from rich.console import Console, Group
-from rich.text import Text
-from rich.rule import Rule
 from rich.live import Live
+from rich.rule import Rule
+from rich.text import Text
 
 console = Console()
 
@@ -78,7 +77,7 @@ def parse_etime(etime: str) -> int:
     return int(parts[0]) if parts[0].isdigit() else 0
 
 
-def get_fsck_info() -> Optional[dict]:
+def get_fsck_info() -> dict | None:
     try:
         ps = subprocess.run(["ps", "aux"], capture_output=True, text=True, timeout=5)
     except (FileNotFoundError, subprocess.TimeoutExpired):
@@ -106,10 +105,10 @@ def get_fsck_info() -> Optional[dict]:
     return None
 
 
-def read_markers(mp: str) -> tuple[Optional[str], Optional[str], Optional[str]]:
+def read_markers(mp: str) -> tuple[str | None, str | None, str | None]:
     p = Path(mp)
 
-    def safe_read(path: Path) -> Optional[str]:
+    def safe_read(path: Path) -> str | None:
         try:
             return path.read_text().strip() if path.exists() else None
         except OSError:
@@ -173,7 +172,7 @@ def count_cur_run_sources(lines: list[str], start_idx: int) -> int:
     return count
 
 
-def get_current_source(lines: list[str], start_idx: int) -> Optional[str]:
+def get_current_source(lines: list[str], start_idx: int) -> str | None:
     if start_idx < 0:
         return None
     cur = None
@@ -239,7 +238,7 @@ def make_progress_bar(completed: int, total: int) -> Text:
     return t
 
 
-def parse_scan_file(path: str) -> Optional[dict]:
+def parse_scan_file(path: str) -> dict | None:
     if not os.path.isfile(path):
         return None
     data = {"total_bytes": 0, "transfer_bytes": 0, "file_count": 0, "sources": []}
@@ -273,7 +272,7 @@ def parse_rsync_eta(s: str) -> int:
     return 0
 
 
-def parse_last_progress(lines: list[str]) -> Optional[dict]:
+def parse_last_progress(lines: list[str]) -> dict | None:
     for line in reversed(lines):
         m = re.match(
             r"^\s*([\d,]+)\s+(\d+)%\s+([\d.]+)([KMGT]?B/s)\s+"
@@ -324,11 +323,11 @@ def build_not_mounted(lines: list[str]) -> Group:
     return Group(*parts)
 
 
-def build_scanning(lines: list[str], start_idx: int, did: Optional[str]) -> Group:
+def build_scanning(lines: list[str], start_idx: int, did: str | None) -> Group:
     parts = []
     parts.append(Rule(title="[bold cyan]Firesafe Backup[/bold cyan]", style="cyan"))
     mp = MOUNT_POINT
-    total, used, avail, pct = get_disk_info(mp)
+    total, _used, avail, pct = get_disk_info(mp)
     t = Text()
     t.append("\u2713  Mounted", style="bold green")
     if did:
@@ -390,12 +389,12 @@ def build_scanning(lines: list[str], start_idx: int, did: Optional[str]) -> Grou
 
 
 def build_backup_in_progress(
-    lines: list[str], start_idx: int, elapsed: int, did: Optional[str],
+    lines: list[str], start_idx: int, elapsed: int, did: str | None,
 ) -> Group:
     parts = []
     parts.append(Rule(title="[bold cyan]Firesafe Backup[/bold cyan]", style="cyan"))
 
-    total, used, avail, pct = get_disk_info(MOUNT_POINT)
+    total, _used, avail, pct = get_disk_info(MOUNT_POINT)
     t = Text()
     t.append("\u2713  Mounted", style="bold green")
     if did:
@@ -493,11 +492,11 @@ def build_backup_in_progress(
     return Group(*parts)
 
 
-def build_complete(lines: list[str], comp: str, did: Optional[str]) -> Group:
+def build_complete(lines: list[str], comp: str, did: str | None) -> Group:
     parts = []
     parts.append(Rule(title="[bold cyan]Firesafe Backup[/bold cyan]", style="cyan"))
 
-    total, used, avail, pct = get_disk_info(MOUNT_POINT)
+    total, _used, avail, pct = get_disk_info(MOUNT_POINT)
     t = Text()
     t.append("\u2713  Mounted", style="bold green")
     if did:
@@ -555,12 +554,12 @@ def build_complete(lines: list[str], comp: str, did: Optional[str]) -> Group:
 
 
 def build_interrupted(
-    lines: list[str], did: Optional[str],
+    lines: list[str], did: str | None,
 ) -> Group:
     parts = []
     parts.append(Rule(title="[bold cyan]Firesafe Backup[/bold cyan]", style="cyan"))
 
-    total, used, avail, pct = get_disk_info(MOUNT_POINT)
+    total, _used, avail, pct = get_disk_info(MOUNT_POINT)
     t = Text()
     t.append("\u2713  Mounted", style="bold green")
     if did:
@@ -589,11 +588,11 @@ def build_interrupted(
     return Group(*parts)
 
 
-def build_no_markers(lines: list[str], did: Optional[str]) -> Group:
+def build_no_markers(lines: list[str], did: str | None) -> Group:
     parts = []
     parts.append(Rule(title="[bold cyan]Firesafe Backup[/bold cyan]", style="cyan"))
 
-    total, used, avail, pct = get_disk_info(MOUNT_POINT)
+    total, _used, avail, pct = get_disk_info(MOUNT_POINT)
     t = Text()
     t.append("\u2713  Mounted", style="bold green")
     if did:
@@ -713,7 +712,7 @@ def main() -> None:
         elapsed = 0
         try:
             sd = datetime.fromisoformat(start)
-            elapsed = max(0, int((datetime.now(timezone.utc) - sd).total_seconds()))
+            elapsed = max(0, int((datetime.now(UTC) - sd).total_seconds()))
         except Exception:
             pass
 
@@ -727,7 +726,7 @@ def main() -> None:
                     if start:
                         try:
                             sd = datetime.fromisoformat(start)
-                            elapsed = max(0, int((datetime.now(timezone.utc) - sd).total_seconds()))
+                            elapsed = max(0, int((datetime.now(UTC) - sd).total_seconds()))
                         except Exception:
                             pass
                     start_idx = find_last_start(lines)

@@ -1,7 +1,7 @@
-import sys
 import tempfile
 import unittest
 from unittest.mock import MagicMock, patch
+
 from reel_summarize.config import Config
 from reel_summarize.stages.vision import analyze_frames, format_vision_timeline
 

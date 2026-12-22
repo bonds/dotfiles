@@ -4,7 +4,6 @@ import asyncio
 import difflib
 import json
 import re
-import sys
 
 import httpx
 
@@ -62,7 +61,6 @@ KNOWN_MERGES = {
     "ancelled": "cancelled",
     "ilable": "available",
     "emulation": "emulation",
-    "ystem": "system",
     "githubuntu": "github ubuntu",
     "incorrectimestamps": "incorrect timestamps",
     "variouscenarios": "various scenarios",
@@ -71,16 +69,16 @@ KNOWN_MERGES = {
 
 def _detect_source_type(text: str) -> str:
     lines = text.splitlines()
-    non_empty = [l for l in lines if l.strip()]
+    non_empty = [line for line in lines if line.strip()]
     if not non_empty:
         return "generic"
     bullet_likes = sum(
-        1 for l in non_empty if re.match(r"^\s*[\*\-]|^\d+[\.\)]\s", l)
+        1 for line in non_empty if re.match(r"^\s*[\*\-]|^\d+[\.\)]\s", line)
     )
     ratio = bullet_likes / len(non_empty)
     if ratio > 0.3:
         return "release"
-    avg_len = sum(len(l) for l in non_empty) / len(non_empty)
+    avg_len = sum(len(line) for line in non_empty) / len(non_empty)
     if avg_len > 200:
         return "wiki"
     return "changelog"
@@ -170,8 +168,8 @@ _COMMIT_SHA_RE = re.compile(r"^[0-9a-f]{7,12}\s+\S")
 def _looks_like_commit_feed(text: str) -> bool:
     """True when *text* is a prettified GitHub commit list (one '<sha> <subject>'
     per line, as produced by _prettify_gh_commits)."""
-    lines = [l for l in text.splitlines() if l.strip()]
-    return bool(lines) and all(_COMMIT_SHA_RE.match(l) for l in lines)
+    lines = [line for line in text.splitlines() if line.strip()]
+    return bool(lines) and all(_COMMIT_SHA_RE.match(line) for line in lines)
 
 
 def _slice_commit_feed(
@@ -192,8 +190,8 @@ def _slice_commit_feed(
     old_pat = re.compile(r"v?" + re.escape(old_version) + r"(?![\d.])")
     ver_pat = re.compile(r"v?\d+(?:\.\d+)+")
     lines = text.splitlines(keepends=True)
-    n_i = next((i for i, l in enumerate(lines) if new_pat.search(l)), None)
-    o_i = next((i for i, l in enumerate(lines) if old_pat.search(l)), None)
+    n_i = next((i for i, line in enumerate(lines) if new_pat.search(line)), None)
+    o_i = next((i for i, line in enumerate(lines) if old_pat.search(line)), None)
     if n_i is None and o_i is None:
         return text
     if n_i is not None and o_i is not None:
@@ -620,7 +618,7 @@ async def summarize(
     max_bullets = cfg.max_bullets
     if is_commit_feed and cfg.prompt_style == "curate":
         max_bullets = max(
-            1, min(max_bullets, sum(1 for l in text.splitlines() if l.strip()))
+            1, min(max_bullets, sum(1 for line in text.splitlines() if line.strip()))
         )
     stype = _detect_source_type(text)
     prompts = CURATE_PROMPTS if cfg.prompt_style == "curate" else PROMPTS

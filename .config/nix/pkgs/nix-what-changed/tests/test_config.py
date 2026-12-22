@@ -1,5 +1,3 @@
-import os
-import tomllib
 
 from what_changed.config import Config, load
 
@@ -35,8 +33,6 @@ def test_missing_file_uses_defaults(tmp_path):
 
 def test_config_fields_match_fetch():
     from what_changed.config import Config
-    from what_changed.fetch import fetch_changelog
-    import what_changed.urls as urls
     cfg = Config()
     assert hasattr(cfg, "http_timeout")
     assert hasattr(cfg, "gh_timeout")

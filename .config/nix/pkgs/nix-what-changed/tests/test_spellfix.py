@@ -1,4 +1,4 @@
-from what_changed.spellfix import fix, _fix_word
+from what_changed.spellfix import fix
 
 
 def test_preserves_code():

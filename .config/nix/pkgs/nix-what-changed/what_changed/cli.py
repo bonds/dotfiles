@@ -203,8 +203,9 @@ async def main():
 
     # Benchmark mode: --benchmark [--models ...] — handle before argparse
     if "--benchmark" in raw_args:
-        from what_changed.benchmark import main as bench
         import sys as _sys
+
+        from what_changed.benchmark import main as bench
         _sys.argv[1:] = [a for a in raw_args if a != "--benchmark"]
         await bench()
         return
@@ -231,7 +232,6 @@ async def main():
         output_json = "--json" in raw_args
         output_brief = "--brief" in raw_args
         verbose = "--verbose" in raw_args
-        output_verbose = verbose
     elif date_match:
         no_cache = "--no-cache" in raw_args
         if len(gen_args) == 1:
@@ -247,7 +247,6 @@ async def main():
         output_json = "--json" in raw_args
         output_brief = "--brief" in raw_args
         verbose = "--verbose" in raw_args
-        output_verbose = verbose
     else:
         parser = argparse.ArgumentParser(
             description="Show package changelogs after nix rebuilds",
@@ -272,7 +271,6 @@ async def main():
         no_cache = args.no_cache
         output_json = args.json
         output_brief = args.brief
-        output_verbose = args.verbose
 
         if not args.old_system or not args.new_system:
             parser.print_help()
@@ -300,7 +298,7 @@ async def main():
             n_date = fmt(gen_newer_ts)
             o_date = fmt(gen_older_ts)
             print(f"\n  Generation {n} ({n_date}) → Generation {o} ({o_date})")
-            print(f"  ✓ No package changes between these generations.\n")
+            print("  ✓ No package changes between these generations.\n")
         return
 
     max_width = max(len(c.name) for c in changes) + 2
@@ -390,7 +388,7 @@ async def main():
         return
 
     if output_brief:
-        for i, c in enumerate(changes):
+        for c in changes:
             print(f"  {c.name:<{max_width}} {c.old_version} → {c.new_version}")
         return
 
