@@ -38,7 +38,7 @@
 ### Git
 - `.config/git/config` — **the global git config** (moved here from `~/.gitconfig`, which is gone; tracked in this repo). The bare repo's own config lives inside `~/.local/share/dotfiles/config` (accismus) and is managed via `config config <key> <value>`.
 - `.config/git/hooks/pre-commit` — pre-commit hook (fish indent/syntax check, reject `.pyc` files, gitleaks staged secret scan); uses tools from PATH and falls back to the flake devShell when one is missing. The bare repo's `core.hooksPath` points here.
-- `.config/git/hooks/pre-push` — pre-push hook (archives the pushed tree and runs `bin/check` there; diffs without `.config/nix/` changes use `--skip-nix`). Same hooksPath mechanism.
+- `.config/git/hooks/pre-push` — pre-push hook (archives the pushed tree and runs `bin/check` there; diffs without `.config/nix/` changes use `--skip-nix`, which still runs docs, fish/shell lint, tests and ruff). Same hooksPath mechanism.
 - `.config/git/hooks/post-receive` — post-receive hook (server-side only; on sophrosyne, checks out the work tree after a push to main).
 
 ### SSH
@@ -75,19 +75,32 @@
 - `LICENSE` — repo license
 
 ### Scripts (`bin/`)
-Cross-platform utility scripts, organized by OS:
-- `bin/` root — general utilities: `bench`, `def`, `hm-links`, `mylocation`, `rainbow`, `rdemo`, `repo2txt`, `sort_photos`, `wifi_qrcode`, `wol`, `youtube`
-- `bin/check` — the single gate (docs-check, `bin/check-devshell` for fish/shell lint + tests + ruff, `nix flake check`, direct host evals); used by the pre-push hook and CI; `--skip-nix` for non-nix diffs
-- `bin/check-devshell` — the devShell-side half of `bin/check`: fish syntax/format, shellcheck over every tracked shell script, `bin/tests/run`, and ruff
+Cross-platform utility scripts, organized by OS (every executable under `bin/`
+outside `bin/tests/` and `bin/lib/` must appear here; `bin/docs-check` enforces it):
+- `bin/` root — general utilities: `athome`, `bench`, `def`, `mylocation`, `rainbow`, `rdemo`, `repo2txt`, `runidris`, `sort_photos`, `wifi_qrcode`, `wol`, `youtube`
+- `bin/athome` — check whether the default gateway's MAC matches the home router
+- `bin/check` — the single gate (docs-check, local `mem doctor`, `bin/check-devshell` for fish/shell lint + tests + ruff, `nix flake check`, direct host evals); used by the pre-push hook and CI; `--skip-nix` for non-nix diffs
+- `bin/check-devshell` — the devShell-side half of `bin/check`: fish syntax/format, shellcheck over every tracked shell script, `bin/tests/run`, and ruff over every Python file
 - `bin/tests/run` — run every shell/plugin/extension/nr-pins/hook test suite against this tree (also runs in pre-push and CI)
 - `bin/push-both` — run `bin/check` once on archived HEAD, push both remotes with `--no-verify`, verify refs with `rev-parse`
 - `bin/bootstrap` — recreate the bare-repo checkout for accismus/sophrosyne/metanoia (`--dry-run` prints commands)
-- `bin/restore-check` — verify the local-only restore checklist (Secretive, passage/YubiKey, gh auth + Keychain token, agenix, host tokens)
+- `bin/restore-check` — verify the local-only restore checklist (Secretive, passage store/YubiKey, gh auth + Keychain token, agenix, host tokens)
 - `bin/mem` — memory CLI launcher; the implementation is the `bin/lib/mem/` package (`cli`, `core`, `archive`, `archive_db`, `semantic`, `recall`, `graph`, `doctor`, …)
-  - `hm-links` — audit/repair home-manager's symlinks in `$HOME`; see the nix
-    AGENTS.md gotcha. `hm-links` audits, `--fix` repairs, `--scan` also finds
-    orphans the current generation no longer manages.
-- `bin/darwin/` — macOS-specific: `create_devbox_app_aliases`, `macos-defaults` (system preference toggles)
+- `bin/mem-mcp` — single-executable stdio MCP shim for Osaurus/Claude/Cursor (execs `mem mcp`)
+- `bin/hm-links` — audit/repair home-manager's symlinks in `$HOME`; see the nix AGENTS.md gotcha. `hm-links` audits, `--fix` repairs, `--scan` also finds orphans the current generation no longer manages.
+- `bin/nr-guard` — keep `nr`'s `$HOME` and worktree checkouts in a state it can safely build
+- `bin/nr-update-recover` — list/restore the files `nr --update` owns when an interrupted update leaves partial output
+- `bin/hermes-brief-hook` — hermes `pre_llm_call` hook that injects `mem brief` once per session
+- `bin/hermes-memory-hook` — hermes `post_tool_call` hook that captures real tool failures into the shared inbox
+- `bin/metanoia-proxy` — wake-on-LAN helper for metanoia (wakes it locally or through `home.ggr.com`)
+- `bin/neocode-release` — build and release a versioned NeoCode DMG and update its flake pin
+- `bin/opencode-cache-report` — read-only prompt-cache report for OpenCode sessions
+- `bin/photo-export-grant-check` — check that the installed `photo-export.app` still matches its Photos (TCC) grant
+- `bin/photos-backup-test` — restart the `photos-backup` launchd agent and print its log
+- `bin/runidris` — run/cache an Idris program by source hash (shebang-friendly)
+- `bin/sort_photos` — move `.mp4`/`.jpg` files into `YYYY/MM/DD` from media metadata (`--dry-run` prints moves)
+- `bin/swival` — PATH wrapper that supplies swival's DeepInfra key from agenix via `OPENAI_API_KEY`
+- `bin/darwin/` — macOS-specific: `create_devbox_app_aliases`, `curl` (forwards to the nixpkgs OpenSSL curl), `macos-defaults` (system preference toggles)
 - `bin/linux/` — Linux-specific: `idletime`, `maximize_across_multiple_monitors`, `vu1server`, `wear`
 - `bin/openbsd/` — OpenBSD-specific: `packages`, `wipe`
 - Haskell/Idris source: `rainbow.hs`, `rainbow.idr`

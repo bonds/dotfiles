@@ -112,6 +112,17 @@ case "$out" in
 *) bad "no index message: $out" ;;
 esac
 
+echo "== docs-check: an unlisted bin script =="
+fresh
+printf '#!/bin/sh\nexit 0\n' >"$T/tree/bin/zz-fixture"
+chmod +x "$T/tree/bin/zz-fixture"
+check
+[ "$rc" -ne 0 ] && ok "a new executable without an inventory entry fails" || bad "unlisted bin script passed"
+case "$out" in
+*"inventory.md Scripts section is missing bin/zz-fixture"*) ok "names the missing script" ;;
+*) bad "no missing-script message: $out" ;;
+esac
+
 echo
 printf 'summarized: %d passed, %d failed\n' "$pass" "$fail"
 [ "$fail" -eq 0 ]

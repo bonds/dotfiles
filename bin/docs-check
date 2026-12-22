@@ -4,8 +4,10 @@
 # Checks only facts derivable from the tree: the README Layout-table paths, the
 # generated README skills table, the pi extension/prompt/eval counts, the README
 # checks table (names and test counts), that the pi-harness extensions table
-# covers every extension, that relative markdown links resolve, and that every
-# plan under docs/plans/ has a Status line and is listed in its README index.
+# covers every extension, that every executable under bin/ (outside bin/tests
+# and bin/lib) is listed in the dotfiles-layout inventory, that relative
+# markdown links resolve, and that every plan under docs/plans/ has a Status
+# line and is listed in its README index.
 # Policy prose (who runs nr, how to push) is not checked — it lives in AGENTS.md
 # and the README points at it.
 #
@@ -24,7 +26,7 @@ cd "$root" || exit 2
 case "${1:-}" in
 --fix) fix=1 ;;
 --help | -h)
-	sed -n '2,15p' "$0" | sed 's/^# \{0,1\}//'
+	sed -n '2,20p' "$0" | sed 's/^# \{0,1\}//'
 	exit 0
 	;;
 "")
@@ -248,6 +250,28 @@ for entry_path in "$ext_dir"/*; do
 		fail "pi-harness SKILL.md Extensions table is missing $entry"
 	fi
 done
+
+# ---- check: every executable in bin/ is listed in the inventory ------------
+
+inventory=.config/nix/agent-skills/dotfiles-layout/references/inventory.md
+if [ ! -f "$inventory" ]; then
+	fail "missing inventory: $inventory"
+else
+	awk '/^### Scripts \(`bin\/`\)/ { on = 1; next } /^### / { on = 0 } on' "$inventory" >"$tmp/inventory-scripts"
+	if [ ! -s "$tmp/inventory-scripts" ]; then
+		fail "$inventory has no Scripts (\`bin/\`) section"
+	fi
+	while IFS= read -r script; do
+		case "$script" in
+		bin/tests/* | bin/lib/*) continue ;;
+		esac
+		[ -x "$script" ] || continue
+		base=$(basename "$script")
+		if ! grep -qF "\`$base\`" "$tmp/inventory-scripts" && ! grep -qF "\`$script\`" "$tmp/inventory-scripts"; then
+			fail "inventory.md Scripts section is missing $script"
+		fi
+	done < <(find bin -type f | sort)
+fi
 
 # ---- check: relative markdown links resolve --------------------------------
 
