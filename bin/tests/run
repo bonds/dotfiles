@@ -130,6 +130,10 @@ run_test restore-check-test.sh bash "$HERE/restore-check-test.sh"
 run_test pre-commit-test.sh bash "$HERE/pre-commit-test.sh"
 run_test push-both-test.sh bash "$HERE/push-both-test.sh"
 run_test run-timeout-test.sh bash "$HERE/run-timeout-test.sh"
+run_test sort-photos-test.sh bash "$HERE/sort-photos-test.sh"
+run_test neocode-release-test.sh bash "$HERE/neocode-release-test.sh"
+run_test photo-export-grant-check-test.sh bash "$HERE/photo-export-grant-check-test.sh"
+run_test swival-test.sh bash "$HERE/swival-test.sh"
 
 if have fish; then
 	run_test nr-wrapper-test.sh bash "$HERE/nr-wrapper-test.sh"
@@ -147,10 +151,12 @@ if have python3; then
 	run_test doctor-test.sh bash "$HERE/doctor-test.sh"
 	run_test capture-test.sh bash "$HERE/capture-test.sh"
 	run_test hermes-plugin-test.py python3 "$HERE/hermes-plugin-test.py"
+	run_test opencode-cache-report-test.py python3 "$HERE/opencode-cache-report-test.py"
 else
 	skip_test doctor-test.sh "python3 not on PATH"
 	skip_test capture-test.sh "python3 not on PATH"
 	skip_test hermes-plugin-test.py "python3 not on PATH"
+	skip_test opencode-cache-report-test.py "python3 not on PATH"
 fi
 
 if have bun; then

@@ -20,18 +20,26 @@
 # package (modules/packages/dev.nix). Absent secret = exec unchanged: on a host
 # without this secret (sophrosyne) swival just uses its own config/env, and a
 # missing key fails as a 401 rather than a broken wrapper.
-KEY_FILE=/run/agenix/swival-deepinfra
+#
+# Test overrides: SWIVAL_KEY_FILE (key path), SWIVAL_BIN (real binary path).
+KEY_FILE="${SWIVAL_KEY_FILE:-/run/agenix/swival-deepinfra}"
 
 real=
-for candidate in \
-    /run/current-system/sw/bin/swival \
-    "/etc/profiles/per-user/$(id -un)/bin/swival" \
-    "$HOME/.nix-profile/bin/swival"; do
-    if [ -x "$candidate" ]; then
-        real=$candidate
-        break
+if [ -n "${SWIVAL_BIN:-}" ]; then
+    if [ -x "$SWIVAL_BIN" ]; then
+        real=$SWIVAL_BIN
     fi
-done
+else
+    for candidate in \
+        /run/current-system/sw/bin/swival \
+        "/etc/profiles/per-user/$(id -un)/bin/swival" \
+        "$HOME/.nix-profile/bin/swival"; do
+        if [ -x "$candidate" ]; then
+            real=$candidate
+            break
+        fi
+    done
+fi
 
 if [ -z "$real" ]; then
     echo "swival: no swival binary found (looked in /run/current-system/sw/bin, /etc/profiles/per-user/$(id -un)/bin, ~/.nix-profile/bin)" >&2

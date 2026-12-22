@@ -6,13 +6,14 @@ set -euo pipefail
 # Xcode's Source Control integration triggering runaway `git add -A`
 # processes when the build directory has embedded SPM git repos.
 
-REPO="/Users/scott/src/bonds/neocode"
-MARKETING_VERSION="0.8.1"
+REPO="${NEOCODE_REPO:-/Users/scott/src/bonds/neocode}"
+MARKETING_VERSION="${NEOCODE_VERSION:-0.8.1}"
+BUILD_DIR="${NEOCODE_BUILD_DIR:-/tmp/neocode-build}"
 
 cd "$REPO"
 
-# Ensure working tree is clean
-if ! git diff --quiet --exit-code; then
+# Ensure working tree is clean (staged or unstaged)
+if ! git diff --quiet --exit-code || ! git diff --cached --quiet --exit-code; then
     echo "error: working tree has uncommitted changes; commit or stash first" >&2
     exit 1
 fi
@@ -22,7 +23,6 @@ SHORT_SHA=$(git rev-parse --short=7 HEAD)
 VERSION="${MARKETING_VERSION}-${TIMESTAMP}-${SHORT_SHA}"
 TAG="v${VERSION}"
 DMG="NeoCode.dmg"
-BUILD_DIR=/tmp/neocode-build
 
 echo "=== Building NeoCode $VERSION ==="
 
@@ -61,12 +61,16 @@ HASH=$(nix-prefetch-url --type sha256 \
     "https://github.com/bonds/NeoCode/releases/download/${TAG}/NeoCode.dmg")
 SRI=$(nix hash to-sri --type sha256 "$HASH")
 
-# Update flake.nix: version + hash
+# Update flake.nix: version + hash (write-then-rename works with BSD and GNU sed)
 echo "=== Updating flake.nix ==="
-sed -i '' \
+flake_tmp=$(mktemp "${TMPDIR:-/tmp}/neocode-flake.XXXXXX")
+trap 'rm -f "$flake_tmp"' EXIT
+sed \
     -e "s/version = \".*\";/version = \"${VERSION}\";/" \
     -e "s|hash = \"sha256-.*\";|hash = \"${SRI}\";|" \
-    flake.nix
+    flake.nix > "$flake_tmp"
+mv "$flake_tmp" flake.nix
+trap - EXIT
 
 # Commit
 git add flake.nix

@@ -1,32 +1,79 @@
 #!/bin/sh
+# sort_photos — move .mp4/.jpg files into YYYY/MM/DD from their media dates.
+#
+#   sort_photos            # move files
+#   sort_photos --dry-run  # print the moves without touching anything
+set -u
+
+dry_run=0
+case "${1:-}" in
+--dry-run | -n) dry_run=1 ;;
+"") ;;
+*)
+	echo "usage: sort_photos [--dry-run]" >&2
+	exit 2
+	;;
+esac
+if [ "$#" -gt 1 ]; then
+	echo "usage: sort_photos [--dry-run]" >&2
+	exit 2
+fi
+
+move_to() { # <src> <year> <month> <day>
+	dest="$PWD/$2/$3/$4/$(basename "$1")"
+	echo "move $1 to $dest"
+	[ "$dry_run" -eq 1 ] && return 0
+	mkdir -p "$(dirname "$dest")" && mv "$1" "$dest"
+}
 
 movemp4() {
-	created=$(mediainfo --Output=JSON "$1" | jq '.media.track[] | select(."@type" == "General") | .Encoded_Date' | xargs)
-
-	year=$(date -jf "%Z %F %T" "$created" "+%Y")
-	month=$(date -jf "%Z %F %T" "$created" "+%m")
-	day=$(date -jf "%Z %F %T" "$created" "+%d")
-
-	dest="$PWD/$year/$month/$day/$(basename "$1")"
-	echo "move $1 to $dest"
-	mkdir -p "$(dirname "$dest")" && mv "$1" "$dest"
+	created=$(mediainfo --Output=JSON "$1" | jq -r '.media.track[] | select(."@type" == "General") | .Encoded_Date' | xargs)
+	# mediainfo reports "UTC YYYY-MM-DD HH:MM:SS".
+	ymd=$(printf '%s\n' "$created" | awk '{print $2}')
+	case "$ymd" in
+	[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]) ;;
+	*)
+		echo "sort_photos: cannot parse Encoded_Date '$created' for $1" >&2
+		return 1
+		;;
+	esac
+	year=${ymd%%-*}
+	rest=${ymd#*-}
+	month=${rest%%-*}
+	day=${rest#*-}
+	move_to "$1" "$year" "$month" "$day"
 }
 
 movejpg() {
 	created=$(exiftran -d "$1" | grep Date | grep Original | sed 's/.*(Original)\(.*\)/\1/' | xargs)
-
-	year=$(date -jf "%Y:%m:%d %T" "$created" "+%Y")
-	month=$(date -jf "%Y:%m:%d %T" "$created" "+%m")
-	day=$(date -jf "%Y:%m:%d %T" "$created" "+%d")
-
-	dest="$PWD/$year/$month/$day/$(basename "$1")"
-	echo "move $1 to $dest"
-	mkdir -p "$(dirname "$dest")" && mv "$1" "$dest"
+	# exiftran reports "YYYY:MM:DD HH:MM:SS".
+	ymd=${created%% *}
+	case "$ymd" in
+	[0-9][0-9][0-9][0-9]:[0-9][0-9]:[0-9][0-9]) ;;
+	*)
+		echo "sort_photos: cannot parse Date '$created' for $1" >&2
+		return 1
+		;;
+	esac
+	year=${ymd%%:*}
+	rest=${ymd#*:}
+	month=${rest%%:*}
+	day=${rest#*:}
+	move_to "$1" "$year" "$month" "$day"
 }
 
-find "$PWD" -iname '*.mp4' -print | while IFS= read -r item; do
-	movemp4 "$item"
-done
-find "$PWD" -iname '*.jpg' -print | while IFS= read -r item; do
-	movejpg "$item"
-done
+# Snapshot the file list before moving anything, so files moved into new
+# YYYY/MM/DD directories are never visited a second time.
+list=$(mktemp "${TMPDIR:-/tmp}/sort_photos.XXXXXX") || exit 1
+trap 'rm -f "$list"' 0 1 2 15
+
+status=0
+find "$PWD" -iname '*.mp4' -print >"$list"
+while IFS= read -r item; do
+	movemp4 "$item" || status=1
+done <"$list"
+find "$PWD" -iname '*.jpg' -print >"$list"
+while IFS= read -r item; do
+	movejpg "$item" || status=1
+done <"$list"
+exit "$status"
