@@ -52,16 +52,19 @@ SH
 	cat >"$T/bin/alejandra" <<'SH'
 #!/bin/sh
 printf 'alejandra %s\n' "$*" >>"$TOOLS_LOG"
+printf 'alejandra argc=%s\n' "$#" >>"$TOOLS_LOG"
 exit "${ALEJANDRA_RC:-0}"
 SH
 	cat >"$T/bin/fish_indent" <<'SH'
 #!/bin/sh
 printf 'fish_indent %s\n' "$*" >>"$TOOLS_LOG"
+printf 'fish_indent argc=%s\n' "$#" >>"$TOOLS_LOG"
 exit "${FISH_INDENT_RC:-0}"
 SH
 	cat >"$T/bin/fish" <<'SH'
 #!/bin/sh
 printf 'fish %s\n' "$*" >>"$TOOLS_LOG"
+printf 'fish argc=%s\n' "$#" >>"$TOOLS_LOG"
 exit "${FISH_RC:-0}"
 SH
 	chmod +x "$T/bin/"*
@@ -146,6 +149,16 @@ stage foo.fish 'function x; end'
 run_hook FISH_RC=1
 expect_rc "invalid fish syntax exits 1" 1
 expect_out "fish syntax failure is explained" "Syntax error in foo.fish"
+
+# 9. Staged paths with spaces are passed intact to each tool.
+setup
+stage 'dir with space/foo bar.nix' '{ a = 1; }'
+stage 'dir with space/foo bar.fish' 'function x; end'
+run_hook
+expect_rc "paths with spaces pass" 0
+expect_log "$T/tools.log" "alejandra argc=2" "alejandra receives a spaced path as one argument"
+expect_log "$T/tools.log" "fish_indent argc=2" "fish_indent receives a spaced path as one argument"
+expect_log "$T/tools.log" "fish argc=2" "fish syntax receives a spaced path as one argument"
 
 printf '\n%d passed, %d failed\n' "$pass" "$fail"
 [ "$fail" -eq 0 ]

@@ -26,7 +26,6 @@ dst_token="${RESTORE_CHECK_DST_TOKEN:-/var/lib/dst-server/cluster_token.txt}"
 
 pass=0
 fail=0
-warn=0
 skip=0
 ok() {
 	printf '  ok    %-26s %s\n' "$1" "$2"
@@ -35,10 +34,6 @@ ok() {
 bad() {
 	printf '  FAIL  %-26s %s\n' "$1" "$2" >&2
 	fail=$((fail + 1))
-}
-warning() {
-	printf '  warn  %-26s %s\n' "$1" "$2"
-	warn=$((warn + 1))
 }
 skipped() {
 	printf '  skip  %-26s %s\n' "$1" "$2"
@@ -125,5 +120,5 @@ else
 	skipped "sophrosyne DST token" "host is ${host:-unknown}"
 fi
 
-printf 'restore-check: %d ok, %d warning(s), %d failed, %d skipped\n' "$pass" "$warn" "$fail" "$skip"
+printf 'restore-check: %d ok, %d failed, %d skipped\n' "$pass" "$fail" "$skip"
 [ "$fail" -eq 0 ]

@@ -16,17 +16,20 @@ run_tool() {
   fi
 }
 
-# Nix format check (alejandra on staged .nix files)
+# Nix format check (alejandra on staged .nix files). Read the list on fd 3 so
+# paths with spaces stay whole and tool stdin stays untouched.
 nix_staged=$(git diff --cached --name-only --diff-filter=ACM | grep '\.nix$' || true)
 if [ -n "$nix_staged" ]; then
   nix_failed=0
-  for f in $nix_staged; do
+  while IFS= read -r f <&3; do
     if ! run_tool alejandra --check "$f" >/dev/null 2>&1; then
       nix_failed=1
       echo "ERROR: Nix file is not formatted correctly: $f"
       run_tool alejandra --check "$f" 2>&1 | head -5
     fi
-  done
+  done 3<<EOF
+$nix_staged
+EOF
   if [ "$nix_failed" -ne 0 ]; then
     echo "Run: alejandra <file>"
     exit 1
@@ -51,23 +54,27 @@ fi
 fish_staged=$(git diff --cached --name-only --diff-filter=ACM | grep '\.fish$' || true)
 if [ -n "$fish_staged" ]; then
   fish_failed=0
-  for f in $fish_staged; do
+  while IFS= read -r f <&3; do
     if ! run_tool fish_indent --check "$f" >/dev/null 2>&1; then
       fish_failed=1
       echo "ERROR: Fish file is not formatted correctly: $f"
       run_tool fish_indent --check "$f" 2>&1 | head -5
     fi
-  done
+  done 3<<EOF
+$fish_staged
+EOF
   if [ "$fish_failed" -ne 0 ]; then
     echo "Run: fish_indent -w <file>"
     exit 1
   fi
 
-  for f in $fish_staged; do
+  while IFS= read -r f <&3; do
     if ! run_tool fish --no-execute "$f" >/dev/null 2>&1; then
       echo "ERROR: Syntax error in $f"
       run_tool fish --no-execute "$f"
       exit 1
     fi
-  done
+  done 3<<EOF
+$fish_staged
+EOF
 fi
