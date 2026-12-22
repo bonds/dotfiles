@@ -10,11 +10,26 @@
 # missing interpreter skips only the suites that need it.
 #
 # Suites run in parallel; their output is buffered per suite and printed in the
-# fixed order below so failures stay readable.
+# fixed order below so failures stay readable. A suite that hangs is killed
+# after TESTS_TIMEOUT seconds (default 300) and reported as a timeout instead
+# of hanging pre-push or CI.
 #
 #   bin/tests/run                 # run everything
 #   bin/tests/run mem-test.sh     # run only named suites
+#   TESTS_TIMEOUT=120 bin/tests/run
 set -uo pipefail
+
+suite_timeout="${TESTS_TIMEOUT:-300}"
+case "$suite_timeout" in
+'' | *[!0-9]*)
+	echo "tests/run: TESTS_TIMEOUT must be a positive integer (got '$suite_timeout')" >&2
+	exit 2
+	;;
+esac
+if [ "$suite_timeout" -le 0 ]; then
+	echo "tests/run: TESTS_TIMEOUT must be a positive integer (got '$suite_timeout')" >&2
+	exit 2
+fi
 
 # git exports GIT_DIR/GIT_WORK_TREE into hook environments. Tests build their
 # own throwaway repos; inheriting these made nr-guard-test's fixture commits
@@ -43,6 +58,7 @@ names=()
 kinds=()
 logs=()
 pids=()
+starts=()
 reasons=()
 
 run_test() { # <name> <cmd...>
@@ -55,6 +71,37 @@ run_test() { # <name> <cmd...>
 	logs[i]="$tmp/$i.log"
 	("$@") >"${logs[i]}" 2>&1 &
 	pids[i]=$!
+	starts[i]=$SECONDS
+}
+
+signal_tree() { # <signal> <pid>
+	local sig="$1" pid="$2" child
+	if command -v pgrep > /dev/null 2>&1; then
+		for child in $(pgrep -P "$pid" 2>/dev/null); do
+			signal_tree "$sig" "$child"
+		done
+	fi
+	kill "-$sig" "$pid" 2>/dev/null || true
+}
+
+wait_with_timeout() { # <pid> <limit> <start>
+	local pid="$1" limit="$2" start="$3" waited=0
+	while kill -0 "$pid" 2>/dev/null; do
+		if [ $((SECONDS - start)) -ge "$limit" ]; then
+			signal_tree TERM "$pid"
+			while kill -0 "$pid" 2>/dev/null && [ "$waited" -lt 20 ]; do
+				sleep 0.1
+				waited=$((waited + 1))
+			done
+			if kill -0 "$pid" 2>/dev/null; then
+				signal_tree KILL "$pid"
+			fi
+			wait "$pid" 2>/dev/null
+			return 124
+		fi
+		sleep 0.2
+	done
+	wait "$pid"
 }
 
 skip_test() { # <name> <reason>
@@ -82,6 +129,7 @@ run_test bootstrap-test.sh bash "$HERE/bootstrap-test.sh"
 run_test restore-check-test.sh bash "$HERE/restore-check-test.sh"
 run_test pre-commit-test.sh bash "$HERE/pre-commit-test.sh"
 run_test push-both-test.sh bash "$HERE/push-both-test.sh"
+run_test run-timeout-test.sh bash "$HERE/run-timeout-test.sh"
 
 if have fish; then
 	run_test nr-wrapper-test.sh bash "$HERE/nr-wrapper-test.sh"
@@ -139,12 +187,16 @@ for i in "${!names[@]}"; do
 		printf '===== %s: SKIP (%s) =====\n' "$name" "${reasons[i]}"
 		continue
 	fi
-	wait "${pids[i]}"
-	rc=$?
+	rc=0
+	wait_with_timeout "${pids[i]}" "$suite_timeout" "${starts[i]}" || rc=$?
 	cat "${logs[i]}"
 	if [ "$rc" -eq 0 ]; then
 		pass=$((pass + 1))
 		printf '===== %s: PASS =====\n' "$name"
+	elif [ "$rc" -eq 124 ]; then
+		fail=$((fail + 1))
+		failed+=("$name")
+		printf '===== %s: FAIL (timeout after %ss) =====\n' "$name" "$suite_timeout"
 	else
 		fail=$((fail + 1))
 		failed+=("$name")
