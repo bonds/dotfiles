@@ -1,7 +1,8 @@
 # Wire tee: a byte-for-byte proxy in front of the provider
 
-**Status:** proposed · spike verified 2026-12-05 · **the deciding test has not
-been run** · nothing is packaged, no harness points at it.
+**Status:** parked (2026-12-22) — not being pursued. Do not resume or raise
+this again unless Scott explicitly asks to resurrect it. Spike verified
+2026-12-05; the deciding test was never run and nothing is packaged.
 
 ## Why this exists at all
 

@@ -1,8 +1,9 @@
 # A `Pi.app` with its own Dock icon
 
-**Status:** proposed · last moved 2026-11-22 · nothing built in the repo. A
-throwaway clone was built in `/tmp`, verified end to end, and deleted — the
-commands below are the ones that worked.
+**Status:** parked (2026-12-22) — not being pursued. Do not resume or raise
+this again unless Scott explicitly asks to resurrect it. Last moved
+2026-11-22; nothing built in the repo. A throwaway clone was built in `/tmp`,
+verified end to end, and deleted — the commands below are the ones that worked.
 
 ## Why
 

@@ -31,17 +31,10 @@ This is deliberately *not* the same as:
 
 ## Index
 
-- [2026-12-05 — Wire tee: a byte-for-byte proxy](2026-12-05-wire-tee-proxy.md) —
-  reopens one question from the 2026-10-25 plan: is the request the model sees
-  different from what the harness store records? The mitmproxy reverse-mode tee
-  is verified end to end (no added latency, exact cost parity); the diff against
-  the store has not been run and decides whether anything gets built. Proposed.
+Parked plans live in [docs/archive/plans/](../archive/plans/) and are not active
+proposals; do not bring one up again unless Scott explicitly asks to resurrect
+it.
 
-- [2026-11-22 — A `Pi.app` with its own Dock icon](2026-11-22-pi-dock-app.md) —
-  clone Ghostty.app into `Pi.app`, give it its own config via
-  `LSEnvironment` + `XDG_CONFIG_HOME`, and sign the outer bundle only. The
-  recipe is verified and the "damaged" trap is diagnosed; nothing is built.
-  Proposed.
 - [2026-10-26 — Doctor and the context budget](2026-10-26-doctor-and-budget.md) —
   `mem doctor`: six checks over the always-loaded budget, the skills layer, the
   learnings index and the archive; plus the 4,000-token target and the no-net-growth
@@ -52,5 +45,5 @@ This is deliberately *not* the same as:
   then superseded once the stores turned out to hold the same data; phases 1, 3,
   3.5, 4 and 5 are complete. Complete, with phase 2 parked until the archive
   crosses 2 GB / 100k messages and phase 6 deferred until a promoted principle
-  needs an A/B eval. **§5's "wire truth may be wanted later" is now being
-  tested: see [2026-12-05](2026-12-05-wire-tee-proxy.md).**
+  needs an A/B eval. §5's "wire truth may be wanted later" was revisited by the
+  parked wire-tee plan in `docs/archive/plans/`.
