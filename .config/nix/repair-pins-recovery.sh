@@ -42,7 +42,6 @@ set -euo pipefail
 
 FLAKE_DIR="${HOME}/.config/nix"
 FIXED_SRC="${1:-$HOME/.config/nix}"
-STAMP="$(date '+%Y%m%d-%H%M%S')"
 mkdir -p "$HOME/.cache/nr"
 BACKUP="$(mktemp -d "$HOME/.cache/nr/repair-XXXXXX")"   # unique: two runs in the same second must not share one
 

@@ -39,7 +39,7 @@ esac
 
 echo "== docs-check: README skills table =="
 fresh
-sed -i '' '/^| `memory` |/d' "$T/tree/README.md"
+grep -v '^| `memory` |' "$T/tree/README.md" >"$T/tree/README.tmp" && mv "$T/tree/README.tmp" "$T/tree/README.md"
 check
 [ "$rc" -ne 0 ] && ok "a missing skill row fails" || bad "skill drift passed"
 case "$out" in

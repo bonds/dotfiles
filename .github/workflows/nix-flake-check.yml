@@ -18,7 +18,8 @@
 #
 # A second job builds the x86_64-linux NixOS toplevels on ubuntu-24.04 (main
 # and workflow_dispatch only), catching Linux-only build failures that
-# evaluation misses.
+# evaluation misses. A third job runs the non-Nix gate (`bin/check --skip-nix`)
+# on Linux, so shell tests and lint catch GNU/BSD differences on every push.
 #
 # Not covered here, deliberately:
 #   - the 19 routing evals in .config/nix/pkgs/pi/evals/ — they need a Deep
@@ -87,3 +88,17 @@ jobs:
         run: |
           nix build --no-link -L .#nixosConfigurations.sophrosyne.config.system.build.toplevel
           nix build --no-link -L .#nixosConfigurations.metanoia.config.system.build.toplevel
+
+  # Linux shell/test job: docs-check, fish + shellcheck and every test suite
+  # (including nr-pins, the pi extensions and nr-wrapper) inside the flake
+  # devShell. Runs on every push/PR so Linux-only script bugs surface before a
+  # deploy.
+  linux-tests:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v5
+      - name: Install Nix
+        uses: DeterminateSystems/nix-installer-action@v23
+      - name: bin/check --skip-nix
+        run: ./bin/check --skip-nix

@@ -14,13 +14,16 @@ unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_COMMON_DIR GIT_OBJECT_DIRECTORY G
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 NR_SRC="$(cd "$HERE/../.." && pwd)/.config/fish/functions/nr.fish"
 T="$(mktemp -d "${TMPDIR:-/tmp}/nr-wrapper-tests.XXXXXX")" || exit 1
-trap '
+T="$(cd "$T" && pwd -P)"
+cleanup() {
+	local f
 	for f in "$T/tmux"/*.pid; do
 		[ -f "$f" ] || continue
 		kill "$(cat "$f")" 2>/dev/null || true
 	done
-	rm -rf "$T"
-' EXIT
+	rm -rf "${T:?}"
+}
+trap cleanup EXIT
 
 pass=0
 fail=0
@@ -36,7 +39,7 @@ expect_out() {
 # Build the fixture: the wrapper part of nr.fish (everything before __nr_run)
 # plus a stub worker, and a fake tmux that records sessions as pidfiles.
 setup() {
-	rm -rf "$T/home" "$T/tmux" "$T/bin" "$T/release" "$T/out"
+	rm -rf "${T:?}/home" "${T:?}/tmux" "${T:?}/bin" "${T:?}/release" "${T:?}/out"
 	mkdir -p "$T/home/.config/fish/functions" "$T/bin" "$T/tmux"
 	awk '/^function __nr_run/{exit} {print}' "$NR_SRC" >"$T/home/.config/fish/functions/nr.fish"
 	cat >>"$T/home/.config/fish/functions/nr.fish" <<'FISH'
@@ -48,6 +51,9 @@ function __nr_run
         sleep $NR_STUB_DELAY
     end
     printf '%s\n' (string join '|' -- $argv) >$HOME/stub.args
+    if set -q NR_STUB_LOG
+        printf '%s\n' $NR_STUB_LOG >$HOME/.cache/nr/last.log
+    end
     if set -q NR_STUB_RC
         return $NR_STUB_RC
     end
@@ -123,6 +129,7 @@ TMUX
 }
 
 # run_nr <nr args...> — invoke the fish wrapper in the fixture.
+# shellcheck disable=SC2120 # kept argument-capable for ad-hoc extra args
 run_nr() {
 	out=$(HOME="$T/home" PATH="$T/bin:$PATH" FAKE_TMUX_STATE="$T/tmux" \
 		XDG_CONFIG_HOME="$T/home/.config" fish --no-config -c "nr $*" 2>&1)
@@ -273,6 +280,75 @@ out=$(HOME="$T/home" PATH="$T/bin:$PATH" FAKE_TMUX_STATE="$T/tmux" \
 rc=$?
 expect_rc "worker killed before result fails" 1
 expect_out "worker killed before result is named" "without writing a result for this run"
+
+# 8. Per-run result files are pruned to the newest 20.
+setup
+mkdir -p "$T/home/.cache/nr"
+for i in $(seq -w 1 25); do
+	: >"$T/home/.cache/nr/result.old-$i"
+	touch -t "2026010100$i" "$T/home/.cache/nr/result.old-$i"
+done
+out=$(HOME="$T/home" PATH="$T/bin:$PATH" FAKE_TMUX_STATE="$T/tmux" \
+	XDG_CONFIG_HOME="$T/home/.config" fish --no-config -c 'nr --wait' 2>&1)
+rc=$?
+expect_rc "pruning run succeeds" 0
+newid=$(cat "$T/home/.cache/nr/run.id")
+count=$(find "$T/home/.cache/nr" -maxdepth 1 -name 'result.*' | wc -l | tr -d ' ')
+if [ "$count" -eq 20 ]; then ok "keeps the newest 20 result files"; else bad "kept $count result files, want 20"; fi
+if [ ! -e "$T/home/.cache/nr/result.old-01" ] && [ -e "$T/home/.cache/nr/result.old-07" ] &&
+	[ -e "$T/home/.cache/nr/result.$newid" ]; then
+	ok "prunes the oldest results and keeps the new one"
+else
+	bad "pruned the wrong result files"
+fi
+
+# 9. A failed run keeps its own log, not just the overwritten last.log.
+setup
+out=$(HOME="$T/home" PATH="$T/bin:$PATH" FAKE_TMUX_STATE="$T/tmux" \
+	XDG_CONFIG_HOME="$T/home/.config" NR_STUB_RC=7 NR_STUB_LOG="failure output" \
+	fish --no-config -c 'nr --wait' 2>&1)
+rc=$?
+expect_rc "failed run returns its rc" 7
+runid=$(cat "$T/home/.cache/nr/run.id")
+expect_out "failed run names its saved log" "log saved at $T/home/.cache/nr/run.$runid.log"
+if [ "$(cat "$T/home/.cache/nr/run.$runid.log" 2>/dev/null)" = "failure output" ]; then
+	ok "failed run log has the build output"
+else
+	bad "failed run log missing or wrong"
+fi
+
+# 10. Successful runs do not leave per-run logs, and old failed logs are pruned.
+setup
+out=$(HOME="$T/home" PATH="$T/bin:$PATH" FAKE_TMUX_STATE="$T/tmux" \
+	XDG_CONFIG_HOME="$T/home/.config" NR_STUB_RC=0 NR_STUB_LOG="ok output" \
+	fish --no-config -c 'nr --wait' 2>&1)
+rc=$?
+expect_rc "successful run succeeds" 0
+count=$(find "$T/home/.cache/nr" -maxdepth 1 -name 'run.*.log' | wc -l | tr -d ' ')
+if [ "$count" -eq 0 ]; then
+	ok "successful run writes no failed-run log"
+else
+	bad "successful run wrote a failed-run log"
+fi
+setup
+mkdir -p "$T/home/.cache/nr"
+for i in $(seq -w 1 25); do
+	: >"$T/home/.cache/nr/run.old-$i.log"
+	touch -t "2026010100$i" "$T/home/.cache/nr/run.old-$i.log"
+done
+out=$(HOME="$T/home" PATH="$T/bin:$PATH" FAKE_TMUX_STATE="$T/tmux" \
+	XDG_CONFIG_HOME="$T/home/.config" NR_STUB_RC=7 NR_STUB_LOG="failure output" \
+	fish --no-config -c 'nr --wait' 2>&1)
+rc=$?
+expect_rc "failed run with old logs succeeds" 7
+runid=$(cat "$T/home/.cache/nr/run.id")
+count=$(find "$T/home/.cache/nr" -maxdepth 1 -name 'run.*.log' | wc -l | tr -d ' ')
+if [ "$count" -eq 20 ] && [ ! -e "$T/home/.cache/nr/run.old-01.log" ] &&
+	[ -e "$T/home/.cache/nr/run.old-07.log" ] && [ -e "$T/home/.cache/nr/run.$runid.log" ]; then
+	ok "prunes old failed-run logs to the newest 20"
+else
+	bad "failed-run log pruning wrong (count=$count)"
+fi
 
 printf '\n%d passed, %d failed\n' "$pass" "$fail"
 [ "$fail" -eq 0 ]

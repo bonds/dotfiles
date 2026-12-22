@@ -52,6 +52,7 @@ setup() {
 
 g() { git -C "$T" --git-dir="$T/.local/share/dotfiles/bare" --work-tree="$T" "$@"; }
 
+# shellcheck disable=SC2120 # kept argument-capable for ad-hoc extra flags
 recover() {
 	out=$(NR_RECOVER_ROOT=$T HOME=$T GIT_CONFIG_NOSYSTEM=1 bash "$RECOVER" "$@" 2>&1)
 	status=$?

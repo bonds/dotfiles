@@ -43,6 +43,7 @@ EOF
 EOF
 }
 
+# shellcheck disable=SC2120 # argument-capable ingest helper
 run_mem() {
     MEMORY_DIR="$T/mem" MEMORY_RAW="$T/raw" MEM_PI_SESSIONS="$T/pi/sessions" "$MEM" ingest pi "$@"
 }
@@ -174,6 +175,7 @@ con.commit()
 con.close()
 PY
 
+# shellcheck disable=SC2120 # argument-capable ingest helper
 run_oc() {
     MEMORY_DIR="$T/mem" MEMORY_RAW="$T/raw" MEM_OPENCODE_DB="$OCDB" "$MEM" ingest opencode "$@"
 }
@@ -253,6 +255,7 @@ con.commit()
 con.close()
 PY
 
+# shellcheck disable=SC2120 # argument-capable ingest helper
 run_hm() {
     MEMORY_DIR="$T/mem" MEMORY_RAW="$T/raw" MEM_HERMES_DB="$HDB" "$MEM" ingest hermes "$@"
 }
@@ -340,6 +343,7 @@ for r in rows:
 con.commit(); con.close()
 PY
 
+# shellcheck disable=SC2120 # argument-capable ingest helper
 run_os() {
     MEMORY_DIR="$T/mem" MEMORY_RAW="$T/raw" MEM_OSAURUS_DB="$ODB" "$MEM" ingest osaurus "$@"
 }
@@ -436,6 +440,7 @@ cat > "$T/omp/sessions/proj/2026-10-25T12-00-00-000Z_omp-sess.jsonl" <<'EOF'
 EOF
 printf '%s\n' '{"type":"message","message":{"role":"user","content":[{"type":"text","text":"sidecar noise"}]}}' \
     > "$T/omp/sessions/proj/omp-sess/changes.jsonl"
+# shellcheck disable=SC2120 # argument-capable ingest helper
 run_omp() {
     MEMORY_DIR="$T/mem" MEMORY_RAW="$T/raw-omp" MEM_OMP_SESSIONS="$T/omp/sessions" "$MEM" ingest omp "$@"
 }

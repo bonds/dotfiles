@@ -15,12 +15,12 @@ while true; do
                    /org/gnome/Mutter/IdleMonitor/Core \
                    org.gnome.Mutter.IdleMonitor.GetIdletime \
               | grep uint64 \
-              | awk {'print $2'}
+              | awk '{print $2}'
      )
      seconds=$(echo "$milliseconds / 1000" | bc)
-     echo -ne "\r"
-     echo -n $((seconds/86400))" days"\
-          $(date -d "1970-01-01 + $seconds seconds" "+%H hours %M minutes %S seconds")
+     printf '\r'
+     printf '%s days %s' "$((seconds / 86400))" \
+          "$(date -d "1970-01-01 + $seconds seconds" "+%H hours %M minutes %S seconds")"
 
      sleep 1
 

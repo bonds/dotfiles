@@ -57,10 +57,16 @@ resolves everything itself. `config` is the alias for the **apply** side
 # edit in the checkout, then just run nr — it applies main to $HOME for you
 cd $HOME/.local/share/dotfiles/worktree
 git add .config/fish; git commit -m "…"
-git push origin main; and git push sophrosyne main
+bin/push-both
 
 nr
 ```
+
+`bin/push-both` archives `HEAD`, runs `bin/check` once on that exact tree
+(`--skip-nix` when neither remote has seen a `.config/nix/` change), pushes both
+`origin` and `sophrosyne` with `--no-verify`, and verifies both remote-tracking
+refs with `rev-parse`. Plain `git push origin main; and git push sophrosyne main`
+still works, but runs the pre-push check twice.
 
 (`nr` applies the committed tree into `$HOME` before building. The manual form,
 if ever needed, is `config read-tree -u --reset main`: it makes the checkout
@@ -87,6 +93,21 @@ NixOS or nix-darwin host the first activation still uses
 `nixos-rebuild switch --flake ~/.config/nix#<host>` or
 `nix run nix-darwin -- switch --flake ~/.config/nix#accismus`, because `nr`
 wraps `nh` from the profile.
+
+The same steps are executable — run this from an existing checkout, or pipe it
+from GitHub on a fresh machine (after SSH access to GitHub is available; pass
+`--remote https://github.com/bonds/dotfiles.git` for HTTPS):
+
+```fish
+bin/bootstrap --host accismus       # or sophrosyne / metanoia; --dry-run prints commands
+curl -fsSL https://raw.githubusercontent.com/bonds/dotfiles/main/bin/bootstrap | bash -s -- --host accismus
+```
+
+After activation, `bin/restore-check` verifies the local-only checklist below
+(Secretive socket/key, passage + YubiKey, `gh` auth and the Keychain
+`gh-public-token`, agenix identity/secrets, and sophrosyne's DST token) and
+exits nonzero if anything required is missing. The manual recipes remain here
+as the reference and fallback:
 
 **accismus (nested bare repo + edit worktree):**
 
@@ -183,17 +204,19 @@ earlier run's status.
 | `what-changed-test` | 166 tests |
 | `reel-summarize-test` | 70 tests |
 
-`bin/check` is the single gate for a commit tree: `bin/docs-check`, fish
-syntax/format and shellcheck lint, `bin/tests/run` (the shell, plugin and hook
-suites), `ruff check` on `bin/mem` and `bin/lib/mem` (all pinned in the flake
-devShell), `nix flake check`
-(which builds every check for this system, including the two pytest suites),
-and direct evals of the three host configs. `.config/git/hooks/pre-push`
-archives the commit being pushed and runs it on that tree; a diff that does not
-touch `.config/nix/` runs `bin/check --skip-nix` (docs-check, fish/shell lint
-and tests still run; ruff and the Nix checks do not). CI runs the same
-`bin/check` on macOS and builds the NixOS toplevels on Linux (`main` and
-`workflow_dispatch` only).
+`bin/check` is the single gate for a commit tree: `bin/docs-check`, then one
+`nix develop` invocation of `bin/check-devshell` for fish syntax/format,
+shellcheck over every tracked shell script, `bin/tests/run` (shell, plugin,
+extension, nr-pins and hook suites) and `ruff check` on `bin/mem` and
+`bin/lib/mem`, then `nix flake check` (which builds every check for this system,
+including the two pytest suites) and direct evals of the three host configs.
+The devShell pins fish, bun, python3, jq, shellcheck and ruff, so tests do not
+silently skip on a runner without the host tools. `.config/git/hooks/pre-push`
+archives the commit being pushed and runs `bin/check` on that tree; a diff that
+does not touch `.config/nix/` runs `bin/check --skip-nix` (docs-check, fish/shell
+lint and tests still run; ruff and the Nix checks do not). CI runs the same
+`bin/check` on macOS, `bin/check --skip-nix` on Linux, and builds the NixOS
+toplevels on Linux (`main` and `workflow_dispatch` only).
 
 `bin/docs-check` fails when these docs disagree with the tree — Layout-table
 paths, the skills table, and the counts and check names quoted here. Run it
@@ -246,92 +269,9 @@ description:
 ## what-changed
 
 `what-changed` diffs two nix system closures, finds which packages changed,
-fetches their changelogs, and summarizes each using a local LLM (llama.cpp's
-OpenAI-compatible API by default; ollama is also supported).
-
-Run it manually after a rebuild:
-
-```fish
-sudo nixos-rebuild switch          # or: darwin-rebuild switch
-what-changed -1                     # compare current vs 1 generation ago
-```
-
-Or with explicit store paths:
-
-```fish
-what-changed /nix/store/xxx-darwin-system-26.05 /nix/store/yyy-darwin-system-26.11
-```
-
-Other usage:
-
-```fish
-what-changed -1                      # current vs 1 generation ago
-what-changed -1 -50                  # 1 gen ago vs 50 gens ago
-what-changed 2026-05-01              # current vs gen after May 1
-what-changed 2026-01-01 2025-06-01  # gen after Jan 1 vs gen after Jun 1
-what-changed /nix/store/xxx /nix/store/yyy  # explicit store paths
-what-changed --benchmark             # test model performance
-what-changed --brief                 # compact output, no bullets
-what-changed --json                  # machine-readable output
-```
-
-### Features
-
-- **Smart changelog discovery** — checks `meta.changelog`, GitHub releases, changelog files, known wiki pages, and GitHub API
-- **LLM summarization** — uses `qwen2.5-7b` via a llama.cpp OpenAI-compatible API by default (configurable: `ollama` is also supported)
-- **Caching** — metadata, changelogs, and LLM summaries are cached so repeat runs are instant
-- **Output formats** — rich terminal output, `--json`, `--brief`
-- **Config file** — `~/.config/what-changed/config.toml`
-- **Test suite** — 166 tests, run via `nix flake check`
-
-### Installing in your Nix config
-
-Add as a flake input:
-
-```nix
-{
-  inputs.what-changed.url = "github:bonds/dotfiles?dir=.config/nix/pkgs/nix-what-changed";
-}
-```
-
-Use the package:
-
-```nix
-{ inputs, pkgs, ... }: {
-  environment.systemPackages = [ inputs.what-changed.packages.${system}.default ];
-}
-```
-
-Or use the module (adds the package plus optional config):
-
-```nix
-{ inputs, ... }: {
-  imports = [ inputs.what-changed.nixosModules.default ];
-  programs.what-changed.enable = true;
-  programs.what-changed.settings = {
-    model = "qwen2.5-7b";
-    timeout = 180;
-  };
-}
-```
-
-### Requirements
-
-- A local LLM server. The default config targets a [llama.cpp](https://github.com/ggml-org/llama.cpp) server exposing the OpenAI-compatible API on port 8080 (e.g. `llama-server --port 8080 --model qwen2.5-7b.gguf`). [ollama](https://ollama.com) is also supported: set `backend = "ollama"` and `host = "http://localhost:11434"`.
-- Nix (obviously)
-- Python 3.10+ (included via nix package)
-
-### Configuration
-
-```toml
-# ~/.config/what-changed/config.toml
-model = "qwen2.5-7b"
-timeout = 180
-prompt_style = "curate"    # curate (default), strict, concise, no-hallucinate, numbered
-backend = "openai"         # "openai" for llama.cpp / OpenAI-compatible APIs, or "ollama"
-host = "http://localhost:8080"
-max_bullets = 5
-```
+fetches their changelogs, and summarizes each with a local LLM. See
+[its README](.config/nix/pkgs/nix-what-changed/README.md) for usage, features,
+configuration and installing it in another flake.
 
 ## License
 

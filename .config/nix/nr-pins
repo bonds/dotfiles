@@ -195,7 +195,7 @@ reg_base() { # → "input<TAB>normal-branch-url", one line per owned input
     if jq -e 'has("base")' "$REGISTRY" > /dev/null 2>&1; then
         jq -r '.base[] | "\(.input)\t\(.url)"' "$REGISTRY"
     else
-        printf 'nixpkgs\tgithub:NixOS/nixpkgs/nixos-26.05\n'
+        printf 'nixpkgs\tgithub:NixOS/nixpkgs/nixos-26.11\n'
         printf 'nixpkgs-unstable\tgithub:NixOS/nixpkgs/nixpkgs-unstable\n'
     fi
 }

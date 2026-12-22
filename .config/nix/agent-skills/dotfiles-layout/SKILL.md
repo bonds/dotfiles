@@ -135,13 +135,16 @@ suites, ruff, `nix flake check` (which builds every check for this system,
 including the two pytest suites) and the per-machine `drvPath` evals — so it
 takes a few minutes. A diff that does not touch `.config/nix/` runs
 `bin/check --skip-nix` instead and skips ruff and the Nix checks (docs, lint and
-tests still run). A tool timeout kills the
-hook mid-flight and the push simply does not happen, with nothing in the output
-saying so: give the call a long timeout and confirm with `rev-parse` rather than
-an exit code. (The hook documents `git push --no-verify`; a timeout is the usual
-reason to reach for it, and the honest fix is a longer timeout.) The status
-variable differs by shell too (fish `$pipestatus`, bash `${PIPESTATUS[0]}`),
-which is why the recipe above reads the ref instead of trusting a pipeline.
+tests still run). **Prefer `bin/push-both`**: it archives HEAD, runs `bin/check`
+once on that tree, pushes both remotes with `--no-verify`, and verifies both
+refs with `rev-parse`, instead of paying for the full check twice. A tool timeout
+kills the hook mid-flight and the push simply does not happen, with nothing in
+the output saying so: give the call a long timeout and confirm with `rev-parse`
+rather than an exit code. (The hook documents `git push --no-verify`; a timeout
+is the usual reason to reach for it, and the honest fix is a longer timeout.) The
+status variable differs by shell too (fish `$pipestatus`, bash
+`${PIPESTATUS[0]}`), which is why the recipe above reads the ref instead of
+trusting a pipeline.
 
 Rehearse an unfamiliar git recipe — reflog, gc, a remote rewrite — in a
 throwaway `/tmp` repo first: the dotfiles repo is live and shared, and a bad

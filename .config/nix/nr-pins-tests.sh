@@ -9,7 +9,18 @@ set -uo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
 S="$HERE/nr-pins"
 STUB="$HERE/nr-pins-probe-stub"
-T=/tmp/nr-pins-tests
+T="$(mktemp -d "${TMPDIR:-/tmp}/nr-pins-tests.XXXXXX")" || exit 1
+WT="$T/wt"
+trap 'rm -rf "$T"' EXIT
+# Derive the fixture's nixpkgs channel from the live registry base, so a
+# channel upgrade updates this suite with the tree instead of leaving stale
+# nixos-26.05 assertions behind.
+NIXPKGS_URL="$(jq -r '.base[] | select(.input == "nixpkgs") | .url' "$HERE/flake-pins.json" 2>/dev/null)"
+NIXPKGS_REF="${NIXPKGS_URL##*/}"
+if [ -z "$NIXPKGS_URL" ] || [ "$NIXPKGS_REF" = "$NIXPKGS_URL" ]; then
+    echo "nr-pins-tests: cannot read the nixpkgs base URL from $HERE/flake-pins.json" >&2
+    exit 1
+fi
 pass=0
 fail=0
 
@@ -42,11 +53,11 @@ follows_unresolved() { # → every follows target in $T/flake.nix not declared a
 
 setup() {
     mkdir -p "$T"
-    cat > "$T/flake.lock" <<'JSON'
+    cat > "$T/flake.lock" <<JSON
 {
   "nodes": {
     "root":             { "inputs": { "nixpkgs": "nixpkgs", "nixpkgs-unstable": "nixpkgs-unstable", "nix-darwin": "nix-darwin", "hermes-agent": "hermes-agent" } },
-    "nixpkgs":          { "locked": { "owner": "NixOS", "repo": "nixpkgs", "rev": "newstable",  "ref": "nixos-26.05" } },
+    "nixpkgs":          { "locked": { "owner": "NixOS", "repo": "nixpkgs", "rev": "newstable",  "ref": "$NIXPKGS_REF" } },
     "nixpkgs-unstable": { "locked": { "owner": "NixOS", "repo": "nixpkgs", "rev": "newunstable", "ref": "nixpkgs-unstable" } },
     "nix-darwin":       { "locked": { "owner": "nix-darwin", "repo": "nix-darwin", "rev": "abc", "ref": "nix-darwin-26.05" } },
     "hermes-agent":     { "locked": { "type": "git", "rev": "deadbeef" } },
@@ -70,8 +81,8 @@ JSON
     # retired on 2026-10-15, leaving 31 failures). Keep the live `base` list
     # (it carries the real input URLs, including rev-pinned ones) and set the
     # pins explicitly.
-    jq '.pins = [
-          {input: "nixpkgs", branch: "github:NixOS/nixpkgs/nixos-26.05",
+    jq --arg branch "$NIXPKGS_URL" '.pins = [
+          {input: "nixpkgs", branch: $branch,
            url: "github:NixOS/nixpkgs/774debe7a0d1b496e35677ad955a1011c6ff74f3", pnames: ["thrift"],
            since: "2026-01-01", reason: "test fixture"},
           {input: "nixpkgs-unstable", branch: "github:NixOS/nixpkgs/nixpkgs-unstable",
@@ -175,7 +186,7 @@ grep -qF 'BEGIN nr-managed input pins' "$T/flake.nix" && ok "block retained" || 
 # leaving every `inputs.X.follows = "nixpkgs"` dangling and breaking
 # `nix flake update`. The block must still declare both nixpkgs inputs — now at
 # their normal branch URLs rather than a pinned rev.
-grep -qF 'nixpkgs.url = "github:NixOS/nixpkgs/nixos-26.05"' "$T/flake.nix" \
+grep -qF "nixpkgs.url = \"$NIXPKGS_URL\"" "$T/flake.nix" \
     && ok "nixpkgs still declared at its branch url" || bad "nixpkgs declaration lost with the pin"
 grep -qF 'nixpkgs-unstable.url = "github:NixOS/nixpkgs/nixpkgs-unstable"' "$T/flake.nix" \
     && ok "nixpkgs-unstable still declared at its branch url" || bad "nixpkgs-unstable declaration lost with the pin"
@@ -294,7 +305,7 @@ check_rc 2 $? "diagnose pins without .locked.ref"
 [ "$(jq -r '.pins[] | select(.input=="nixpkgs") | .url' "$T/flake-pins.json")" = "github:NixOS/nixpkgs/oldstable" ] \
     && ok "pinned nixpkgs at the snapshot rev" \
     || bad "wrong url: $(jq -r '.pins[] | select(.input=="nixpkgs") | .url' "$T/flake-pins.json")"
-[ "$(jq -r '.pins[] | select(.input=="nixpkgs") | .branch' "$T/flake-pins.json")" = "github:NixOS/nixpkgs/nixos-26.05" ] \
+[ "$(jq -r '.pins[] | select(.input=="nixpkgs") | .branch' "$T/flake-pins.json")" = "$NIXPKGS_URL" ] \
     && ok "recorded the branch url from the registry base" \
     || bad "wrong branch: $(jq -r '.pins[] | select(.input=="nixpkgs") | .branch' "$T/flake-pins.json")"
 
@@ -334,7 +345,7 @@ grep -qF 'nixpkgs.url = "github:NixOS/nixpkgs/774debe7a0d1b496e35677ad955a1011c6
     && ok "pinned nixpkgs renders its pinned rev" || bad "pinned nixpkgs rev not rendered"
 grep -qF 'nixpkgs-unstable.url = "github:NixOS/nixpkgs/c9fe7d12cd78d1adcd12dd15e24432dde5b155a0"' "$T/flake.nix" \
     && ok "pinned nixpkgs-unstable renders its pinned rev" || bad "pinned nixpkgs-unstable rev not rendered"
-n=$(grep -cE 'url = "github:NixOS/nixpkgs/(nixos-26\.05|nixpkgs-unstable)"' "$T/flake.nix" || true)
+n=$(grep -cE 'url = "github:NixOS/nixpkgs/(nixos-[0-9.]+|nixpkgs-unstable)"' "$T/flake.nix" || true)
 [ "$n" -eq 0 ] && ok "no branch url leaks while a pin is active" || bad "$n branch url(s) rendered despite the pins"
 u="$(follows_unresolved)"; [ -z "$u" ] && ok "every follows target resolves" || bad "dangling follows: $u"
 
@@ -342,7 +353,7 @@ printf '\n== compat: a registry with no base list still declares the owned input
 setup
 printf '{\n  "pins": []\n}\n' > "$T/flake-pins.json"
 apply_here > /dev/null 2>&1
-grep -qF 'nixpkgs.url = "github:NixOS/nixpkgs/nixos-26.05"' "$T/flake.nix" \
+grep -qF "nixpkgs.url = \"$NIXPKGS_URL\"" "$T/flake.nix" \
     && ok "nixpkgs declared from the default base" || bad "nixpkgs not declared"
 grep -qF 'nixpkgs-unstable.url = "github:NixOS/nixpkgs/nixpkgs-unstable"' "$T/flake.nix" \
     && ok "nixpkgs-unstable declared from the default base" || bad "nixpkgs-unstable not declared"
@@ -426,7 +437,7 @@ rc=$?
 
 printf '\n== fail-closed: a corrupt registry must not read as "no pins" ==\n'
 setup
-WT="${T}.w"; mkdir -p "$WT"
+mkdir -p "$WT"
 printf '{ not json\n' > "$T/flake-pins.json"
 run "thrift anyio" - check > "$WT/corrupt.out" 2>&1
 check_rc 1 $? "check refuses a corrupt registry"
@@ -592,7 +603,7 @@ run "thrift anyio" - check > "$WT/reconcile.out" 2>&1
 check_rc 2 $? "reports the reconciliation as a change"
 n=$(grep -cE 'url = "github:NixOS/nixpkgs/[0-9a-f]{40}"' "$T/flake.nix" || true)
 [ "$n" -eq 0 ] && ok "pinned rev lines removed to match the empty registry" || bad "$n pinned rev line(s) left behind"
-grep -qF 'nixpkgs.url = "github:NixOS/nixpkgs/nixos-26.05"' "$T/flake.nix" \
+grep -qF "nixpkgs.url = \"$NIXPKGS_URL\"" "$T/flake.nix" \
     && ok "nixpkgs falls back to its branch url" || bad "nixpkgs declaration lost"
 grep -qF 'nixpkgs-unstable.url = "github:NixOS/nixpkgs/nixpkgs-unstable"' "$T/flake.nix" \
     && ok "nixpkgs-unstable falls back to its branch url" || bad "nixpkgs-unstable declaration lost"

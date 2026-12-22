@@ -36,7 +36,7 @@ check() {
 REL_FILES=".config/app/a.conf .config/app/b.conf .pi/agent/skills/foo/SKILL.md"
 
 setup() {
-	rm -rf "$T/home" "$T/gen" "$T/store"
+	rm -rf "${T:?}/home" "${T:?}/gen" "${T:?}/store"
 	mkdir -p "$T/home" "$T/gen" "$T/store/hash-home-manager-files"
 	HF="$T/store/hash-home-manager-files"
 	ln -s "$HF" "$T/gen/home-files"

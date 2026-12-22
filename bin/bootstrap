@@ -1,0 +1,141 @@
+#!/usr/bin/env bash
+# bootstrap — recreate a machine's dotfiles checkout from GitHub.
+#
+# The bare repo and its config are not stored anywhere else, so a new machine
+# needs the clone/config/worktree steps from README.md → Bootstrap. This script
+# runs exactly those steps for the chosen host layout:
+#   accismus   nested bare repo + separate edit worktree
+#   sophrosyne flat bare repo at ~/.local/share/dotfiles, work tree $HOME
+#   metanoia   flat bare repo at ~/.config/dotfiles, work tree $HOME
+#
+# It never overwrites an existing checkout, and it does not build or switch:
+# run the first activation (or `nr`) afterwards, then `bin/restore-check`.
+#
+# Usage: bin/bootstrap [--host accismus|sophrosyne|metanoia]
+#                      [--remote URL] [--dry-run]
+set -euo pipefail
+
+host=""
+remote="git@github.com:bonds/dotfiles.git"
+sophrosyne_remote="scott@home.ggr.com:~/.local/share/dotfiles"
+dry_run=0
+
+while [ $# -gt 0 ]; do
+	case "$1" in
+	--host)
+		[ $# -ge 2 ] || { echo "bootstrap: --host needs a value" >&2; exit 2; }
+		host="$2"
+		shift 2
+		;;
+	--remote)
+		[ $# -ge 2 ] || { echo "bootstrap: --remote needs a URL" >&2; exit 2; }
+		remote="$2"
+		shift 2
+		;;
+	--dry-run)
+		dry_run=1
+		shift
+		;;
+	-h | --help)
+		sed -n '2,16p' "$0" | sed 's/^# \{0,1\}//'
+		exit 0
+		;;
+	*)
+		echo "bootstrap: unknown argument: $1 (try --help)" >&2
+		exit 2
+		;;
+	esac
+done
+
+if [ -z "$host" ]; then
+	case "$(uname -s)" in
+	Darwin) host=accismus ;;
+	Linux)
+		hn="$(hostname -s 2>/dev/null || hostname 2>/dev/null || true)"
+		hn="${hn%%.*}"
+		case "$hn" in
+		sophrosyne | metanoia) host="$hn" ;;
+		esac
+		;;
+	esac
+fi
+
+case "$host" in
+accismus | sophrosyne | metanoia) ;;
+"")
+	echo "bootstrap: could not detect the host — pass --host accismus|sophrosyne|metanoia" >&2
+	exit 2
+	;;
+*)
+	echo "bootstrap: unknown host: $host (want accismus, sophrosyne or metanoia)" >&2
+	exit 2
+	;;
+esac
+
+case "$host" in
+accismus)
+	git_dir="$HOME/.local/share/dotfiles/bare"
+	worktree="$HOME/.local/share/dotfiles/worktree"
+	;;
+sophrosyne)
+	git_dir="$HOME/.local/share/dotfiles"
+	worktree="$HOME"
+	;;
+metanoia)
+	git_dir="$HOME/.config/dotfiles"
+	worktree="$HOME"
+	;;
+esac
+
+if [ -e "$git_dir" ]; then
+	echo "bootstrap: $git_dir already exists — refusing to overwrite an existing checkout" >&2
+	exit 1
+fi
+if [ "$host" = accismus ] && [ -e "$worktree" ]; then
+	echo "bootstrap: $worktree already exists — refusing to overwrite an existing edit checkout" >&2
+	exit 1
+fi
+if [ "$dry_run" = 0 ] && ! command -v git >/dev/null 2>&1; then
+	echo "bootstrap: git is not on PATH" >&2
+	exit 1
+fi
+
+run() {
+	printf '+'
+	printf ' %q' "$@"
+	printf '\n'
+	if [ "$dry_run" = 0 ]; then
+		"$@"
+	fi
+}
+
+run mkdir -p "$(dirname "$git_dir")"
+run git clone --bare "$remote" "$git_dir"
+run git --git-dir="$git_dir" config core.hooksPath "$HOME/.config/git/hooks"
+run git --git-dir="$git_dir" config status.showUntrackedFiles no
+
+if [ "$host" = accismus ]; then
+	run git --git-dir="$git_dir" remote add sophrosyne "$sophrosyne_remote"
+	run git --git-dir="$git_dir" worktree add "$worktree" main
+	run git --git-dir="$git_dir" --work-tree="$HOME" checkout main -- :/
+else
+	run git --git-dir="$git_dir" --work-tree="$HOME" checkout -f main
+fi
+
+if [ "$dry_run" = 1 ]; then
+	echo "bootstrap: dry run complete; nothing was created."
+	exit 0
+fi
+
+echo "bootstrap: $host checkout ready at $git_dir"
+case "$host" in
+accismus)
+	echo "bootstrap: next: nr (or nr --wait), then bin/restore-check"
+	;;
+sophrosyne)
+	echo "bootstrap: next: nixos-rebuild switch --flake ~/.config/nix#sophrosyne (first activation), then nr and bin/restore-check"
+	;;
+metanoia)
+	echo "bootstrap: next: nixos-rebuild switch --flake ~/.config/nix#metanoia (first activation), then nr and bin/restore-check"
+	;;
+esac

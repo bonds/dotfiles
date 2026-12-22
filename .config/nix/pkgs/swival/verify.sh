@@ -10,8 +10,7 @@
 # usage: verify.sh <system-path> <pname> <package-out-path>
 set -euo pipefail
 
-sys="$1"
-pname="$2"
+: "$1" "$2" # system path and pname are part of the hook contract; unused here
 out="$3"
 # The version is the last component of the store path's name: <hash>-<pname>-<version>.
 want="${out##*-}"

@@ -11,24 +11,33 @@
  * The extension only needs an object with `on`, so the whole test is a fake
  * `pi` that records handlers. Run it with:
  *
- *   bun ~/.config/nix/pkgs/pi/extensions/tests/extensions-test.ts
+ *   bun .config/nix/pkgs/pi/extensions/tests/extensions-test.ts
  *
  * `import type` is erased, so bun needs none of pi's types to run this.
  */
 
 import brief from "../memory-brief.ts";
-import compact from "../../disabled-extensions/auto-compact.ts";
+import compact from "../auto-compact.ts";
 import recall from "../memory-recall.ts";
 import nudge from "../learning-nudge.ts";
 import failureHint from "../failure-hint.ts";
 import gate from "../permission-gate.ts";
 import learningsByPath from "../learnings-by-path.ts";
-import { mkdtempSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 type Handler = (event: any, ctx: any) => Promise<any> | any;
-const REPO = "/Users/scott/.local/share/dotfiles/worktree";
+// A fixture repository, not the checkout: git-ancestry checks need a `.git`
+// marker and the extensions only care that the paths exist. This keeps the
+// suite hermetic in an archived tree (push-both/CI) as well as a worktree.
+const REPO = mkdtempSync(join(tmpdir(), "extensions-repo-"));
+mkdirSync(join(REPO, ".git"));
+mkdirSync(join(REPO, "bin"));
+mkdirSync(join(REPO, "docs", "learnings"), { recursive: true });
+writeFileSync(join(REPO, "bin/mem"), "");
+writeFileSync(join(REPO, "bin/wifi_qrcode"), "");
+writeFileSync(join(REPO, "docs/learnings/2026-10-19-pipe-masks-exit-code.md"), "");
 
 let pass = 0;
 let fail = 0;

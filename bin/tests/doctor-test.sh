@@ -75,7 +75,7 @@ if printf '%s' "$out" | grep -q 'alpha missing'; then ok "flags a skill missing 
 mv /tmp/doctor-alpha-link "$T/wired/alpha"
 
 echo "== descriptions and references =="
-sed -i '' '/^description:/d' "$T/skills/alpha/SKILL.md"
+grep -v '^description:' "$T/skills/alpha/SKILL.md" >"$T/skills/alpha/SKILL.tmp" && mv "$T/skills/alpha/SKILL.tmp" "$T/skills/alpha/SKILL.md"
 out="$(run)"
 if printf '%s' "$out" | grep -q 'no description'; then ok "flags a skill with no description"; else bad "missed the missing description"; fi
 setup

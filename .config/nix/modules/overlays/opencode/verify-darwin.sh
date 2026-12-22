@@ -10,7 +10,7 @@
 set -euo pipefail
 . "$(dirname "$0")/../lib-verify.sh"
 
-sys="$1"
+: "$1" # system path is part of the hook contract; not needed here
 pname="$2"
 out="$3"
 # The version is the last component of the store path's name: <hash>-<pname>-<version>.

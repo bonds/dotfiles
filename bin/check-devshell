@@ -1,0 +1,68 @@
+#!/usr/bin/env bash
+# check-devshell — checks that need tools from the flake devShell.
+#
+# `bin/check` invokes this once inside `nix develop path:.config/nix`, so fish,
+# ShellCheck, bun, python3, jq and ruff all come from the pinned environment
+# and a test cannot silently skip just because the host lacks fish or bun.
+#
+# Usage: check-devshell <repo-root> [skip-nix]
+set -euo pipefail
+
+root="${1:?check-devshell: missing repo root}"
+skip_nix="${2:-0}"
+cd "$root"
+
+echo "check: fish syntax and formatting..."
+fish_files=()
+while IFS= read -r f; do
+	fish_files+=("$f")
+done < <(find . -type f -name '*.fish' -not -path './.git/*' | sort)
+if [ "${#fish_files[@]}" -gt 0 ]; then
+	if ! fish_indent --check "${fish_files[@]}"; then
+		echo "check: fish_indent FAILED — run: fish_indent -w <file>" >&2
+		exit 1
+	fi
+	if ! bash -c 'for f in "$@"; do fish --no-execute "$f" || exit 1; done' bash "${fish_files[@]}"; then
+		echo "check: fish syntax FAILED." >&2
+		exit 1
+	fi
+fi
+
+echo "check: shellcheck all tracked shell scripts..."
+shell_files=()
+while IFS= read -r f; do
+	[ -f "$f" ] || continue
+	if ! head -c 2 "$f" 2>/dev/null | grep -q '^#!'; then
+		continue
+	fi
+	case "$(head -n 1 "$f" 2>/dev/null)" in
+	'#!'*bash* | '#!'*'/sh'* | '#!'*' sh'*) shell_files+=("$f") ;;
+	esac
+done < <(find . -type f \
+	-not -path './.git/*' \
+	-not -path './.ruff_cache/*' \
+	-not -path './.mypy_cache/*' \
+	-not -path '*/__pycache__/*' | sort)
+if [ "${#shell_files[@]}" -gt 0 ]; then
+	if ! shellcheck --severity=warning "${shell_files[@]}"; then
+		echo "check: shellcheck FAILED." >&2
+		exit 1
+	fi
+fi
+
+echo "check: bin/tests/run..."
+if ! ./bin/tests/run; then
+	echo "check: tests FAILED." >&2
+	exit 1
+fi
+
+if [ "$skip_nix" = 1 ]; then
+	echo "check: --skip-nix: skipping ruff (Nix checks run outside the devShell)."
+	exit 0
+fi
+
+echo "check: ruff check bin/mem bin/lib/mem..."
+if ! ruff check "$root/bin/mem" "$root/bin/lib/mem"; then
+	echo "check: ruff FAILED." >&2
+	exit 1
+fi

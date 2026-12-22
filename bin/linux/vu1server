@@ -1,4 +1,4 @@
 #!/bin/sh
 
-cd /home/scott/Documents/repos/VU-Server
+cd /home/scott/Documents/repos/VU-Server || exit 1
 /run/current-system/sw/bin/nix-shell --run "python3 server.py"

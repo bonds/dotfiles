@@ -87,10 +87,33 @@ function nr
         end
         return 0
     end
+    # Do not let a failed run before the build starts inherit last.log from an
+    # earlier run; __nr_run's `tee` recreates it as soon as the build begins.
+    command rm -f $HOME/.cache/nr/last.log
     __nr_run $_nr_args
     set -l _nr_status $status
     if set -q NR_RUN_ID; and test -n "$NR_RUN_ID"
         printf '%s\n' $_nr_status >$HOME/.cache/nr/result.$NR_RUN_ID
+        # Per-run result files are tiny but accumulate forever; keep the newest
+        # 20 so --wait can still resolve a just-finished or joined run.
+        set -l _nr_results (command ls -1t $HOME/.cache/nr/result.* 2>/dev/null)
+        if test (count $_nr_results) -gt 20
+            for _nr_old in $_nr_results[21..-1]
+                command rm -f -- $_nr_old
+            end
+        end
+        # Keep a log for failed runs too, not only the overwritten last.log.
+        if test $_nr_status -ne 0; and test -s $HOME/.cache/nr/last.log
+            set -l _nr_failed_log $HOME/.cache/nr/run.$NR_RUN_ID.log
+            command cp $HOME/.cache/nr/last.log $_nr_failed_log
+            echo "nr: build failed; log saved at $_nr_failed_log" >&2
+            set -l _nr_logs (command ls -1t $HOME/.cache/nr/run.*.log 2>/dev/null)
+            if test (count $_nr_logs) -gt 20
+                for _nr_old in $_nr_logs[21..-1]
+                    command rm -f -- $_nr_old
+                end
+            end
+        end
     end
     printf '%s\n' $_nr_status >$_nr_rc_file
     return $_nr_status
@@ -177,12 +200,11 @@ function __nr_run
             cd $HOME/.config/nix
             bash modules/overlays/zen-browser/update.sh
             bash modules/overlays/opencode/update.sh
-            bash modules/overlays/daisydisk-overlay/update.sh
             bash modules/overlays/osaurus/update.sh
             bash modules/overlays/openfang/update.sh
             bash modules/overlays/ghostty/update.sh
             bash modules/overlays/orca-ade/update.sh
-            alejandra modules/overlays/opencode/default.nix modules/overlays/daisydisk-overlay/default.nix modules/overlays/osaurus/default.nix modules/overlays/openfang/default.nix modules/overlays/ghostty/default.nix modules/overlays/orca-ade/default.nix
+            alejandra modules/overlays/opencode/default.nix modules/overlays/osaurus/default.nix modules/overlays/openfang/default.nix modules/overlays/ghostty/default.nix modules/overlays/orca-ade/default.nix
             cd $_pwd
         else
             set -l _pwd $PWD

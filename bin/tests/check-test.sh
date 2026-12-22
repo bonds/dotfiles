@@ -2,16 +2,19 @@
 # check tests — bin/check's argument handling, abort paths, and the --skip-nix
 # split between the fast checks and the Nix checks.
 #
-# Runs against a throwaway tree with stub docs-check/tests and a fake `nix`,
-# so no real test suite or Nix build is invoked.
+# Runs against a throwaway tree with stub docs-check/tests and a fake `nix`
+# that executes the devShell helper with fake tools, so no real test suite,
+# ShellCheck run or Nix build is invoked.
 #
 #   bash ~/bin/tests/check-test.sh
 set -uo pipefail
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-CHECK_SRC="$(cd "$HERE/../.." && pwd)/bin/check"
+ROOT="$(cd "$HERE/../.." && pwd)"
+CHECK_SRC="$ROOT/bin/check"
+HELPER_SRC="$ROOT/bin/check-devshell"
 T="$(mktemp -d "${TMPDIR:-/tmp}/check-tests.XXXXXX")" || exit 1
-trap 'rm -rf "$T"' EXIT
+trap 'rm -rf "${T:?}"' EXIT
 
 pass=0
 fail=0
@@ -25,17 +28,38 @@ expect_out() {
 }
 
 setup() {
-	rm -rf "$T/tree" "$T/bin" "$T/log"
-	mkdir -p "$T/tree/bin" "$T/tree/.config/nix" "$T/bin" "$T/log"
+	rm -rf "${T:?}/tree" "${T:?}/bin" "${T:?}/log"
+	mkdir -p "$T/tree/bin/darwin" "$T/tree/.config/nix/modules" "$T/bin" "$T/log"
 	cp "$CHECK_SRC" "$T/tree/bin/check"
-	chmod +x "$T/tree/bin/check"
+	cp "$HELPER_SRC" "$T/tree/bin/check-devshell"
+	chmod +x "$T/tree/bin/check" "$T/tree/bin/check-devshell"
 	printf 'flake\n' >"$T/tree/.config/nix/flake.nix"
+	# Nested scripts prove shellcheck is not limited to bin/* and hooks.
+	printf '#!/usr/bin/env bash\necho nested\n' >"$T/tree/bin/darwin/nested"
+	printf '#!/bin/sh\necho nixscript\n' >"$T/tree/.config/nix/modules/nested.sh"
+	printf 'function fixture\nend\n' >"$T/tree/.config/nix/fixture.fish"
 	cat >"$T/bin/nix" <<'NIX'
 #!/usr/bin/env bash
 printf 'nix %s\n' "$*" >>"$NIX_LOG"
+if [ "${1:-}" = develop ]; then
+	shift
+	while [ $# -gt 0 ] && [ "$1" != --command ]; do shift; done
+	if [ "${1:-}" = --command ]; then
+		shift
+		exec "$@"
+	fi
+fi
 exit 0
 NIX
 	chmod +x "$T/bin/nix"
+	for tool in fish_indent fish shellcheck ruff; do
+		cat >"$T/bin/$tool" <<'TOOL'
+#!/usr/bin/env bash
+printf '%s %s\n' "$(basename "$0")" "$*" >>"$TOOL_LOG"
+exit 0
+TOOL
+		chmod +x "$T/bin/$tool"
+	done
 	mkdir -p "$T/tree/bin/tests"
 	cat >"$T/tree/bin/docs-check" <<'DOCS'
 #!/usr/bin/env bash
@@ -50,10 +74,13 @@ echo "tests: ok"
 exit "${TESTS_RC:-0}"
 TESTS
 	chmod +x "$T/tree/bin/docs-check" "$T/tree/bin/tests/run"
+	: >"$T/log/check"
+	: >"$T/log/nix"
+	: >"$T/log/tools"
 }
 
 run_check() {
-	out=$(PATH="$T/bin:$PATH" CHECK_LOG="$T/log/check" NIX_LOG="$T/log/nix" \
+	out=$(PATH="$T/bin:$PATH" CHECK_LOG="$T/log/check" NIX_LOG="$T/log/nix" TOOL_LOG="$T/log/tools" \
 		"$T/tree/bin/check" "$@" 2>&1)
 	rc=$?
 }
@@ -75,33 +102,41 @@ run_check --skip-nix
 expect_rc "--skip-nix exits 0" 0
 expect_out "--skip-nix runs docs-check" "docs-check: ok"
 expect_out "--skip-nix runs tests" "tests: ok"
-if grep -q '^nix .*shellcheck' "$T/log/nix" 2>/dev/null; then
-	ok "--skip-nix still runs shellcheck"
+if grep -q '^nix develop .* --command .*check-devshell' "$T/log/nix" 2>/dev/null; then
+	ok "--skip-nix runs the devShell helper once"
 else
-	bad "--skip-nix skipped shellcheck: $(cat "$T/log/nix" 2>/dev/null)"
+	bad "--skip-nix did not invoke check-devshell: $(cat "$T/log/nix" 2>/dev/null)"
 fi
-if grep -qE 'ruff|flake check|nix eval' "$T/log/nix" 2>/dev/null; then
-	bad "--skip-nix invoked Nix checks: $(cat "$T/log/nix" 2>/dev/null)"
+if grep -q '^fish_indent ' "$T/log/tools" 2>/dev/null &&
+	grep -q '^shellcheck ' "$T/log/tools" 2>/dev/null &&
+	grep -qF 'bin/darwin/nested' "$T/log/tools" 2>/dev/null &&
+	grep -qF '.config/nix/modules/nested.sh' "$T/log/tools" 2>/dev/null; then
+	ok "--skip-nix lints fish and all nested shell scripts"
+else
+	bad "--skip-nix missed a shell/fish check: $(cat "$T/log/tools" 2>/dev/null)"
+fi
+if grep -qE '^ruff|flake check|nix eval' "$T/log/nix" "$T/log/tools" 2>/dev/null; then
+	bad "--skip-nix invoked Nix checks: $(cat "$T/log/nix" "$T/log/tools" 2>/dev/null)"
 else
 	ok "--skip-nix skips ruff, flake checks and evals"
 fi
 
 # 3. docs-check failure aborts before tests.
 setup
-out=$(PATH="$T/bin:$PATH" CHECK_LOG="$T/log/check" NIX_LOG="$T/log/nix" \
+out=$(PATH="$T/bin:$PATH" CHECK_LOG="$T/log/check" NIX_LOG="$T/log/nix" TOOL_LOG="$T/log/tools" \
 	DOCS_RC=1 "$T/tree/bin/check" --skip-nix 2>&1)
 rc=$?
 expect_rc "docs-check failure exits 1" 1
 expect_out "docs-check failure is reported" "docs-check FAILED"
-if grep -q 'tests/run' "$T/log/check" 2>/dev/null; then
-	bad "tests ran after docs-check failed"
+if grep -q 'tests/run' "$T/log/check" 2>/dev/null || grep -q 'develop' "$T/log/nix" 2>/dev/null; then
+	bad "tests or devShell ran after docs-check failed"
 else
 	ok "tests do not run after docs-check fails"
 fi
 
 # 4. tests failure exits 1.
 setup
-out=$(PATH="$T/bin:$PATH" CHECK_LOG="$T/log/check" NIX_LOG="$T/log/nix" \
+out=$(PATH="$T/bin:$PATH" CHECK_LOG="$T/log/check" NIX_LOG="$T/log/nix" TOOL_LOG="$T/log/tools" \
 	TESTS_RC=1 "$T/tree/bin/check" --skip-nix 2>&1)
 rc=$?
 expect_rc "tests failure exits 1" 1
@@ -111,10 +146,10 @@ expect_out "tests failure is reported" "tests FAILED"
 setup
 run_check
 expect_rc "full check exits 0" 0
-if grep -q 'nix develop .* --command ruff check' "$T/log/nix" 2>/dev/null; then
+if grep -q '^ruff check ' "$T/log/tools" 2>/dev/null; then
 	ok "full check runs ruff"
 else
-	bad "full check skipped ruff: $(cat "$T/log/nix" 2>/dev/null)"
+	bad "full check skipped ruff: $(cat "$T/log/tools" 2>/dev/null)"
 fi
 if grep -q 'nix flake check --no-build --all-systems' "$T/log/nix" 2>/dev/null &&
 	grep -q 'nix flake check -L' "$T/log/nix" 2>/dev/null &&

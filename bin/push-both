@@ -1,0 +1,92 @@
+#!/usr/bin/env bash
+# push-both — check HEAD once, then push it to origin and sophrosyne.
+#
+# Pushing to two remotes normally runs the pre-push hook (and its full
+# bin/check) twice. This archives HEAD, runs bin/check on that exact tree once
+# (with --skip-nix when neither remote has seen a .config/nix change), then
+# pushes both remotes with --no-verify and verifies both remote-tracking refs
+# with rev-parse. It never force-pushes.
+#
+# Usage: bin/push-both
+set -euo pipefail
+
+root="$(cd "$(dirname "$0")/.." && pwd)"
+cd "$root"
+
+case "${1:-}" in
+"" ) ;;
+-h | --help)
+	sed -n '2,12p' "$0" | sed 's/^# \{0,1\}//'
+	exit 0
+	;;
+*)
+	echo "push-both: unknown argument: $1 (try --help)" >&2
+	exit 2
+	;;
+esac
+
+branch="$(git symbolic-ref --quiet --short HEAD)" || {
+	echo "push-both: detached HEAD — checkout a branch first" >&2
+	exit 1
+}
+sha="$(git rev-parse HEAD)"
+
+# Match the pre-push hook's split: full Nix checks when either remote has not
+# seen the branch yet or the diff touches .config/nix/, otherwise --skip-nix.
+# Any uncertainty (missing remote-tracking ref) takes the full check.
+run_nix=0
+for remote in origin sophrosyne; do
+	ref="refs/remotes/$remote/$branch"
+	if ! rsha="$(git rev-parse --verify -q "$ref" 2>/dev/null)"; then
+		run_nix=1
+		continue
+	fi
+	changed="$(git diff --name-only "$rsha" "$sha" 2>/dev/null || true)"
+	if printf '%s\n' "$changed" | grep -qE '^\.config/nix/'; then
+		run_nix=1
+	fi
+done
+
+tree="$(mktemp -d "${TMPDIR:-/tmp}/dotfiles-pushcheck.XXXXXX")" || exit 1
+trap 'rm -rf "${tree:?}"' EXIT
+git archive "$sha" | tar -x -C "$tree"
+
+if [ ! -x "$tree/bin/check" ]; then
+	echo "push-both: ${sha:0:7} has no executable bin/check — refusing to push" >&2
+	exit 1
+fi
+
+if [ "$run_nix" = 0 ]; then
+	echo "push-both: no .config/nix changes — running bin/check --skip-nix on ${sha:0:7}..."
+	if ! "$tree/bin/check" --skip-nix; then
+		echo "push-both: check FAILED — push aborted." >&2
+		exit 1
+	fi
+else
+	echo "push-both: running bin/check on ${sha:0:7}..."
+	if ! "$tree/bin/check"; then
+		echo "push-both: check FAILED — push aborted." >&2
+		exit 1
+	fi
+fi
+
+for remote in origin sophrosyne; do
+	echo "push-both: pushing $branch to $remote..."
+	if ! git push --no-verify "$remote" "$branch"; then
+		echo "push-both: push to $remote FAILED — nothing was force-pushed" >&2
+		exit 1
+	fi
+done
+
+failed=0
+for remote in origin sophrosyne; do
+	ref="refs/remotes/$remote/$branch"
+	got="$(git rev-parse --verify -q "$ref" 2>/dev/null || true)"
+	if [ "$got" = "$sha" ]; then
+		echo "push-both: $remote/$branch -> ${sha:0:7}"
+	else
+		echo "push-both: $remote/$branch is at ${got:-unknown}, expected $sha" >&2
+		failed=1
+	fi
+done
+[ "$failed" -eq 0 ] || exit 1

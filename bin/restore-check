@@ -1,0 +1,129 @@
+#!/usr/bin/env bash
+# restore-check — check the local credentials and identities that git does not track.
+#
+# README.md → Restore by hand lists what has to be recreated on a fresh machine:
+# the Secretive SSH agent/key, passage + YubiKey, gh auth + the gh-public
+# Keychain token, the agenix host identity and decrypted secrets, and
+# host-local tokens (sophrosyne's DST cluster token). This turns that checklist
+# into one runnable, fixture-testable command.
+#
+# Exit 0 when every applicable check passes; 1 when anything required is
+# missing. It never prints secret values and never modifies state.
+#
+# Usage: bin/restore-check
+#   Test overrides: RESTORE_CHECK_PLATFORM, RESTORE_CHECK_HOST,
+#   RESTORE_CHECK_AGE_IDENTITY, RESTORE_CHECK_AGENIX_DIR,
+#   RESTORE_CHECK_SECRETIVE_SOCKET, RESTORE_CHECK_DST_TOKEN.
+set -uo pipefail
+
+platform="${RESTORE_CHECK_PLATFORM:-$(uname -s)}"
+host="${RESTORE_CHECK_HOST:-$(hostname -s 2>/dev/null || hostname 2>/dev/null || true)}"
+host="${host%%.*}"
+age_identity="${RESTORE_CHECK_AGE_IDENTITY:-/etc/age/identity}"
+agenix_dir="${RESTORE_CHECK_AGENIX_DIR:-/run/agenix}"
+secretive_socket="${RESTORE_CHECK_SECRETIVE_SOCKET:-$HOME/Library/Containers/com.maxgoedjen.Secretive.SecretAgent/Data/socket.ssh}"
+dst_token="${RESTORE_CHECK_DST_TOKEN:-/var/lib/dst-server/cluster_token.txt}"
+
+pass=0
+fail=0
+warn=0
+skip=0
+ok() {
+	printf '  ok    %-26s %s\n' "$1" "$2"
+	pass=$((pass + 1))
+}
+bad() {
+	printf '  FAIL  %-26s %s\n' "$1" "$2" >&2
+	fail=$((fail + 1))
+}
+warning() {
+	printf '  warn  %-26s %s\n' "$1" "$2"
+	warn=$((warn + 1))
+}
+skipped() {
+	printf '  skip  %-26s %s\n' "$1" "$2"
+	skip=$((skip + 1))
+}
+
+# 1. The checkout itself (tracked files that should be present after bootstrap).
+if [ -f "$HOME/.config/nix/flake.nix" ] && [ -x "$HOME/.config/git/hooks/pre-commit" ]; then
+	ok "dotfiles checkout" "flake and git hooks present"
+else
+	bad "dotfiles checkout" "missing .config/nix/flake.nix or executable .config/git/hooks/pre-commit"
+fi
+
+# 2. Secretive Secure Enclave SSH agent (macOS only).
+if [ "$platform" != Darwin ]; then
+	skipped "Secretive SSH agent" "macOS only"
+elif [ ! -e "$secretive_socket" ]; then
+	bad "Secretive SSH agent" "socket not found: $secretive_socket"
+elif ! command -v ssh-add >/dev/null 2>&1; then
+	bad "Secretive SSH agent" "ssh-add is not on PATH"
+else
+	ssh_out="$(SSH_AUTH_SOCK="$secretive_socket" ssh-add -l 2>&1)"
+	ssh_rc=$?
+	if [ "$ssh_rc" -eq 0 ] && [ -n "$ssh_out" ]; then
+		ok "Secretive SSH agent" "identity available via $secretive_socket"
+	elif [ "$ssh_rc" -eq 1 ]; then
+		bad "Secretive SSH agent" "agent is reachable but has no identities loaded"
+	else
+		bad "Secretive SSH agent" "cannot talk to $secretive_socket: $ssh_out"
+	fi
+fi
+
+# 3. passage store, identities and YubiKey plugin.
+if ! command -v passage >/dev/null 2>&1; then
+	bad "passage" "passage is not on PATH"
+elif [ ! -s "$HOME/.config/passage/identities" ]; then
+	bad "passage identities" "missing or empty: $HOME/.config/passage/identities"
+elif ! command -v age-plugin-yubikey >/dev/null 2>&1; then
+	bad "passage/YubiKey" "age-plugin-yubikey is not on PATH"
+elif yk_out="$(age-plugin-yubikey --list 2>&1)"; then
+	ok "passage/YubiKey" "identities file present; YubiKey detected"
+else
+	bad "passage/YubiKey" "age-plugin-yubikey --list failed: $yk_out"
+fi
+
+# 4. GitHub CLI auth and the classic public_repo Keychain token.
+if ! command -v gh >/dev/null 2>&1; then
+	bad "gh auth" "gh is not on PATH"
+elif gh auth status >/dev/null 2>&1; then
+	ok "gh auth" "logged in"
+else
+	bad "gh auth" "not logged in (run: gh auth login)"
+fi
+if [ "$platform" != Darwin ]; then
+	skipped "gh-public Keychain token" "macOS only"
+elif ! command -v security >/dev/null 2>&1; then
+	bad "gh-public Keychain token" "security is not on PATH"
+elif security find-generic-password -s gh-public-token -a bonds >/dev/null 2>&1; then
+	ok "gh-public Keychain token" "item gh-public-token (account bonds) present"
+else
+	bad "gh-public Keychain token" "missing Keychain item gh-public-token (account bonds)"
+fi
+
+# 5. agenix host identity and decrypted secrets.
+if [ -s "$age_identity" ]; then
+	ok "agenix identity" "$age_identity present"
+else
+	bad "agenix identity" "missing or empty: $age_identity (generated on first activation)"
+fi
+if [ -d "$agenix_dir" ] && [ -n "$(find "$agenix_dir" -mindepth 1 -maxdepth 1 -print -quit 2>/dev/null)" ]; then
+	ok "agenix secrets" "decrypted secrets present under $agenix_dir"
+else
+	bad "agenix secrets" "no decrypted secrets under $agenix_dir (run nr)"
+fi
+
+# 6. Host-local tokens that are deliberately outside git.
+if [ "$host" = sophrosyne ]; then
+	if [ -s "$dst_token" ]; then
+		ok "sophrosyne DST token" "$dst_token present"
+	else
+		bad "sophrosyne DST token" "missing or empty: $dst_token"
+	fi
+else
+	skipped "sophrosyne DST token" "host is ${host:-unknown}"
+fi
+
+printf 'restore-check: %d ok, %d warning(s), %d failed, %d skipped\n' "$pass" "$warn" "$fail" "$skip"
+[ "$fail" -eq 0 ]

@@ -35,8 +35,9 @@ From any non-fish shell (agents, scripts, CI), `nr` is a shim installed on the p
 # and returns the build's exit status. The worker writes the status to
 # ~/.cache/nr/last.rc on every exit path, plus a per-run result file that
 # --wait uses so a joined session cannot return an earlier run's status; output
-# stays in ~/.cache/nr/last.log (and the tmux pane). A missing result file
-# means that run did not finish.
+# stays in ~/.cache/nr/last.log (and the tmux pane). The newest 20 result files
+# are kept, and a failed run also saves ~/.cache/nr/run.<id>.log (newest 20).
+# A missing result file means that run did not finish.
 nr --wait
 
 # A plain non-interactive `nr` still detaches and returns 0 immediately; poll

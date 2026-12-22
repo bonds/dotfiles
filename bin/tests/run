@@ -77,11 +77,22 @@ run_test nr-guard-test.sh bash "$HERE/nr-guard-test.sh"
 run_test nr-update-recover-test.sh bash "$HERE/nr-update-recover-test.sh"
 run_test hm-links-test.sh bash "$HERE/hm-links-test.sh"
 run_test check-test.sh bash "$HERE/check-test.sh"
+run_test nr-update-paths-test.sh bash "$HERE/nr-update-paths-test.sh"
+run_test bootstrap-test.sh bash "$HERE/bootstrap-test.sh"
+run_test restore-check-test.sh bash "$HERE/restore-check-test.sh"
+run_test pre-commit-test.sh bash "$HERE/pre-commit-test.sh"
+run_test push-both-test.sh bash "$HERE/push-both-test.sh"
 
 if have fish; then
 	run_test nr-wrapper-test.sh bash "$HERE/nr-wrapper-test.sh"
 else
 	skip_test nr-wrapper-test.sh "fish not on PATH"
+fi
+
+if have jq && have nix; then
+	run_test nr-pins-tests.sh bash "$ROOT/.config/nix/nr-pins-tests.sh"
+else
+	skip_test nr-pins-tests.sh "jq or nix not on PATH"
 fi
 
 if have python3; then
@@ -100,12 +111,14 @@ if have bun; then
 	run_test composer-prediction-test.mjs bun "$HERE/composer-prediction-test.mjs"
 	run_test auto-compact-test.mjs bun "$HERE/auto-compact-test.mjs"
 	run_test agent-model-test.mjs bun "$HERE/agent-model-test.mjs"
+	run_test extensions-test.ts bun "$ROOT/.config/nix/pkgs/pi/extensions/tests/extensions-test.ts"
 else
 	skip_test cache-test.mjs "bun not on PATH"
 	skip_test hint-test.mjs "bun not on PATH"
 	skip_test composer-prediction-test.mjs "bun not on PATH"
 	skip_test auto-compact-test.mjs "bun not on PATH"
 	skip_test agent-model-test.mjs "bun not on PATH"
+	skip_test extensions-test.ts "bun not on PATH"
 fi
 
 # The MCP and known-item suites build their own fixtures too (the curated

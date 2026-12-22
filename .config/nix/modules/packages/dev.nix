@@ -13,6 +13,7 @@
       atuin # synced shell history database
       deadnix # find dead Nix code (unused lets, args, etc.)
       gh # GitHub CLI
+      gitleaks # staged secret scan in the git pre-commit hook (avoids nix develop per commit)
       helix # modal text editor (vim-like)
       nil # Nix language server
       ripgrep # fast grep for searching code

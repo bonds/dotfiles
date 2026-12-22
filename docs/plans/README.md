@@ -50,6 +50,7 @@ This is deliberately *not* the same as:
   ingest from the native harness stores, summaries, principles with evidence
   anchors, and the Osaurus Working Folder split. Phase 0 (a proxy) was built and
   then superseded once the stores turned out to hold the same data; phases 1, 3,
-  3.5, 4 and 5 are complete, phase 2 is parked and phase 6 deferred. **§5's
-  "wire truth may be wanted later" is now being tested:
-  see [2026-12-05](2026-12-05-wire-tee-proxy.md).**
+  3.5, 4 and 5 are complete. Complete, with phase 2 parked until the archive
+  crosses 2 GB / 100k messages and phase 6 deferred until a promoted principle
+  needs an A/B eval. **§5's "wire truth may be wanted later" is now being
+  tested: see [2026-12-05](2026-12-05-wire-tee-proxy.md).**
