@@ -139,15 +139,20 @@ run_test mylocation-test.sh bash "$HERE/mylocation-test.sh"
 run_test wifi-qrcode-test.sh bash "$HERE/wifi-qrcode-test.sh"
 run_test wol-test.sh bash "$HERE/wol-test.sh"
 run_test youtube-test.sh bash "$HERE/youtube-test.sh"
+run_test athome-test.sh bash "$HERE/athome-test.sh"
+run_test def-test.sh bash "$HERE/def-test.sh"
+run_test bench-test.sh bash "$HERE/bench-test.sh"
 
 if have fish; then
 	run_test nr-wrapper-test.sh bash "$HERE/nr-wrapper-test.sh"
 	run_test repo2txt-test.sh bash "$HERE/repo2txt-test.sh"
 	run_test metanoia-proxy-test.sh bash "$HERE/metanoia-proxy-test.sh"
+	run_test fish-functions-test.sh bash "$HERE/fish-functions-test.sh"
 else
 	skip_test nr-wrapper-test.sh "fish not on PATH"
 	skip_test repo2txt-test.sh "fish not on PATH"
 	skip_test metanoia-proxy-test.sh "fish not on PATH"
+	skip_test fish-functions-test.sh "fish not on PATH"
 fi
 
 if have jq && have nix; then
