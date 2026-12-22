@@ -2,6 +2,7 @@
 
 ### Shell
 - `.zshrc` — minimal zsh entry point (sources nix, execs fish)
+- `.config/nix/modules/home/bash-profile.sh` — login-shell PATH repair for macOS (restores Nix profile precedence after `path_helper`); linked to `~/.bash_profile` and `~/.profile` on Darwin
 - `.config/fish/config.fish` — entry point, delegates to `conf.d/`
 - `.config/fish/conf.d/` — organized fish config split by concern:
   - `00-paths.fish` — env vars, PATH

@@ -70,6 +70,14 @@ in {
       [ -r "$HOME/.config/bash/completions/mem.bash" ] && . "$HOME/.config/bash/completions/mem.bash"
     '';
   };
+  # macOS login shells source /etc/profile, whose path_helper reorders PATH
+  # ahead of the Nix profile directories; both bash and sh read these files.
+  home.file.".bash_profile" = lib.mkIf pkgs.stdenv.hostPlatform.isDarwin {
+    source = ./bash-profile.sh;
+  };
+  home.file.".profile" = lib.mkIf pkgs.stdenv.hostPlatform.isDarwin {
+    source = ./bash-profile.sh;
+  };
 
   programs.what-changed = {
     enable = true;
