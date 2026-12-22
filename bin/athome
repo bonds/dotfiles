@@ -2,8 +2,13 @@
 
 homemac="6c:ae:f6:30:43:12"
 
-gwip4=$(route -n get default | grep gateway | awk '{print $2}')
-gwmac=$(arp -a | grep \($gwip4\) | awk '{print $4}')
+gwip4=$(route -n get default 2>/dev/null | grep gateway | awk '{print $2}')
+gwmac=""
+if [ -n "$gwip4" ]; then
+  # Fixed-string match: the dots in an IPv4 address are literal, and the
+  # parentheses are part of arp's output, not a regex group.
+  gwmac=$(arp -a 2>/dev/null | grep -F "($gwip4)" | awk '{print $4; exit}')
+fi
 
 if [ "$gwmac" = "$homemac" ]; then
   echo "you are at home"

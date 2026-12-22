@@ -9,12 +9,12 @@
 # which is a worse UX
 
 # see also: https://stackoverflow.com/questions/7072208/how-do-i-create-a-macintosh-finder-alias-from-the-command-line
-function makealias --argument-names aliasdir apppath appname
-    set app (basename $apppath .app)
+function makealias --argument-names aliasdir apppath
+    set -l app (basename $apppath .app)
     osascript -e " \
         tell application \"Finder\" \
         to make new alias \
-        at (POSIX file \"$aliasesdir\") \
+        at (POSIX file \"$aliasdir\") \
         to (POSIX file \"$apppath\")" \
         -e "set name of result to \"$app\""
 end
@@ -48,7 +48,7 @@ for link in (find $linksdir -maxdepth 1 -name '*.app')
     if not test -e "$aliaspath"
         echo creating alias for $appname
         makealias "$aliasesdir" "$apppath"
-    else if test $apppath != (realpath $(readalias $aliaspath))
+    else if test "$apppath" != (realpath (readalias "$aliaspath") 2>/dev/null)
         echo updating alias for $appname
         rm "$aliaspath"
         sleep 1 # wait or we'll get an alias called '$appname alias'

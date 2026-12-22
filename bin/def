@@ -18,16 +18,21 @@ end
 set word (string lower -- $argv[1])
 
 set scrabble_file ~/.local/share/scrabble-words.txt
-if not test -f "$scrabble_file"
+if not test -s "$scrabble_file"
     mkdir -p (dirname "$scrabble_file")
     echo -n "caching Scrabble word list..." >&2
-    curl -sL --connect-timeout 10 \
-        "https://raw.githubusercontent.com/redbo/scrabble/master/dictionary.txt" \
-        >"$scrabble_file" 2>/dev/null
-    echo " done" >&2
+    set -l url "https://raw.githubusercontent.com/redbo/scrabble/master/dictionary.txt"
+    set -l tmp (mktemp)
+    if curl -sL --connect-timeout 10 "$url" >"$tmp" 2>/dev/null; and test -s "$tmp"
+        mv "$tmp" "$scrabble_file"
+        echo " done" >&2
+    else
+        rm -f "$tmp"
+        echo " failed" >&2
+    end
 end
 
-if grep -qix "$word" "$scrabble_file" 2>/dev/null
+if test -s "$scrabble_file"; and grep -qixF -- "$word" "$scrabble_file" 2>/dev/null
     set scrabble "✅ valid Scrabble word"
 else
     set scrabble "❌ not a Scrabble word"
