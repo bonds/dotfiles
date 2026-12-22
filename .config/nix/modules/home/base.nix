@@ -10,6 +10,12 @@
   nrShim = pkgs.writeShellScriptBin "nr" ''
     exec ${pkgs.fish}/bin/fish -c 'nr $argv' -- "$@"
   '';
+
+  # `mem` lives in ~/bin, which agent tool shells do not get either; AGENTS.md
+  # and the harness prompts tell agents to run it directly.
+  memShim = pkgs.writeShellScriptBin "mem" ''
+    exec "$HOME/bin/mem" "$@"
+  '';
 in {
   home.stateVersion = "26.05";
 
@@ -46,7 +52,7 @@ in {
   # hash table` when a server repeats a cert in its TLS chain (seen on
   # ggr.com). ~/.nix-profile/bin precedes /usr/bin in PATH, so the nixpkgs
   # curl (OpenSSL) shadows it. Linux curl is fine — no override there.
-  home.packages = [nrShim] ++ lib.optional pkgs.stdenv.hostPlatform.isDarwin pkgs.curl;
+  home.packages = [nrShim memShim] ++ lib.optional pkgs.stdenv.hostPlatform.isDarwin pkgs.curl;
 
   # fish loads ~/.config/fish/completions/mem.fish by itself; bash needs one
   # line. Linux runs Home Manager's bash 5, which takes programs.bash. On
