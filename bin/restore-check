@@ -103,7 +103,8 @@ if [ -s "$age_identity" ]; then
 else
 	bad "agenix identity" "missing or empty: $age_identity (generated on first activation)"
 fi
-if [ -d "$agenix_dir" ] && [ -n "$(find "$agenix_dir" -mindepth 1 -maxdepth 1 -print -quit 2>/dev/null)" ]; then
+# macOS mounts /run/agenix as a symlink to /run/agenix.d/<n>, so follow it.
+if [ -d "$agenix_dir" ] && [ -n "$(find -L "$agenix_dir" -mindepth 1 -maxdepth 1 -print -quit 2>/dev/null)" ]; then
 	ok "agenix secrets" "decrypted secrets present under $agenix_dir"
 else
 	bad "agenix secrets" "no decrypted secrets under $agenix_dir (run nr)"

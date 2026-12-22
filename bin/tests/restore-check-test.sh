@@ -24,7 +24,7 @@ expect_out() {
 }
 
 setup() {
-	rm -rf "${T:?}/home" "${T:?}/age" "${T:?}/agenix" "${T:?}/bin"
+	rm -rf "${T:?}/home" "${T:?}/age" "${T:?}/agenix" "${T:?}/agenix.d1" "${T:?}/bin"
 	mkdir -p "$T/home/.config/nix" "$T/home/.config/git/hooks" \
 		"$T/home/.config/passage" "$T/age" "$T/agenix" "$T/bin"
 	printf 'flake\n' >"$T/home/.config/nix/flake.nix"
@@ -157,6 +157,14 @@ rm "$T/dst-token"
 run_check Linux sophrosyne
 expect_rc "missing DST token fails" 1
 expect_out "DST token failure is reported" "missing or empty: $T/dst-token"
+
+# 12. macOS mounts /run/agenix as a symlink to a versioned directory.
+setup
+mv "$T/agenix" "$T/agenix.d1"
+ln -s "$T/agenix.d1" "$T/agenix"
+run_check Darwin accismus
+expect_rc "symlinked agenix mount passes" 0
+expect_out "symlinked agenix mount is read" "decrypted secrets present"
 
 printf '\n%d passed, %d failed\n' "$pass" "$fail"
 [ "$fail" -eq 0 ]
