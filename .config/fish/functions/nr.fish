@@ -1,4 +1,19 @@
 function nr
+    # Wrapper around __nr_run: handles `--wait`, the non-interactive tmux
+    # detach, and records the build's exit status in ~/.cache/nr/last.rc on
+    # every exit path. The tmux worker runs this function with TMUX set, so the
+    # status file is written by the run that actually builds.
+    set -l _nr_wait no
+    set -l _nr_args
+    for _nr_arg in $argv
+        if test "$_nr_arg" = --wait
+            set _nr_wait yes
+        else
+            set -a _nr_args $_nr_arg
+        end
+    end
+    command mkdir -p $HOME/.cache/nr
+    set -l _nr_rc_file $HOME/.cache/nr/last.rc
     # Run in the foreground when invoked interactively (output streams live
     # to the terminal). When invoked non-interactively (agents, scripts,
     # cron), re-exec inside a named tmux session so the full build output
@@ -9,22 +24,63 @@ function nr
         # "started" made a retried run look like it had done the work when it had
         # done nothing at all — the worst possible answer after an interruption.
         if tmux has-session -t nr-build 2>/dev/null
-            echo "nr: a run is already in the 'nr-build' session — not starting another" >&2
-            echo "nr: peek with:    tmux capture-pane -e -t nr-build -p | tail -30" >&2
-            echo "nr: if that session is a leftover: tmux kill-session -t nr-build" >&2
-            return 1
+            if test "$_nr_wait" = no
+                echo "nr: a run is already in the 'nr-build' session — not starting another" >&2
+                echo "nr: peek with:    tmux capture-pane -e -t nr-build -p | tail -30" >&2
+                echo "nr: if that session is a leftover: tmux kill-session -t nr-build" >&2
+                return 1
+            end
+            echo "nr: waiting for the existing 'nr-build' session" >&2
+        else
+            # Pass the arguments through a NUL-separated file: the tmux command
+            # stays a constant shell string, so spaces, quotes and an empty
+            # argv survive without nesting another layer of shell quoting.
+            if test (count $_nr_args) -gt 0
+                printf '%s\0' $_nr_args >$HOME/.cache/nr/args
+            else
+                printf '' >$HOME/.cache/nr/args
+            end
+            # Drop the previous result so --wait can tell a missing status (the
+            # worker never ran) from a stale one.
+            command rm -f $_nr_rc_file
+            set -l _nr_worker "fish -c 'nr (string split0 < ~/.cache/nr/args)'"
+            if not tmux new-session -d -s nr-build "$_nr_worker"
+                echo "nr: could not start the tmux session 'nr-build'" >&2
+                return 1
+            end
+            if test "$_nr_wait" = no
+                echo "nr: started in tmux session 'nr-build'"
+                echo "nr: attach with:  tmux attach -t nr-build"
+                echo "nr: peek with:    tmux capture-pane -e -t nr-build -p | tail -30"
+                echo "nr: result file:  $_nr_rc_file"
+                return 0
+            end
+            echo "nr: waiting for tmux session 'nr-build'"
         end
-        set -l _nr_cmd "nr $argv"
-        if not tmux new-session -d -s nr-build "fish -c '$_nr_cmd'"
-            echo "nr: could not start the tmux session 'nr-build'" >&2
-            return 1
+        if test "$_nr_wait" = yes
+            while tmux has-session -t nr-build 2>/dev/null
+                sleep 1
+            end
+            if not test -f $_nr_rc_file
+                echo "nr: tmux session 'nr-build' ended without writing $_nr_rc_file — the run did not start" >&2
+                return 1
+            end
+            set -l _nr_rc (string trim < $_nr_rc_file)
+            if not string match -qr '^[0-9]+$' -- "$_nr_rc"
+                echo "nr: invalid exit status in $_nr_rc_file: '$_nr_rc'" >&2
+                return 1
+            end
+            return $_nr_rc
         end
-        echo "nr: started in tmux session 'nr-build'"
-        echo "nr: attach with:  tmux attach -t nr-build"
-        echo "nr: peek with:    tmux capture-pane -e -t nr-build -p | tail -30"
         return 0
     end
-    command mkdir -p $HOME/.cache/nr
+    __nr_run $_nr_args
+    set -l _nr_status $status
+    printf '%s\n' $_nr_status >$_nr_rc_file
+    return $_nr_status
+end
+
+function __nr_run
     # Resolve the dotfiles git dir by existence, the same way the `config` alias
     # in 10-aliases.fish does. `nr` must NOT go through that alias: an alias is
     # fixed when the shell starts, so a session older than a layout change keeps

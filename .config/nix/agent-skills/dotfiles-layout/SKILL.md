@@ -98,10 +98,10 @@ automatic:
   reset --hard main`.
 - **`nr` from a non-interactive shell detaches** into tmux session `nr-build` and
   returns immediately, so its exit code is the *launcher's*, not the build's:
-  `exit=0` proves nothing. Poll `tmux has-session -t nr-build` (gone = finished)
-  and read the result off the apply checkout (`git log -1 main`, the
-  `~/DECISIONS.md` symlink target), or use `fish -i -c nr` when you need to wait
-  for the status.
+  `exit=0` proves nothing. Use `nr --wait` to wait for the session and return the
+  build's status; the worker writes `~/.cache/nr/last.rc` on every exit path, so
+  a plain detach leaves the result there once the session ends. `fish -i -c nr`
+  also waits and runs in the foreground.
 - **a change to `nr` itself is applied by the run *after* it** — `fish` sources
   `conf.d/` (where the `nr` function lives) before `nr` applies `main`, so the
   code that runs is the old one. Re-run to exercise the edit.

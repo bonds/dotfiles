@@ -79,10 +79,49 @@ Two remotes: `origin` (GitHub) and `sophrosyne` (a bare repo on the server whose
 `post-receive` hook checks out the work tree). Never force-push: on sophrosyne
 that hook would destroy uncommitted work with no recovery.
 
+## Bootstrap
+
+Reconstructing a machine's checkout from GitHub (the bare repo and its config
+are not stored anywhere else). Nix must already be installed; on a brand-new
+NixOS or nix-darwin host the first activation still uses
+`nixos-rebuild switch --flake ~/.config/nix#<host>` or
+`nix run nix-darwin -- switch --flake ~/.config/nix#accismus`, because `nr`
+wraps `nh` from the profile.
+
+**accismus (nested bare repo + edit worktree):**
+
+```bash
+git clone --bare git@github.com:bonds/dotfiles.git ~/.local/share/dotfiles/bare
+GD="$HOME/.local/share/dotfiles/bare"
+git --git-dir="$GD" config core.hooksPath "$HOME/.config/git/hooks"
+git --git-dir="$GD" config status.showUntrackedFiles no
+git --git-dir="$GD" remote add sophrosyne scott@home.ggr.com:~/.local/share/dotfiles
+git --git-dir="$GD" worktree add "$HOME/.local/share/dotfiles/worktree" main
+git --git-dir="$GD" --work-tree="$HOME" checkout main -- :/
+```
+
+Then `nr` (or `nr --wait` from a script) builds and switches. The hooks
+(`pre-commit`, `pre-push`) live in the tracked `.config/git/hooks/`, so they
+arrive with the checkout.
+
+**sophrosyne (flat bare repo with `post-receive` checkout):**
+
+```bash
+git clone --bare git@github.com:bonds/dotfiles.git ~/.local/share/dotfiles
+git --git-dir="$HOME/.local/share/dotfiles" config core.hooksPath "$HOME/.config/git/hooks"
+git --git-dir="$HOME/.local/share/dotfiles" config status.showUntrackedFiles no
+git --git-dir="$HOME/.local/share/dotfiles" --work-tree="$HOME" checkout -f main
+```
+
+The checkout brings `.config/git/hooks/post-receive`, which checks out `main`
+into `$HOME` on every push from accismus. Metanoia keeps the same flat shape at
+`~/.config/dotfiles`.
+
 ## The flake
 
 ```fish
 nr                  # build and switch this machine
+nr --wait           # non-interactive: wait for the tmux build, return its status
 nh darwin build     # build-verify only, without activating
 ```
 
@@ -90,6 +129,9 @@ nh darwin build     # build-verify only, without activating
 exist in bash. `nh` is the nix helper it wraps; `nh darwin build` is the
 build-without-activating form for iterating. Who may run the switch is policy,
 owned by `AGENTS.md`: agents run `nr` themselves; Osaurus asks Scott.
+Non-interactive runs detach into tmux session `nr-build` and record their exit
+status in `~/.cache/nr/last.rc`; `nr --wait` waits for the session and returns
+that status.
 
 `nix flake check` runs six checks:
 

@@ -75,6 +75,7 @@ run_test ingest-test.sh bash "$HERE/ingest-test.sh"
 run_test docs-check-test.sh bash "$HERE/docs-check-test.sh"
 run_test nr-guard-test.sh bash "$HERE/nr-guard-test.sh"
 run_test nr-update-recover-test.sh bash "$HERE/nr-update-recover-test.sh"
+run_test hm-links-test.sh bash "$HERE/hm-links-test.sh"
 
 if have python3; then
 	run_test doctor-test.sh bash "$HERE/doctor-test.sh"
@@ -89,9 +90,15 @@ fi
 if have bun; then
 	run_test cache-test.mjs bun "$HERE/cache-test.mjs"
 	run_test hint-test.mjs bun "$HERE/hint-test.mjs"
+	run_test composer-prediction-test.mjs bun "$HERE/composer-prediction-test.mjs"
+	run_test auto-compact-test.mjs bun "$HERE/auto-compact-test.mjs"
+	run_test agent-model-test.mjs bun "$HERE/agent-model-test.mjs"
 else
 	skip_test cache-test.mjs "bun not on PATH"
 	skip_test hint-test.mjs "bun not on PATH"
+	skip_test composer-prediction-test.mjs "bun not on PATH"
+	skip_test auto-compact-test.mjs "bun not on PATH"
+	skip_test agent-model-test.mjs "bun not on PATH"
 fi
 
 # The MCP and known-item suites build their own fixtures too (the curated
