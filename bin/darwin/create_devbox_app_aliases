@@ -10,7 +10,7 @@
 
 # see also: https://stackoverflow.com/questions/7072208/how-do-i-create-a-macintosh-finder-alias-from-the-command-line
 function makealias --argument-names aliasdir apppath
-    set -l app (basename $apppath .app)
+    set -l app (basename "$apppath" .app)
     osascript -e " \
         tell application \"Finder\" \
         to make new alias \
@@ -33,17 +33,26 @@ function readalias --argument-names aliaspath
         -e "return posix path of (toPath)"
 end
 
-set linksdir "$(devbox global path)/.devbox/nix/profile/default/Applications"
+set devbox_path (devbox global path 2>/dev/null)
+if test -z "$devbox_path"
+    echo "create_devbox_app_aliases: devbox global path failed" >&2
+    exit 1
+end
+set linksdir "$devbox_path/.devbox/nix/profile/default/Applications"
+if not test -d "$linksdir"
+    echo "create_devbox_app_aliases: $linksdir not found" >&2
+    exit 1
+end
 set aliasesdir "$HOME/Applications/installed via DevBox"
 
 set apps ""
 mkdir -p "$aliasesdir"
-for link in (find $linksdir -maxdepth 1 -name '*.app')
+for link in (find "$linksdir" -maxdepth 1 -name '*.app')
     set apppath (realpath "$link")
-    set appname (basename $apppath)
-    set apps $apps (string lower $appname)
+    set appname (basename "$apppath")
+    set apps $apps (string lower "$appname")
     # echo apps: $apps
-    set aliaspath "$aliasesdir/$(basename $appname .app)"
+    set aliaspath "$aliasesdir/$(basename "$appname" .app)"
     # echo $aliaspath
     if not test -e "$aliaspath"
         echo creating alias for $appname
@@ -61,7 +70,7 @@ end
 
 for alias in (/bin/ls "$aliasesdir")
     # echo $alias
-    if not contains (string lower $alias.app) $apps
+    if not contains (string lower "$alias.app") $apps
         echo removing "$aliasesdir/$alias"
         rm "$aliasesdir/$alias"
     end

@@ -14,8 +14,14 @@ cd "$root"
 echo "check: fish syntax and formatting..."
 fish_files=()
 while IFS= read -r f; do
-	fish_files+=("$f")
-done < <(find . -type f -name '*.fish' -not -path './.git/*' | sort)
+	if [[ "$f" == *.fish ]] || head -n 1 "$f" 2>/dev/null | grep -q '^#!.*fish'; then
+		fish_files+=("$f")
+	fi
+done < <(find . -type f \
+	-not -path './.git/*' \
+	-not -path './.ruff_cache/*' \
+	-not -path './.mypy_cache/*' \
+	-not -path '*/__pycache__/*' | sort)
 if [ "${#fish_files[@]}" -gt 0 ]; then
 	if ! fish_indent --check "${fish_files[@]}"; then
 		echo "check: fish_indent FAILED — run: fish_indent -w <file>" >&2

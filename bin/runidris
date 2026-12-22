@@ -5,24 +5,33 @@
 # the SHA hash of the idris source and looking for it before
 # compiling
 
+if [ $# -lt 1 ]; then
+    echo "usage: runidris <file> [args...]" >&2
+    exit 2
+fi
+if [ ! -f "$1" ]; then
+    echo "runidris: $1: not found" >&2
+    exit 1
+fi
+
 RUNIDRIS_DIR="${TEMP:-/tmp}/runidris"
-if [ ! -d $RUNIDRIS_DIR ]; then
-    mkdir $RUNIDRIS_DIR
-    chmod 700 $RUNIDRIS_DIR
+if [ ! -d "$RUNIDRIS_DIR" ]; then
+    mkdir -p "$RUNIDRIS_DIR"
+    chmod 700 "$RUNIDRIS_DIR"
 fi
 
 OS=`uname -s`
 case $OS in
-    OpenBSD ) TEMP_NAME="runidris-`sha1 -q $1`" ;;
-     Darwin ) TEMP_NAME="runidris-`shasum $1 | awk '{print \$1}'`" ;;
-          * ) TEMP_NAME="runidris-`sha1sum $1 | cut -c1-40`" ;;
+    OpenBSD ) TEMP_NAME="runidris-`sha1 -q "$1"`" ;;
+     Darwin ) TEMP_NAME="runidris-`shasum "$1" | awk '{print \$1}'`" ;;
+          * ) TEMP_NAME="runidris-`sha1sum "$1" | cut -c1-40`" ;;
 esac
 
 source="$RUNIDRIS_DIR/$TEMP_NAME"
 exec="$TEMP_NAME.runme"
 
 # remove the shebang line so there's only Idris code
-grep -v runidris "$1" > "$source"
+sed '1{/^#!/d;}' "$1" > "$source"
 # if there's no cached exec, compile the source code
         # --codegen refc \
 if [ ! -e "$RUNIDRIS_DIR/$exec" ]; then
@@ -31,8 +40,7 @@ if [ ! -e "$RUNIDRIS_DIR/$exec" ]; then
         --source-dir   "$RUNIDRIS_DIR" \
         --build-dir    "$RUNIDRIS_DIR" \
         --output-dir   "$RUNIDRIS_DIR" \
-        --output       "$exec"
-    if [ $? -gt 0 ]; then exit; fi
+        --output       "$exec" || exit $?
 fi
 
 if [ -x "$RUNIDRIS_DIR/$exec" ]; then
@@ -41,4 +49,7 @@ if [ -x "$RUNIDRIS_DIR/$exec" ]; then
 
     # run the compiled exec
     "$RUNIDRIS_DIR/$exec" "$@"
+else
+    echo "runidris: compilation did not produce $RUNIDRIS_DIR/$exec" >&2
+    exit 1
 fi

@@ -4,12 +4,14 @@
 osascript -e 'tell application "System Preferences" to quit'
 
 sudo -v
-while true; sudo -n true; sleep 60; kill -0 "$$" or exit; end 2>/dev/null &
+# Keep the sudo timestamp alive in the background while the script runs. Use
+# an external sh loop: fish 4.9 waits for background compound commands.
+sh -c 'while kill -0 "$1" 2>/dev/null; do sudo -n true; sleep 60; done' sh "$fish_pid" >/dev/null 2>&1 &
 
 # Dock
 defaults write com.apple.dock autohide -bool true
 defaults write com.apple.dock show-recents -bool false
-defaults write com.apple.dock mineffect -string "scale"
+defaults write com.apple.dock mineffect -string scale
 defaults write com.apple.dock tilesize -int 36
 
 # Finder
@@ -29,11 +31,11 @@ defaults write NSGlobalDomain KeyRepeat -int 2
 
 # Screenshots — PNG to desktop
 defaults write com.apple.screencapture location -string "~/Desktop"
-defaults write com.apple.screencapture type -string "png"
+defaults write com.apple.screencapture type -string png
 
 # Disable press-and-hold for accented chars (enables key repeat)
 defaults write NSGlobalDomain ApplePressAndHoldEnabled -bool false
 
-for app in "Dock" "Finder" "SystemUIServer"
+for app in Dock Finder SystemUIServer
     killall "$app" 2>/dev/null
 end

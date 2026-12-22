@@ -2,24 +2,38 @@
 
 set cache ~/.cache/packages
 
-if not test -f $cache
-
-    /usr/local/bin/sqlite3 /usr/local/share/sqlports \
-        " \
+if not test -s "$cache"
+    mkdir -p (dirname "$cache")
+    set -l tmp (mktemp)
+    if /usr/local/bin/sqlite3 /usr/local/share/sqlports \
+            " \
     SELECT DISTINCT pkgname || ': ' || comment AS result \
     FROM ports ORDER BY 1
-    " >$cache
-
+    " >"$tmp"; and test -s "$tmp"
+        mv "$tmp" "$cache"
+    else
+        rm -f "$tmp"
+    end
 end
 
-# if test -z "$argv"
-#     set search ".*: "
-# else
-#     set search (string join "|" $argv)
-# end
-
-for term in $argv
-    set filter "$filter | rg $term --color=always --ignore-case"
+if not test -s "$cache"
+    echo "packages: could not build the package cache" >&2
+    exit 1
 end
 
-eval "cat $cache $filter"
+function filter_packages
+    set -l cache $argv[1]
+    set -l terms $argv[2..-1]
+    if test (count $terms) -eq 0
+        cat $cache
+        return
+    end
+    set -l term $terms[1]
+    if test (count $terms) -gt 1
+        filter_packages $cache $terms[2..-1] | rg --color=always --ignore-case -- $term
+    else
+        cat $cache | rg --color=always --ignore-case -- $term
+    end
+end
+
+filter_packages $cache $argv
