@@ -42,6 +42,12 @@ pre-push hook ran the full gate twice (once per remote).
   `nice -n 19` only. `taskpolicy -b -d throttle` slowed whole-system Nix evals
   ~5x (`nr-pins check` 232s vs 48s); keep taskpolicy for the background
   `bin/check`, not the update phase.
+- `nr-pins check` caches "still builds" probe verdicts in
+  `~/.cache/nr/pins-check.json` keyed by branch head rev + flake.nix/lock
+  fingerprint with a 24h TTL (`NR_PINS_CACHE_TTL`). Repeated updates with
+  unchanged heads skip the ~65s whole-system probes (~2s instead); only
+  "still builds" is cached so a stale entry can never drop a pin. Cleared pins
+  and failed probes are not cached.
 - `bin/check` evaluates the three hosts in parallel. A no-diff update whose
   `HEAD` and current system match `~/.cache/nr/last-built` skips the build and
   switch.

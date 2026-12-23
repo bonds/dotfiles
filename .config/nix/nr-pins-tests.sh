@@ -12,6 +12,19 @@ STUB="$HERE/nr-pins-probe-stub"
 T="$(mktemp -d "${TMPDIR:-/tmp}/nr-pins-tests.XXXXXX")" || exit 1
 WT="$T/wt"
 trap 'rm -rf "$T"' EXIT
+# Keep the probe cache out of the real ~/.cache/nr and give `check` a stable
+# fake branch head so tests never touch the network.
+cat > "$T/head-stub" <<'SH'
+#!/usr/bin/env bash
+if [ -n "${NR_PINS_HEAD_REV:-}" ]; then
+    printf '%s\n' "$NR_PINS_HEAD_REV"
+else
+    printf 'head-%s\n' "${1##*/}"
+fi
+SH
+chmod +x "$T/head-stub"
+export NR_PINS_CACHE="$T/pins-cache.json"
+export NR_PINS_HEAD_STUB="$T/head-stub"
 # Derive the fixture's nixpkgs channel from the live registry base, so a
 # channel upgrade updates this suite with the tree instead of leaving stale
 # nixos-26.05 assertions behind.
@@ -53,6 +66,7 @@ follows_unresolved() { # → every follows target in $T/flake.nix not declared a
 
 setup() {
     mkdir -p "$T"
+    rm -f "$T/pins-cache.json"
     cat > "$T/flake.lock" <<JSON
 {
   "nodes": {
@@ -246,6 +260,67 @@ check_rc 2 $? "check drops only the genuinely-cleared pin"
 [ "$(jq -r '.pins | map(.input) | join(",")' "$T/flake-pins.json")" = "nixpkgs-unstable" ] \
     && ok "ANSI escapes did not hide the drv list" \
     || bad "escapes hid the list: $(jq -c '.pins|map(.input)' "$T/flake-pins.json")"
+
+printf '\n== check: a repeated run at the same branch head reuses the cached verdict ==\n'
+setup
+: > "$T/calls1"
+NR_PINS_STUB_ATTR_OUT="$T/calls1" run "thrift anyio" - check > "$T/cache1.out" 2>&1
+check_rc 1 $? "first check keeps both pins"
+[ "$(wc -l < "$T/calls1" | tr -d ' ')" -eq 2 ] \
+    && ok "first check probed both pins" || bad "first check ran $(wc -l < "$T/calls1") probe(s)"
+[ -s "$T/pins-cache.json" ] && ok "still-building verdicts were cached" || bad "no cache file written"
+: > "$T/calls2"
+NR_PINS_STUB_ATTR_OUT="$T/calls2" run "thrift anyio" - check > "$T/cache2.out" 2>&1
+check_rc 1 $? "second check keeps both pins"
+[ ! -s "$T/calls2" ] && ok "second check ran no probes" \
+    || bad "second check ran $(wc -l < "$T/calls2") probe(s)"
+grep -q 'reusing cached probe' "$T/cache2.out" && ok "says it reused the cache" \
+    || bad "no cache reuse message: $(tail -2 "$T/cache2.out" | tr '\n' ' ')"
+
+printf '\n== check: a moved branch head invalidates the cache ==\n'
+setup
+NR_PINS_STUB_ATTR_OUT="$T/head1" run "thrift anyio" - check > /dev/null 2>&1
+: > "$T/head2"
+NR_PINS_HEAD_REV=newhead NR_PINS_STUB_ATTR_OUT="$T/head2" run "thrift anyio" - check > /dev/null 2>&1
+[ "$(wc -l < "$T/head2" | tr -d ' ')" -eq 2 ] \
+    && ok "new branch head re-probed both pins" \
+    || bad "new branch head ran $(wc -l < "$T/head2") probe(s)"
+
+printf '\n== check: an expired cache entry re-probes ==\n'
+setup
+NR_PINS_NOW=1000000 NR_PINS_STUB_ATTR_OUT="$T/ttl1" run "thrift anyio" - check > /dev/null 2>&1
+: > "$T/ttl2"
+NR_PINS_NOW=2000000 NR_PINS_STUB_ATTR_OUT="$T/ttl2" run "thrift anyio" - check > /dev/null 2>&1
+[ "$(wc -l < "$T/ttl2" | tr -d ' ')" -eq 2 ] \
+    && ok "expired cache entry re-probed both pins" \
+    || bad "expired entry ran $(wc -l < "$T/ttl2") probe(s)"
+
+printf '\n== check: a flake change invalidates the cache ==\n'
+setup
+run "thrift anyio" - check > /dev/null 2>&1
+printf '\n# local eval change\n' >> "$T/flake.nix"
+: > "$T/fp2"
+NR_PINS_STUB_ATTR_OUT="$T/fp2" run "thrift anyio" - check > /dev/null 2>&1
+[ "$(wc -l < "$T/fp2" | tr -d ' ')" -eq 2 ] \
+    && ok "changed flake.nix re-probed both pins" \
+    || bad "changed flake ran $(wc -l < "$T/fp2") probe(s)"
+
+printf '\n== check: only "still builds" verdicts are cached ==\n'
+setup
+NR_PINS_STUB_ATTR_OUT="$T/clear-calls" run "" - check > /dev/null 2>&1
+check_rc 2 $? "cleared check drops both pins"
+if [ -f "$T/pins-cache.json" ] && [ "$(jq '.entries | length' "$T/pins-cache.json")" -gt 0 ]; then
+    bad "cached a cleared verdict"
+else
+    ok "cleared verdicts are never cached"
+fi
+setup
+run_fail check > /dev/null 2>&1
+if [ -f "$T/pins-cache.json" ] && [ "$(jq '.entries | length' "$T/pins-cache.json")" -gt 0 ]; then
+    bad "cached a failed probe"
+else
+    ok "failed probes are never cached"
+fi
 
 printf '\n== check: only one blocker cleared ==\n'
 setup

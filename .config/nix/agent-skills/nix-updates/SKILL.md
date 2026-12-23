@@ -123,6 +123,14 @@ fails the same way.
   write disjoint pin files; `nr-pins check` runs every `(input, pname)` probe
   concurrently (with `--no-write-lock-file` so probes never race on the lock).
   A missing probe result is treated as "probe failed" and keeps the pin.
+- **Pin checks are cached per branch head.** `nr-pins check` resolves each
+  pinned branch's head with `nix flake metadata --refresh` (metadata only, no
+  tarball/eval) and reuses a cached "still builds from source" verdict when the
+  head rev, `flake.nix`/`flake.lock` fingerprint and TTL (`NR_PINS_CACHE_TTL`,
+  default 24h) all match. Only "still builds" is cached, so a stale entry can
+  keep a pin longer but never drop one; cleared pins and failed probes are
+  never cached, and any head or flake change re-probes. Cache:
+  `~/.cache/nr/pins-check.json`; `NR_PINS_CACHE=""` disables it.
 - **The push gate runs once, in the background, niced.** After
   `nix flake update` `nr` stages the update-owned paths into a throwaway index,
   archives that candidate tree, and starts `bin/check` alongside `nh build`.
@@ -180,7 +188,7 @@ must warn, not fail, or an offline `nr --update` reverts a good release.
 
 ## Working on this
 
-- **Run the suite:** `bash ~/.config/nix/nr-pins-tests.sh` — 190 stubbed cases
+- **Run the suite:** `bash ~/.config/nix/nr-pins-tests.sh` — 203 stubbed cases
   in ~1 min, never touches the real flake. Run it after *any* edit to `nr-pins`,
   its tests, or a hook: a collapsed line once merged `revert_overlay`'s
   `local dir=…` into a comment, and only the suite caught it.

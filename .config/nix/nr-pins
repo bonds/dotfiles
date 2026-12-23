@@ -6,7 +6,9 @@
 #
 # Invoked by `nr` (see ~/.config/fish/functions/nr.fish):
 #   nr-pins snapshot            before `nix flake update` — remember the revs that built
-#   nr-pins check               before `nix flake update` — drop pins no longer needed
+#   nr-pins check               before `nix flake update` — drop pins no longer needed;
+#                               "still builds" verdicts are cached per branch head
+#                               in $NR_PINS_CACHE for $NR_PINS_CACHE_TTL seconds
 #   nr-pins diagnose <logfile>  after a failed build — pin the culprit input (or
 #                               revert a bad prebuilt-overlay bump), then retry
 #   nr-pins verify <system>     after a SUCCESSFUL build — smoke-test the built
@@ -61,6 +63,12 @@ FLAKE_NIX="$FLAKE_DIR/flake.nix"
 LOCK="$FLAKE_DIR/flake.lock"
 REGISTRY="$FLAKE_DIR/flake-pins.json"
 SNAPSHOT="${NR_PINS_SNAPSHOT:-$HOME/.cache/nr/pins-snapshot.json}"
+# Probe cache for `check`: keyed by branch head rev + flake.nix/flake.lock, and
+# only ever holds "still builds from source" verdicts. A stale entry can keep a
+# pin too long, never drop one. Empty NR_PINS_CACHE disables the cache.
+CACHE="${NR_PINS_CACHE-$HOME/.cache/nr/pins-check.json}"
+CACHE_TTL="${NR_PINS_CACHE_TTL:-86400}"
+case "$CACHE_TTL" in '' | *[!0-9]*) CACHE_TTL=86400 ;; esac
 BEGIN_MARK="BEGIN nr-managed input pins"
 END_MARK="END nr-managed input pins"
 
@@ -462,6 +470,73 @@ revert_overlay() { # revert_overlay <dir> → 0 reverted · 1 not a bump of this
 
 # --------------------------------------------------------------------- probe --
 
+# Branch-head resolution for the cache: `nix flake metadata --refresh` asks
+# GitHub for the branch's current rev without downloading the nixpkgs tarball
+# or evaluating anything. A failure leaves the cache bypassed (the probe still
+# runs, so a transient lookup error can never exonerate a pin).
+branch_head() { # branch_head <branch-url> → current head rev, or empty
+    if [ -n "${NR_PINS_HEAD_STUB:-}" ]; then
+        "$NR_PINS_HEAD_STUB" "$1" 2> /dev/null
+        return $?
+    fi
+    (cd "$FLAKE_DIR" && nix flake metadata --json --refresh --no-write-lock-file "$1" 2> /dev/null) \
+        | jq -r '.locked.rev // .revision // empty' 2> /dev/null
+}
+
+# The probe evaluates the whole flake, so a change to its inputs or eval
+# skeleton must miss the cache. Overlay bumps are deliberately not part of the
+# fingerprint: a stale "still builds" verdict can only keep a pin longer, and
+# hashing the whole tree on every update would defeat the cache after any bump.
+flake_fingerprint() {
+    local a b
+    a="$(git hash-object "$FLAKE_NIX" 2> /dev/null || true)"
+    b="$(git hash-object "$LOCK" 2> /dev/null || true)"
+    if [ -n "$a" ] && [ -n "$b" ]; then
+        printf '%s-%s\n' "$a" "$b"
+    else
+        printf 'nofp\n'
+    fi
+}
+
+cache_now() { printf '%s\n' "${NR_PINS_NOW:-$(date +%s)}"; }
+
+cache_get() { # cache_get <key> → cached rc (only 0) when fresh; non-zero/empty otherwise
+    local key="$1" now
+    [ -n "$CACHE" ] && [ -f "$CACHE" ] || return 1
+    now="$(cache_now)"
+    jq -r --arg k "$key" --argjson now "$now" --argjson ttl "$CACHE_TTL" '
+        select(.version == 1 and (.entries | type) == "object")
+        | .entries[$k] // empty
+        | select(type == "object" and .rc == 0 and (.ts | type) == "number" and .ts + $ttl > $now)
+        | .rc
+    ' "$CACHE" 2> /dev/null | head -n 1
+}
+
+cache_put() { # cache_put <key> <rc> — caches only "still builds" (rc 0)
+    local key="$1" rc="$2" now tmp dir
+    [ -n "$CACHE" ] && [ "$rc" = 0 ] || return 0
+    now="$(cache_now)"
+    dir="$(dirname "$CACHE")"
+    mkdir -p "$dir" 2> /dev/null || return 0
+    tmp="$(mktemp "$dir/.pins-check.XXXXXX" 2> /dev/null)" || return 0
+    if [ -f "$CACHE" ] && jq -e '.version == 1 and (.entries | type) == "object"' "$CACHE" > /dev/null 2>&1; then
+        jq --arg k "$key" --argjson ts "$now" --argjson rc "$rc" --argjson ttl "$CACHE_TTL" '
+            .entries |= with_entries(select(
+                (.value | type) == "object"
+                and ((.value.ts // 0) | type) == "number"
+                and .value.ts + $ttl > $ts
+            ))
+            | .entries[$k] = {rc: $rc, ts: $ts}
+        ' "$CACHE" > "$tmp" 2> /dev/null && mv "$tmp" "$CACHE" && return 0
+    else
+        jq -n --arg k "$key" --argjson ts "$now" --argjson rc "$rc" \
+            '{version: 1, entries: {($k): {rc: $rc, ts: $ts}}}' > "$tmp" 2> /dev/null \
+            && mv "$tmp" "$CACHE" && return 0
+    fi
+    rm -f "$tmp"
+    return 0
+}
+
 # A whole-system dry run with ONE input overridden to a ref. Nix lists a
 # derivation only when no substituter carries it — exactly the condition under
 # which a blocker bites — and doing it at the system level means no per-package
@@ -706,9 +781,10 @@ reconcile_block() { # 0 = already matches · 2 = rewritten to match · 1 = canno
 cmd_check() { # drop every pin whose blocker has cleared
     reg_init
     local attr input branch p pnames pnames_flat still probe_err changed=0 kept=0 base_url
-    local inputs probe_dir pid rc pids=""
+    local inputs probe_dir pid rc pids="" flake_fp="" head key cached
     attr="${1:-}"
     [ -n "$attr" ] || attr="$(resolve_attr)" || die "could not resolve the system attribute to probe"
+    [ -n "$CACHE" ] && flake_fp="$(flake_fingerprint)"
 
     # Probe every (input, pname) pair in parallel: each probe is a full
     # `nix build --dry-run --refresh --override-input ...` and they are
@@ -731,12 +807,31 @@ cmd_check() { # drop every pin whose blocker has cleared
         fi
         branch="$(reg_get "$input" branch)"
         mkdir -p "$probe_dir/$input" || die "cannot create $probe_dir/$input"
+        head=""
+        if [ -n "$CACHE" ]; then
+            head="$(branch_head "$branch" 2> /dev/null || true)"
+        fi
         for p in $pnames; do
-            (
-                needs_build "$input" "$branch" "$attr" "$p"
-                printf '%s\n' "$?" > "$probe_dir/$input/$p"
-            ) &
-            pids="$pids $!"
+            key="$input"$'\t'"$branch"$'\t'"$attr"$'\t'"$head"$'\t'"$p"$'\t'"$flake_fp"
+            cached=""
+            if [ -n "$head" ]; then
+                cached="$(cache_get "$key" 2> /dev/null || true)"
+            fi
+            if [ -n "$cached" ]; then
+                printf '%s\n' "$cached" > "$probe_dir/$input/$p"
+                log "reusing cached probe for $input ($p) — nothing changed since the last check"
+            else
+                # A .key file marks a freshly-run probe, so its verdict (if it
+                # is still "builds") is written to the cache after the wait.
+                if [ -n "$head" ]; then
+                    printf '%s' "$key" > "$probe_dir/$input/$p.key"
+                fi
+                (
+                    needs_build "$input" "$branch" "$attr" "$p"
+                    printf '%s\n' "$?" > "$probe_dir/$input/$p"
+                ) &
+                pids="$pids $!"
+            fi
         done
     done
     for pid in $pids; do
@@ -792,6 +887,9 @@ cmd_check() { # drop every pin whose blocker has cleared
             # Missing result (probe died without writing its status) is treated
             # as an unevaluable probe: keep the pin rather than exonerate it.
             rc="$(cat "$probe_dir/$input/$p" 2>/dev/null || true)"
+            if [ -f "$probe_dir/$input/$p.key" ]; then
+                cache_put "$(cat "$probe_dir/$input/$p.key")" "${rc:-2}"
+            fi
             case "${rc:-2}" in
                 0) still=1 ;;
                 2) probe_err=1 ;;
