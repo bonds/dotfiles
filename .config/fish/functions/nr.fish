@@ -417,7 +417,8 @@ function __nr_run
         end
     end
     if test $_nr_skipped_build -eq 1
-        echo "nr: already built "(git --git-dir=$_nr_git --work-tree=$HOME rev-parse --short HEAD 2>/dev/null)"; skipping build and switch"
+        set -l _nr_skip_msg "nr: already built "(git --git-dir=$_nr_git --work-tree=$HOME rev-parse --short HEAD 2>/dev/null)"; skipping build and switch"
+        printf '%s\n' $_nr_skip_msg | tee $_nr_log
         set _nr_build_ok 0
         set _nr_switch_ok 0
     else

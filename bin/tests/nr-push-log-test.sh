@@ -298,6 +298,11 @@ fi
 NR_TEST_NO_BUMP=1 run_nr_update
 [ "$rc" -eq 0 ] && ok "repeat no-change update exits 0" || bad "repeat no-change update exited $rc: $out"
 expect_out "repeat no-change update skips build and switch" "already built"
+if grep -q 'already built' "$H/.cache/nr/last.log" 2>/dev/null; then
+	ok "skip message is recorded in last.log"
+else
+	bad "skip message missing from last.log"
+fi
 if grep -q '^nh ' "$T/events"; then
 	bad "repeat no-change update still ran nh: $(cat "$T/events")"
 else
