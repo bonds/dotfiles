@@ -12,7 +12,8 @@
 # Suites run in parallel; their output is buffered per suite and printed in the
 # fixed order below so failures stay readable. A suite that hangs is killed
 # after TESTS_TIMEOUT seconds (default 300) and reported as a timeout instead
-# of hanging pre-push or CI.
+# of hanging pre-push or CI. Failed suites get a compact diagnostic recap at
+# the end, and their full logs are saved under ~/.cache/nr/last-tests/.
 #
 #   bin/tests/run                 # run everything
 #   bin/tests/run mem-test.sh     # run only named suites
@@ -53,6 +54,8 @@ want() {
 
 tmp="$(mktemp -d "${TMPDIR:-/tmp}/tests-run.XXXXXX")" || exit 1
 trap 'rm -rf "$tmp"' EXIT
+log_dir="${NR_TEST_LOG_DIR:-${XDG_CACHE_HOME:-${HOME:-/tmp}/.cache}/nr/last-tests}"
+case "$log_dir" in "" | /) log_dir="" ;; esac
 
 names=()
 kinds=()
@@ -60,6 +63,7 @@ logs=()
 pids=()
 starts=()
 reasons=()
+rcs=()
 
 run_test() { # <name> <cmd...>
 	local name="$1"
@@ -147,6 +151,7 @@ run_test maximize-test.sh bash "$HERE/maximize-test.sh"
 
 if have fish; then
 	run_test nr-wrapper-test.sh bash "$HERE/nr-wrapper-test.sh"
+	run_test nr-push-log-test.sh bash "$HERE/nr-push-log-test.sh"
 	run_test repo2txt-test.sh bash "$HERE/repo2txt-test.sh"
 	run_test metanoia-proxy-test.sh bash "$HERE/metanoia-proxy-test.sh"
 	run_test fish-functions-test.sh bash "$HERE/fish-functions-test.sh"
@@ -206,6 +211,7 @@ pass=0
 fail=0
 skip=0
 failed=()
+failed_idxs=()
 
 for i in "${!names[@]}"; do
 	name="${names[i]}"
@@ -217,6 +223,7 @@ for i in "${!names[@]}"; do
 	fi
 	rc=0
 	wait_with_timeout "${pids[i]}" "$suite_timeout" "${starts[i]}" || rc=$?
+	rcs[i]="$rc"
 	cat "${logs[i]}"
 	if [ "$rc" -eq 0 ]; then
 		pass=$((pass + 1))
@@ -224,10 +231,12 @@ for i in "${!names[@]}"; do
 	elif [ "$rc" -eq 124 ]; then
 		fail=$((fail + 1))
 		failed+=("$name")
+		failed_idxs+=("$i")
 		printf '===== %s: FAIL (timeout after %ss) =====\n' "$name" "$suite_timeout"
 	else
 		fail=$((fail + 1))
 		failed+=("$name")
+		failed_idxs+=("$i")
 		printf '===== %s: FAIL (exit %d) =====\n' "$name" "$rc"
 	fi
 done
@@ -235,6 +244,33 @@ done
 printf '\nsummarized: %d passed, %d failed, %d skipped\n' "$pass" "$fail" "$skip"
 if [ "$fail" -gt 0 ]; then
 	printf 'failed: %s\n' "${failed[*]}"
+	saved_dir=""
+	if [ -n "$log_dir" ] && rm -rf "$log_dir" 2>/dev/null && mkdir -p "$log_dir" 2>/dev/null; then
+		saved_dir="$log_dir"
+	fi
+	printf '\n== failure details ==\n'
+	for idx in "${failed_idxs[@]}"; do
+		name="${names[idx]}"
+		log="${logs[idx]}"
+		rc="${rcs[idx]}"
+		if [ "$rc" -eq 124 ]; then
+			printf '\n--- %s (timeout after %ss) ---\n' "$name" "$suite_timeout"
+		else
+			printf '\n--- %s (exit %s) ---\n' "$name" "$rc"
+		fi
+		diag="$(grep -aE '(^|[[:space:]])(FAIL|FAILED|MISS|WEAK|ERROR|TIMEOUT)([[:space:]:]|$)' "$log" 2>/dev/null | head -n 20 || true)"
+		if [ -n "$diag" ]; then
+			printf '%s\n' "$diag"
+		else
+			tail -n 20 "$log" 2>/dev/null || true
+		fi
+		if [ -n "$saved_dir" ] && cp "$log" "$saved_dir/$name.log" 2>/dev/null; then
+			printf 'full log: %s/%s.log\n' "$saved_dir" "$name"
+		fi
+	done
 	exit 1
+fi
+if [ -n "$log_dir" ]; then
+	rm -rf "$log_dir" 2>/dev/null || true
 fi
 exit 0

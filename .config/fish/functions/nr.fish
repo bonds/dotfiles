@@ -428,12 +428,22 @@ function __nr_run
             set _nr_ahead (git --git-dir=$_nr_git --work-tree=$HOME rev-list --count origin/main..HEAD 2>/dev/null)
             test -n "$_nr_ahead"; or set _nr_ahead 1
         end
+        set -l _nr_push_log $HOME/.cache/nr/last-push.log
         if test "$_nr_ahead" != 0
-            git --git-dir=$_nr_git --work-tree=$HOME push origin
-            or echo "nr: push to origin FAILED — the bump is committed but not pushed; re-run nr" >&2
+            command rm -f $_nr_push_log
+            git --git-dir=$_nr_git --work-tree=$HOME push origin 2>&1 | command tee -a $_nr_push_log
+            set -l _nr_push_ok $pipestatus[1]
+            if test $_nr_push_ok -ne 0
+                echo "nr: push to origin FAILED — the bump is committed but not pushed; re-run nr" >&2
+                echo "nr: push output saved at $_nr_push_log" >&2
+            end
             if test "$_os" = darwin
-                git --git-dir=$_nr_git --work-tree=$HOME push sophrosyne
-                or echo "nr: push to sophrosyne FAILED — the bump is committed but not pushed; re-run nr" >&2
+                git --git-dir=$_nr_git --work-tree=$HOME push sophrosyne 2>&1 | command tee -a $_nr_push_log
+                set _nr_push_ok $pipestatus[1]
+                if test $_nr_push_ok -ne 0
+                    echo "nr: push to sophrosyne FAILED — the bump is committed but not pushed; re-run nr" >&2
+                    echo "nr: push output saved at $_nr_push_log" >&2
+                end
             end
         end
         # The commit above moved main from $HOME, which leaves worktree/'s index
