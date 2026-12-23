@@ -138,8 +138,10 @@ fails the same way.
   killed and the gate runs synchronously on the committed tree instead.
 - **Unattended runs lower priority for the update phase too.** When not
   interactive (tmux worker, agent, timer), update scripts, pin probes and
-  `nix flake update` run under the same nice/taskpolicy prefix. An interactive
-  run keeps them at full speed.
+  `nix flake update` run under `nice -n 19` only. Do not add
+  `taskpolicy -b -d throttle` there: the background QoS throttle slows
+  whole-system Nix evals ~5x (pin check 232s vs 48s), while `nice` costs
+  nothing measurable. An interactive run keeps them at full speed.
 - **No-diff updates skip the build.** `nr` records `HEAD` + current system path
   in `~/.cache/nr/last-built` after a successful switch when `.config/nix` is
   clean; a later `nr --update` with no candidate-tree change and the same stamp

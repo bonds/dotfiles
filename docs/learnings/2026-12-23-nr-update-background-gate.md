@@ -38,6 +38,10 @@ pre-push hook ran the full gate twice (once per remote).
   both remotes once with `--no-verify` and verifies the refs; on failure it
   aborts the push and names `~/.cache/nr/last-check.log`. A changed tree
   (revert/pin) falls back to a synchronous check.
+- Unattended update work (updaters, pin probes, `nix flake update`) uses
+  `nice -n 19` only. `taskpolicy -b -d throttle` slowed whole-system Nix evals
+  ~5x (`nr-pins check` 232s vs 48s); keep taskpolicy for the background
+  `bin/check`, not the update phase.
 - `bin/check` evaluates the three hosts in parallel. A no-diff update whose
   `HEAD` and current system match `~/.cache/nr/last-built` skips the build and
   switch.

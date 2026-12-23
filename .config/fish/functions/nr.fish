@@ -163,12 +163,13 @@ function __nr_run
     set -l _nr_unpinned no
     # Unattended runs (tmux worker / agent / timer) lower the priority of the
     # update work and pin probes; an interactive run keeps them at full speed.
-    # `env` is the no-op prefix so the command is never empty.
+    # Use nice alone here, not taskpolicy: the background QoS throttle slows
+    # whole-system Nix evals ~5x (nr-pins check 232s vs 48s), while nice -n 19
+    # costs nothing measurable and still yields to foreground work. `env` is
+    # the no-op prefix so the command is never empty.
     set -l _nr_nice env
     if not status is-interactive
-        if command -q taskpolicy
-            set _nr_nice taskpolicy -b -d throttle nice -n 19
-        else if command -q nice
+        if command -q nice
             set _nr_nice nice -n 19
         end
     end

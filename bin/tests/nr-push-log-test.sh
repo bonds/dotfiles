@@ -232,9 +232,15 @@ case "$out" in
 *) ok "successful pushes report no failure" ;;
 esac
 if grep -q '^taskpolicy -b -d throttle nice -n 19 ' "$T/nice.log"; then
-	ok "background check and update work are niced"
+	ok "background check is throttled with taskpolicy"
 else
-	bad "no taskpolicy/nice prefix recorded: $(cat "$T/nice.log")"
+	bad "no taskpolicy prefix for the background check: $(cat "$T/nice.log")"
+fi
+if grep -q '^nice -n 19 .*nix flake update' "$T/nice.log" &&
+	! grep -q '^taskpolicy .*\(update\.sh\|nr-pins\|nix flake update\)' "$T/nice.log"; then
+	ok "update work is nice-only, without the taskpolicy throttle"
+else
+	bad "update work priority prefix wrong: $(cat "$T/nice.log")"
 fi
 
 # 2. A failing background check aborts the push, leaves the commit local, and
