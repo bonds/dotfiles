@@ -115,11 +115,11 @@
         ]
       },
       "locked": {
-        "lastModified": 1797297802,
-        "narHash": "sha256-Kk6j555cr76dbVRIRdRYcKkTnH5orhqD5E0QyCmSTmA=",
+        "lastModified": 1797825989,
+        "narHash": "sha256-xLYTpGx/iC9bLz49FZn+mcreiFevgASLvqthXMpLkuE=",
         "owner": "nix-darwin",
         "repo": "nix-darwin",
-        "rev": "4748a9b01d0df23ea74e42fe300c51a1900a5c20",
+        "rev": "3b80bdb26e9ddd3fdf7490a9f5c6df329ab326b0",
         "type": "github"
       },
       "original": {
@@ -257,15 +257,15 @@
         "nixpkgs-darwin-x64": "nixpkgs-darwin-x64"
       },
       "locked": {
-        "lastModified": 1797026322,
-        "narHash": "sha256-ip/MzyjVi29f2MoYCYYPIN3UpeUmAElD2U7D/h5A6KE=",
-        "rev": "23b38e60d3506a7fefc2b31db65e680f4d7a8350",
-        "revCount": 12256,
+        "lastModified": 1797890021,
+        "narHash": "sha256-mpYCgSricM4sIPjjlb88CszuQAwZXpFoWERLAKnA3MI=",
+        "rev": "968e93846beaa5c881d32ed95dd8b7be072e323f",
+        "revCount": 15585,
         "type": "git",
         "url": "https://github.com/earendil-works/pi"
       },
       "original": {
-        "rev": "23b38e60d3506a7fefc2b31db65e680f4d7a8350",
+        "rev": "968e93846beaa5c881d32ed95dd8b7be072e323f",
         "type": "git",
         "url": "https://github.com/earendil-works/pi"
       }

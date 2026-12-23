@@ -27,7 +27,7 @@
     #   and the build fails here (via dunamai)
     nixpkgs-unstable.url = "github:NixOS/nixpkgs/4fe25e12eb9f4c744966dd3de5a05246cf098601";
     #
-    # pi — not pinned, normally git+https://github.com/earendil-works/pi?rev=23b38e60d3506a7fefc2b31db65e680f4d7a8350
+    # pi — not pinned, normally git+https://github.com/earendil-works/pi?rev=968e93846beaa5c881d32ed95dd8b7be072e323f
     #   Rev-pinned to a GitHub release: a from-source npm build with no
     #   binary cache, so chasing main would build a random commit on every
     #   `nr --update`. pkgs/pi/update.sh moves this to the latest release;
@@ -35,7 +35,7 @@
     #   the last-good rev and `check` keeps it there until a newer release
     #   appears. FOLLOWS nixpkgs-unstable on purpose (upstream targets
     #   nixos-unstable); unstable->unstable is safe and dedupes flake.lock.
-    pi.url = "git+https://github.com/earendil-works/pi?rev=23b38e60d3506a7fefc2b31db65e680f4d7a8350";
+    pi.url = "git+https://github.com/earendil-works/pi?rev=968e93846beaa5c881d32ed95dd8b7be072e323f";
     # ---- END nr-managed input pins -----------------------------------------------
 
     nix-darwin.url = "github:nix-darwin/nix-darwin/nix-darwin-26.11";
