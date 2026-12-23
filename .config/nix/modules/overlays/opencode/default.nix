@@ -32,9 +32,10 @@ nixpkgs: final: prev: let
 
   # No npm package exists for the desktop app, so it comes from the release zip.
   # V2 only started shipping Electron assets at v2.2.5 (298 MB zip, 756 MB
-  # unpacked). update.sh bumps this pin from the same tag and cross-checks the
-  # download against the release's SHA256SUMS; if a tag ships no desktop asset
-  # it leaves the pin alone with a warning rather than aiming the URL at a 404.
+  # unpacked). update.sh bumps this pin from the same tag using GitHub's
+  # published asset digest (falling back to a download cross-checked against
+  # SHA256SUMS); if a tag ships no desktop asset it leaves the pin alone with a
+  # warning rather than aiming the URL at a 404.
   desktopVersion = "2.6.7";
   desktopHash = "sha256-ooWwtATzSuJavTGFWHj8IecnrzeF3IDLnn03kDg0qKw=";
 

@@ -8,7 +8,8 @@ OVERLAY="$DIR/default.nix"
 # comes from the Sparkle appcast, like daisydisk-overlay. There is no upstream
 # sha256 manifest to cross-check against (its appcast enclosure carries only an
 # Ed25519 signature, which is not directly verifiable with minisign's key
-# format), so — exactly like DaisyDisk — this script downloads and hashes.
+# format), so — exactly like DaisyDisk — this script downloads and hashes only
+# when the version actually changes.
 APPCAST_URL="https://release.files.ghostty.org/appcast.xml"
 
 echo "Checking Ghostty latest version from Sparkle appcast..."
@@ -34,6 +35,12 @@ if [ -z "$version" ]; then
   exit 1
 fi
 echo "Latest version: $version"
+
+current=$(sed -n 's/^[[:space:]]*version = "\(.*\)";/\1/p' "$OVERLAY" | head -1)
+if [ "$version" = "$current" ]; then
+  echo "ghostty: already at $version"
+  exit 0
+fi
 
 DOWNLOAD_URL="https://release.files.ghostty.org/${version}/Ghostty.dmg"
 

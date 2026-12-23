@@ -15,6 +15,12 @@ url=$(echo "$json" | jq -r --arg v "$version" '.release[$v].linux.url')
 full_version=$(echo "$url" | sed -n 's/.*bedrock-server-\(.*\)\.zip/\1/p')
 echo "Latest BDS: $full_version (tracked as $version)"
 
+current=$(sed -n 's/^[[:space:]]*version = "\(.*\)";/\1/p' "$DIR/default.nix" | head -1)
+if [ "$full_version" = "$current" ]; then
+  echo "bedrock-server: already at $full_version"
+  exit 0
+fi
+
 tmp=$(mktemp)
 trap 'rm -f "$tmp"' EXIT
 curl -fL -A "itzg/minecraft-bedrock-server" -o "$tmp" "$url"

@@ -107,6 +107,45 @@ fails the same way.
   the log `nr` tees. A no-change build prints none, and then there is nothing
   new to verify.
 
+## Speed: early exits, parallel work and the background gate
+
+`nr --update` is mostly I/O and duplicated work, not Nix builds:
+
+- **Update scripts exit early when already current.** A version check against the
+  pin file runs before any asset download. When a version does change, the hash
+  comes from the publisher's metadata where possible: GitHub release
+  `assets[].digest` for the GUI overlays, npm `dist.integrity` (sha512) for the
+  opencode CLI, and `SHA256SUMS.txt` for omp. Ghostty has no digest and still
+  downloads on a real bump; opencode's desktop zip falls back to
+  `SHA256SUMS` + bundle checks if GitHub has no digest. Nix fetches the asset
+  once at build time, and `verify-darwin.sh` smoke-tests the built payload.
+- **Independent update scripts and pin probes run in parallel.** The scripts
+  write disjoint pin files; `nr-pins check` runs every `(input, pname)` probe
+  concurrently (with `--no-write-lock-file` so probes never race on the lock).
+  A missing probe result is treated as "probe failed" and keeps the pin.
+- **The push gate runs once, in the background, niced.** After
+  `nix flake update` `nr` stages the update-owned paths into a throwaway index,
+  archives that candidate tree, and starts `bin/check` alongside `nh build`.
+  The check is wrapped in `taskpolicy -b -d throttle nice -n 19` (macOS I/O +
+  CPU background priority); because nix-daemon builds do not inherit that,
+  `NR_CHECK_BACKGROUND=1` makes `bin/check` pass `--max-jobs 2 --cores 2` to
+  `nix flake check`. Output goes to `~/.cache/nr/last-check.log`.
+- **Reuse only on the exact committed tree.** After the switch and commit `nr`
+  compares `HEAD^{tree}` with the checked tree. On a match a passing check lets
+  it push both remotes with `--no-verify` and verify both remote-tracking refs
+  with `rev-parse` (like `bin/push-both`); a failing check aborts the push and
+  names the log. If a failed build reverted/pinned something, the stale check is
+  killed and the gate runs synchronously on the committed tree instead.
+- **Unattended runs lower priority for the update phase too.** When not
+  interactive (tmux worker, agent, timer), update scripts, pin probes and
+  `nix flake update` run under the same nice/taskpolicy prefix. An interactive
+  run keeps them at full speed.
+- **No-diff updates skip the build.** `nr` records `HEAD` + current system path
+  in `~/.cache/nr/last-built` after a successful switch when `.config/nix` is
+  clean; a later `nr --update` with no candidate-tree change and the same stamp
+  skips `nh build`/switch (extra `nr` args or `-U` disable the skip). A plain
+  `nr` still builds.
+
 ## Smoke-test hooks
 
 `<overlay>/verify-<os>.sh <system-path> <pname> <package-out-path>`, called once

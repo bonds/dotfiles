@@ -15,42 +15,45 @@ if [ -z "$version" ] || [ "$version" = "null" ]; then
 fi
 echo "Latest version: $version"
 
+current=$(sed -n 's/^[[:space:]]*version = "\(.*\)";/\1/p' "$OVERLAY" | head -1)
+if [ "$version" = "$current" ]; then
+  echo "orca-ade: already at $version"
+  exit 0
+fi
+
 # Look up GitHub's published sha256 digest for one asset (empty when absent).
-# GitHub publishes a per-asset digest as part of every release; we cross-check
-# our download against it so a bad or mid-publish snapshot can never corrupt the
-# pin with bytes that don't match the official release. A jq lookup keeps this
-# free of associative arrays, so it runs on macOS's bash 3.2.
+# GitHub publishes a per-asset digest as part of every release; using it avoids
+# downloading the asset in the update script and lets nix fetch it once at build
+# time. A jq lookup keeps this free of associative arrays, so it runs on macOS's
+# bash 3.2.
 published_digest() {
   echo "$release_json" \
     | jq -r --arg name "$1" \
         '.assets[] | select(.name == $name and .digest != null) | .digest | sub("^sha256:"; "")'
 }
 
+to_sri() {
+  if nix hash to-sri --type sha256 "$1" 2> /dev/null; then
+    return
+  fi
+  nix hash convert --hash-algo sha256 --to sri "$1"
+}
+
 ASSET="orca-macos-arm64.dmg"
 DOWNLOAD_URL="https://github.com/stablyai/orca/releases/download/v${version}/${ASSET}"
-tmp=$(mktemp)
-trap 'rm -f "$tmp"' EXIT
 
-echo "Downloading $DOWNLOAD_URL ..."
-curl -fsSL -o "$tmp" "$DOWNLOAD_URL"
-
-# Refuse to continue if the download's bytes don't match GitHub's published
-# digest. Under `set -e`, returning 1 aborts before any hash is written.
 expected=$(published_digest "$ASSET")
 if [ -n "$expected" ]; then
-  hex=$(shasum -a 256 -b "$tmp" | awk '{print $1}')
-  if [ "$hex" != "$expected" ]; then
-    echo "ERROR: $ASSET downloaded bytes do not match GitHub's published digest" >&2
-    echo "  got (downloaded):   sha256:$hex" >&2
-    echo "  published (GitHub): sha256:$expected" >&2
-    exit 1
-  fi
-  echo "OK: $ASSET verified (sha256:$hex matches GitHub)" >&2
+  hash=$(to_sri "$expected")
+  echo "OK: $ASSET hash from GitHub's published digest (sha256:$expected)"
 else
-  echo "WARNING: no published digest for $ASSET; skipping verification" >&2
+  echo "WARNING: no published digest for $ASSET; downloading to hash"
+  tmp=$(mktemp)
+  trap 'rm -f "$tmp"' EXIT
+  echo "Downloading $DOWNLOAD_URL ..."
+  curl -fsSL -o "$tmp" "$DOWNLOAD_URL"
+  hash=$(nix hash file --type sha256 "$tmp")
 fi
-
-hash=$(nix hash file --type sha256 "$tmp")
 echo "SRI hash: $hash"
 
 # Update the version and hash literals. Patterns are anchored to line start.

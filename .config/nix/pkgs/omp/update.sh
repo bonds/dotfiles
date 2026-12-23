@@ -61,11 +61,11 @@ if [ "$version" = "$current" ] \
     exit 0
 fi
 
-sed -i.bak \
-    -e "s/^  version = \".*\";/  version = \"$version\";/" \
-    -e "s/^  hash = \".*\";/  hash = \"$darwin\";/" \
-    -e "s/^  linuxHash = \".*\";/  linuxHash = \"$linux\";/" \
-    "$DIR/default.nix"
-rm -f "$DIR/default.nix.bak"
+awk -v ver="$version" -v h="$darwin" -v lh="$linux" '
+    /^  version = "/   { sub(/^  version = ".*";/, "  version = \"" ver "\";") }
+    /^  hash = "/      { sub(/^  hash = ".*";/, "  hash = \"" h "\";") }
+    /^  linuxHash = "/ { sub(/^  linuxHash = ".*";/, "  linuxHash = \"" lh "\";") }
+    { print }
+' "$DIR/default.nix" > "$DIR/default.nix.tmp" && mv "$DIR/default.nix.tmp" "$DIR/default.nix"
 
 echo "omp: $version (darwin-arm64 $darwin)"

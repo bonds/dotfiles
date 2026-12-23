@@ -23,12 +23,15 @@ fail=0
 ok() { printf '  PASS  %s\n' "$1"; pass=$((pass + 1)); }
 bad() { printf '  FAIL  %s\n' "$1"; fail=$((fail + 1)); }
 
-# Collect relative paths from the two shapes nr.fish uses after `cd`ing to
-# .config/nix: `bash <path>/update.sh` and `alejandra <file.nix> ...`.
+# Collect relative paths nr.fish uses after `cd`ing to .config/nix: every
+# `<overlay-or-pkg>/update.sh` token (they now live in script lists run in
+# parallel) and every `alejandra <file.nix> ...` path.
 paths="$T/paths"
 : > "$paths"
-sed -n 's/^[[:space:]]*bash \([^[:space:]]*update\.sh\).*/\1/p' "$NR_SRC" >> "$paths"
+grep -oE '(modules/overlays|pkgs)/[^"[:space:]]*update\.sh' "$NR_SRC" >> "$paths" || true
 sed -n 's/^[[:space:]]*alejandra \(.*\)$/\1/p' "$NR_SRC" | tr ' ' '\n' | grep '\.nix$' >> "$paths" || true
+# Keep the order deterministic and drop duplicates.
+sort -u "$paths" -o "$paths"
 
 if [ ! -s "$paths" ]; then
 	bad "found no update paths in nr.fish"
@@ -54,12 +57,13 @@ done < "$paths"
 # Self-check: the scanner must notice a missing path in a fixture copy.
 fixture="$T/nr.fish"
 {
-	printf '            bash modules/overlays/gone/update.sh\n'
+	printf '            set -a _nr_update_scripts modules/overlays/gone/update.sh\n'
+	printf '            bash modules/overlays/also-gone/update.sh\n'
 	printf '            alejandra modules/overlays/gone/default.nix\n'
 } > "$fixture"
-found="$(sed -n 's/^[[:space:]]*bash \([^[:space:]]*update\.sh\).*/\1/p' "$fixture")"
-if [ "$found" = "modules/overlays/gone/update.sh" ]; then
-	ok "the scanner extracts update.sh paths"
+found="$(grep -oE '(modules/overlays|pkgs)/[^"[:space:]]*update\.sh' "$fixture" | sort -u | tr '\n' ' ')"
+if [ "$found" = "modules/overlays/also-gone/update.sh modules/overlays/gone/update.sh " ]; then
+	ok "the scanner extracts update.sh paths from both shapes"
 else
 	bad "scanner missed update.sh path: $found"
 fi

@@ -53,6 +53,14 @@ if [ "${1:-}" = develop ]; then
 		exec "$@"
 	fi
 fi
+if [ "${1:-}" = eval ] && [ -n "${EVAL_FAIL_TARGET:-}" ]; then
+	case "$*" in
+	*".#$EVAL_FAIL_TARGET"*)
+		echo "error: fixture eval failure for $EVAL_FAIL_TARGET" >&2
+		exit 1
+		;;
+	esac
+fi
 exit 0
 NIX
 	chmod +x "$T/bin/nix"
@@ -87,6 +95,8 @@ TESTS
 run_check() {
 	out=$(HOME="$T/home" PATH="$T/bin:$PATH" CHECK_LOG="$T/log/check" NIX_LOG="$T/log/nix" \
 		TOOL_LOG="$T/log/tools" MEM_LOG="$T/log/mem" MEM_RC="${MEM_RC:-0}" \
+		EVAL_FAIL_TARGET="${EVAL_FAIL_TARGET:-}" \
+		NR_CHECK_BACKGROUND="${NR_CHECK_BACKGROUND:-}" \
 		"$T/tree/bin/check" "$@" 2>&1)
 	rc=$?
 }
@@ -169,6 +179,34 @@ if grep -q 'nix flake check --no-build --all-systems' "$T/log/nix" 2>/dev/null &
 	ok "full check runs flake checks and direct evals"
 else
 	bad "full check skipped Nix checks: $(cat "$T/log/nix" 2>/dev/null)"
+fi
+
+# 5b. Host evals run in parallel: one failure still evaluates all three hosts,
+#     and the failure is named.
+setup
+EVAL_FAIL_TARGET=nixosConfigurations.sophrosyne run_check
+expect_rc "failed host eval exits 1" 1
+expect_out "failed host eval is named" "check: direct eval of .#nixosConfigurations.sophrosyne FAILED."
+if grep -q 'nix eval .*nixosConfigurations.metanoia' "$T/log/nix" &&
+	grep -q 'nix eval .*darwinConfigurations.accismus' "$T/log/nix"; then
+	ok "all host evals still run when one fails"
+else
+	bad "an eval was skipped after a sibling failed: $(cat "$T/log/nix")"
+fi
+
+# 5c. Background checks cap nix build fan-out (the daemon does not inherit nice).
+setup
+NR_CHECK_BACKGROUND=1 run_check
+expect_rc "background check exits 0" 0
+if grep -q 'nix flake check -L --no-write-lock-file --max-jobs 2 --cores 2' "$T/log/nix"; then
+	ok "background check caps nix build jobs and cores"
+else
+	bad "background check did not cap nix builds: $(cat "$T/log/nix")"
+fi
+if grep -q 'nix flake check --no-build --all-systems --no-write-lock-file --max-jobs 2 --cores 2' "$T/log/nix"; then
+	ok "background eval check also carries the caps"
+else
+	bad "background eval check missing caps: $(cat "$T/log/nix")"
 fi
 
 # 6. Local mem doctor runs only when ~/.local/share/agents exists.

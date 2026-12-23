@@ -477,7 +477,9 @@ probe() { # probe <input> <ref> <attr>
     # --refresh: never reuse nix's tarball-ttl-cached branch→rev row. Without it
     # the dry run can be made at a rev `nix flake update` never goes on to use,
     # so `check` drops a pin whose blocker has not actually cleared.
-    (cd "$FLAKE_DIR" && nix build --dry-run --refresh --no-link --override-input "$1" "$2" ".#$3" 2>&1)
+    # --no-write-lock-file: several probes now run concurrently against the same
+    # flake directory, and a probe must never race on rewriting flake.lock.
+    (cd "$FLAKE_DIR" && nix build --dry-run --refresh --no-link --no-write-lock-file --override-input "$1" "$2" ".#$3" 2>&1)
 }
 
 needs_build() { # needs_build <input> <ref> <attr> <pname> → 0 built · 1 not built · 2 probe failed
@@ -704,9 +706,44 @@ reconcile_block() { # 0 = already matches · 2 = rewritten to match · 1 = canno
 cmd_check() { # drop every pin whose blocker has cleared
     reg_init
     local attr input branch p pnames pnames_flat still probe_err changed=0 kept=0 base_url
+    local inputs probe_dir pid rc pids=""
     attr="${1:-}"
     [ -n "$attr" ] || attr="$(resolve_attr)" || die "could not resolve the system attribute to probe"
-    for input in $(reg_inputs); do
+
+    # Probe every (input, pname) pair in parallel: each probe is a full
+    # `nix build --dry-run --refresh --override-input ...` and they are
+    # independent. Results land in $probe_dir/<input>/<pname> as the probe's
+    # exit status; registry mutations stay below, in deterministic input order.
+    # Script-global so the EXIT trap can clean it up after this function returns.
+    CHECK_PROBE_DIR="$(mktemp -d "${TMPDIR:-/tmp}/nr-pins-check.XXXXXX")" \
+        || die "cannot create a temp directory for pin probes"
+    trap 'rm -rf "${CHECK_PROBE_DIR:-}"' EXIT
+    probe_dir="$CHECK_PROBE_DIR"
+    inputs="$(reg_inputs)"
+    for input in $inputs; do
+        is_rev_input "$input" && continue
+        if ! pnames="$(reg_pnames "$input")"; then
+            continue
+        fi
+        pnames_flat="$(printf '%s' "$pnames" | tr '\n' ' ')"
+        if [ -z "${pnames_flat// /}" ]; then
+            continue
+        fi
+        branch="$(reg_get "$input" branch)"
+        mkdir -p "$probe_dir/$input" || die "cannot create $probe_dir/$input"
+        for p in $pnames; do
+            (
+                needs_build "$input" "$branch" "$attr" "$p"
+                printf '%s\n' "$?" > "$probe_dir/$input/$p"
+            ) &
+            pids="$pids $!"
+        done
+    done
+    for pid in $pids; do
+        wait "$pid" 2>/dev/null || true
+    done
+
+    for input in $inputs; do
         branch="$(reg_get "$input" branch)"
         # A rev-pinned input cannot be probed against a branch: its "normal" URL
         # is the release rev the update script set. Keep the pin while the
@@ -752,8 +789,10 @@ cmd_check() { # drop every pin whose blocker has cleared
         still=0
         probe_err=0
         for p in $pnames; do
-            needs_build "$input" "$branch" "$attr" "$p"
-            case $? in
+            # Missing result (probe died without writing its status) is treated
+            # as an unevaluable probe: keep the pin rather than exonerate it.
+            rc="$(cat "$probe_dir/$input/$p" 2>/dev/null || true)"
+            case "${rc:-2}" in
                 0) still=1 ;;
                 2) probe_err=1 ;;
             esac

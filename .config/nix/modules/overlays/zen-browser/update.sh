@@ -15,23 +15,35 @@ if [ -z "$version" ] || [ "$version" = "null" ]; then
 fi
 echo "Latest version: $version"
 
+current=$(jq -r '.version // empty' "$SOURCES" 2>/dev/null || true)
+if [ "$version" = "$current" ]; then
+  echo "zen-browser: already at $version"
+  exit 0
+fi
+
 # Look up GitHub's published sha256 digest for one asset (empty when absent).
-# GitHub publishes a per-asset digest as part of every release; we cross-check
-# our download against it so a bad or mid-publish snapshot can never corrupt the
-# pin with bytes that don't match the official release. A jq lookup keeps this
-# free of associative arrays, so it runs on macOS's bash 3.2.
+# GitHub publishes a per-asset digest as part of every release; using it avoids
+# downloading the assets in the update script and lets nix fetch only what
+# changed, once, at build time. A jq lookup keeps this free of associative
+# arrays, so it runs on macOS's bash 3.2.
 published_digest() {
   echo "$release_json" \
     | jq -r --arg name "$1" \
         '.assets[] | select(.name == $name and .digest != null) | .digest | sub("^sha256:"; "")'
 }
 
+to_sri() {
+  if nix hash to-sri --type sha256 "$1" 2> /dev/null; then
+    return
+  fi
+  nix hash convert --hash-algo sha256 --to sri "$1"
+}
+
 TMPDIR=$(mktemp -d)
 trap 'rm -rf "$TMPDIR"' EXIT
 
 # Fetch an asset, verify it against GitHub's published digest, and print its SRI
-# hash. Two platforms share this overlay now: the darwin build takes the
-# universal .dmg, the Linux build the x86_64 tarball.
+# hash. Only used when GitHub has no published digest for an asset.
 fetch_verified() {
   local asset="$1"
   local url="https://github.com/zen-browser/desktop/releases/download/${version}/${asset}"
@@ -40,8 +52,6 @@ fetch_verified() {
   echo "Downloading $url ..." >&2
   curl -fsSL -o "$file" "$url"
 
-  # Refuse to continue if the download's bytes don't match GitHub's published
-  # digest. Under `set -e`, returning 1 aborts before any hash is written.
   local expected
   expected=$(published_digest "$asset")
   if [ -n "$expected" ]; then
@@ -61,8 +71,23 @@ fetch_verified() {
   nix hash file --type sha256 "$file"
 }
 
-darwin_hash=$(fetch_verified "zen.macos-universal.dmg")
-linux_hash=$(fetch_verified "zen.linux-x86_64.tar.xz")
+# Prefer GitHub's published digest (no download); fall back to downloading and
+# hashing only for an asset that lacks one. Two platforms share this overlay: the
+# darwin build takes the universal .dmg, the Linux build the x86_64 tarball.
+hash_for() {
+  local asset="$1" expected
+  expected=$(published_digest "$asset")
+  if [ -n "$expected" ]; then
+    echo "OK: $asset hash from GitHub's published digest (sha256:$expected)" >&2
+    to_sri "$expected"
+  else
+    echo "WARNING: no published digest for $asset; downloading to hash" >&2
+    fetch_verified "$asset"
+  fi
+}
+
+darwin_hash=$(hash_for "zen.macos-universal.dmg")
+linux_hash=$(hash_for "zen.linux-x86_64.tar.xz")
 
 echo "darwin SRI: $darwin_hash"
 echo "linux  SRI: $linux_hash"

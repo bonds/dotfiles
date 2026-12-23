@@ -12,6 +12,10 @@
 #
 #   bin/check             # everything
 #   bin/check --skip-nix  # docs, fish/shell checks, tests and ruff (non-nix pushes)
+#
+# NR_CHECK_BACKGROUND=1 marks a check running alongside a build (nr --update).
+# nr nices that process, but nix-daemon builds do not inherit nice/taskpolicy,
+# so in this mode the nix build checks also cap their own fan-out.
 set -euo pipefail
 
 root="$(cd "$(dirname "$0")/.." && pwd)"
@@ -65,14 +69,19 @@ if [ ! -f "$flake_dir/flake.nix" ]; then
 fi
 cd "$flake_dir"
 
+nix_opts=()
+if [ "${NR_CHECK_BACKGROUND:-0}" = 1 ]; then
+	nix_opts=(--max-jobs 2 --cores 2)
+fi
+
 echo "check: nix flake check --no-build --all-systems (evaluates every check and host)..."
-if ! nix flake check --no-build --all-systems --no-write-lock-file; then
+if ! nix flake check --no-build --all-systems --no-write-lock-file ${nix_opts[@]+"${nix_opts[@]}"}; then
 	echo "check: nix flake check (eval) FAILED." >&2
 	exit 1
 fi
 
 echo "check: nix flake check -L (builds this system's checks)..."
-if ! nix flake check -L --no-write-lock-file; then
+if ! nix flake check -L --no-write-lock-file ${nix_opts[@]+"${nix_opts[@]}"}; then
 	echo "check: nix flake check FAILED." >&2
 	exit 1
 fi
@@ -80,17 +89,41 @@ fi
 # Direct evals catch real config regressions (e.g. path typos like zen-icon) that
 # the sandboxed `nix eval` inside the check derivations misses on macOS (the
 # inner nix can't reach the daemon store as nixbld). Runs as the invoking user.
-echo "check: directly evaluating machine configs..."
-for target in \
-	nixosConfigurations.sophrosyne \
-	nixosConfigurations.metanoia \
-	darwinConfigurations.accismus; do
+# The three hosts are independent, so evaluate them in parallel; results are
+# still reported in fixed order and every failure is named.
+echo "check: directly evaluating machine configs (in parallel)..."
+eval_tmp="$(mktemp -d "${TMPDIR:-/tmp}/check-evals.XXXXXX")" || exit 1
+trap 'rm -rf "${eval_tmp:?}"' EXIT
+eval_targets=(
+	nixosConfigurations.sophrosyne
+	nixosConfigurations.metanoia
+	darwinConfigurations.accismus
+)
+eval_pids=()
+for target in "${eval_targets[@]}"; do
 	echo "  evaluating .#$target..."
-	if ! out=$(nix eval --raw ".#$target.config.system.build.toplevel.drvPath" 2>&1); then
-		printf '%s\n' "$out" >&2
+	(
+		set +e
+		out=$(nix eval --raw ".#$target.config.system.build.toplevel.drvPath" 2>&1)
+		rc=$?
+		printf '%s' "$out" >"$eval_tmp/$target.out"
+		printf '%s\n' "$rc" >"$eval_tmp/$target.rc"
+	) &
+	eval_pids+=("$!")
+done
+eval_failed=0
+for i in "${!eval_targets[@]}"; do
+	target="${eval_targets[$i]}"
+	wait "${eval_pids[$i]}" 2>/dev/null || true
+	rc="$(cat "$eval_tmp/$target.rc" 2>/dev/null || echo 1)"
+	if [ "$rc" -ne 0 ]; then
+		cat "$eval_tmp/$target.out" >&2
 		echo "check: direct eval of .#$target FAILED." >&2
-		exit 1
+		eval_failed=1
 	fi
 done
+if [ "$eval_failed" -ne 0 ]; then
+	exit 1
+fi
 
 echo "check: all checks passed."

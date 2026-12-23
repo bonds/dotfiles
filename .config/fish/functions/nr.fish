@@ -151,6 +151,7 @@ function __nr_run
     end
 
     # (A) tee log: build output truncates last.log, switch output appends.
+    command mkdir -p $HOME/.cache/nr
     set -l _nr_log $HOME/.cache/nr/last.log
     set -l _nr_old_system
     set -l _nr_new_system
@@ -160,6 +161,32 @@ function __nr_run
     set -l _nr_inputs
     set -l _nr_switch_ok 0
     set -l _nr_unpinned no
+    # Unattended runs (tmux worker / agent / timer) lower the priority of the
+    # update work and pin probes; an interactive run keeps them at full speed.
+    # `env` is the no-op prefix so the command is never empty.
+    set -l _nr_nice env
+    if not status is-interactive
+        if command -q taskpolicy
+            set _nr_nice taskpolicy -b -d throttle nice -n 19
+        else if command -q nice
+            set _nr_nice nice -n 19
+        end
+    end
+    # The speculative push gate always runs in the background, so it is always
+    # niced (taskpolicy adds macOS background I/O throttle; nice lowers CPU).
+    set -l _nr_check_nice env
+    if command -q taskpolicy
+        set _nr_check_nice taskpolicy -b -d throttle nice -n 19
+    else if command -q nice
+        set _nr_check_nice nice -n 19
+    end
+    set -l _nr_check_pid ""
+    set -l _nr_check_dir ""
+    set -l _nr_check_tree ""
+    set -l _nr_check_log $HOME/.cache/nr/last-check.log
+    set -l _nr_check_rcfile ""
+    set -l _nr_cand_tree ""
+    set -l _nr_head_tree ""
     if test "$_os" = darwin
         set _nr_old_system (command readlink -f /nix/var/nix/profiles/system 2>/dev/null)
     else
@@ -187,33 +214,50 @@ function __nr_run
         set i (math $i + 1)
     end
     if test "$_nr_update" = yes
-        # pi is a rev-pinned flake input; follow its GitHub releases.
+        # The update scripts touch independent pin files, so run them in
+        # parallel (niced when unattended). Each writes to its own log, printed
+        # in fixed order below; a failing script is named but does not stop the
+        # others, matching the old sequential behavior.
         set -l _pwd $PWD
         cd $HOME/.config/nix
-        bash pkgs/pi/update.sh
-        # swival vendors its own wheel set (both platforms) from upstream's
-        # uv.lock, so its bump is platform-independent — same place as pi.
-        bash pkgs/swival/update.sh
-        cd $_pwd
+        set -l _nr_update_scripts pkgs/pi/update.sh pkgs/swival/update.sh
         if test "$_os" = darwin
-            set -l _pwd $PWD
-            cd $HOME/.config/nix
-            bash modules/overlays/zen-browser/update.sh
-            bash modules/overlays/opencode/update.sh
-            bash modules/overlays/osaurus/update.sh
-            bash modules/overlays/openfang/update.sh
-            bash modules/overlays/ghostty/update.sh
-            bash modules/overlays/orca-ade/update.sh
-            alejandra modules/overlays/opencode/default.nix modules/overlays/osaurus/default.nix modules/overlays/openfang/default.nix modules/overlays/ghostty/default.nix modules/overlays/orca-ade/default.nix
-            cd $_pwd
+            set -a _nr_update_scripts modules/overlays/zen-browser/update.sh modules/overlays/opencode/update.sh modules/overlays/osaurus/update.sh modules/overlays/openfang/update.sh modules/overlays/ghostty/update.sh modules/overlays/orca-ade/update.sh
         else
-            set -l _pwd $PWD
-            cd $HOME/.config/nix
-            bash pkgs/bedrock-server/update.sh
-            bash pkgs/rsync-tmbackup/update.sh
-            alejandra pkgs/bedrock-server/default.nix pkgs/rsync-tmbackup/default.nix
-            cd $_pwd
+            set -a _nr_update_scripts pkgs/bedrock-server/update.sh pkgs/rsync-tmbackup/update.sh
         end
+        set -l _nr_upd_dir (mktemp -d $HOME/.cache/nr/update.XXXXXX)
+        set -l _nr_upd_pids
+        set -l _nr_upd_logs
+        set -l _nr_upd_rcs
+        set -l _nr_upd_names
+        for _nr_script in $_nr_update_scripts
+            set -l _nr_key (string replace -a / _ -- $_nr_script)
+            set -l _nr_log $_nr_upd_dir/$_nr_key.log
+            set -l _nr_rc $_nr_upd_dir/$_nr_key.rc
+            $_nr_nice sh -c 'bash "$1" >"$2" 2>&1; printf "%s\n" "$?" >"$3"' sh $_nr_script $_nr_log $_nr_rc &
+            set -a _nr_upd_pids $last_pid
+            set -a _nr_upd_logs $_nr_log
+            set -a _nr_upd_rcs $_nr_rc
+            set -a _nr_upd_names $_nr_script
+        end
+        for _nr_pid in $_nr_upd_pids
+            wait $_nr_pid 2>/dev/null
+        end
+        for _nr_i in (seq 1 (count $_nr_upd_names))
+            cat $_nr_upd_logs[$_nr_i]
+            set -l _nr_rc (string trim < $_nr_upd_rcs[$_nr_i] 2>/dev/null)
+            if test "$_nr_rc" != 0
+                echo "nr: $_nr_upd_names[$_nr_i] FAILED (exit $_nr_rc)" >&2
+            end
+        end
+        command rm -rf $_nr_upd_dir
+        if test "$_os" = darwin
+            alejandra modules/overlays/opencode/default.nix modules/overlays/osaurus/default.nix modules/overlays/openfang/default.nix modules/overlays/ghostty/default.nix modules/overlays/orca-ade/default.nix
+        else
+            alejandra pkgs/bedrock-server/default.nix pkgs/rsync-tmbackup/default.nix
+        end
+        cd $_pwd
     end
     # Refresh flake inputs as the invoking user (never as root, so flake.lock
     # stays owned by scott), then switch with direct sudo/doas elevation.
@@ -232,20 +276,98 @@ function __nr_run
             #              expire on their own
             # The other half — CREATING a pin when an update breaks the build —
             # runs in the retry loop below.
-            bash $HOME/.config/nix/nr-pins snapshot
+            $_nr_nice bash $HOME/.config/nix/nr-pins snapshot
             if test $status -ne 0
                 echo "nr: WARNING — could not snapshot the current input revs;" >&2
                 echo "    if this update breaks the build, the culprit cannot be pinned back." >&2
             end
-            bash $HOME/.config/nix/nr-pins check
+            $_nr_nice bash $HOME/.config/nix/nr-pins check
             if test $status -eq 2
                 set _nr_unpinned yes
             end
-            nix flake update
+            $_nr_nice nix flake update
         else
-            nix flake update $_nr_inputs
+            $_nr_nice nix flake update $_nr_inputs
         end
         cd $_pwd
+    end
+    # Speculatively run the push gate in the background while `nh` builds: the
+    # update tree is final once `nix flake update` has run (unless a failed build
+    # later reverts a pin), and a check that fails is discovered at the same
+    # elapsed time as running it at push time. The check runs niced and writes
+    # its output to ~/.cache/nr/last-check.log; after the switch the committed
+    # tree is compared with the checked tree before reusing the verdict.
+    if test "$_nr_update" = yes
+        set -l _nr_branch (git --git-dir=$_nr_git --work-tree=$HOME symbolic-ref --quiet --short HEAD 2>/dev/null)
+        if test -n "$_nr_branch"
+            set -l _nr_tmp_index (mktemp)
+            if test -n "$_nr_tmp_index"
+                command rm -f $_nr_tmp_index
+                set -l _nr_stage_ok 0
+                if env GIT_INDEX_FILE=$_nr_tmp_index git --git-dir=$_nr_git --work-tree=$HOME read-tree HEAD >/dev/null 2>&1
+                    set -l _nr_files (__nr_update_files $_nr_git)
+                    if test (count $_nr_files) -eq 0
+                        set _nr_stage_ok 1
+                    else if env GIT_INDEX_FILE=$_nr_tmp_index git --git-dir=$_nr_git --work-tree=$HOME add $_nr_files >/dev/null 2>&1
+                        set _nr_stage_ok 1
+                    end
+                end
+                if test $_nr_stage_ok -eq 1
+                    set _nr_cand_tree (env GIT_INDEX_FILE=$_nr_tmp_index git --git-dir=$_nr_git --work-tree=$HOME write-tree 2>/dev/null)
+                    set _nr_head_tree (git --git-dir=$_nr_git --work-tree=$HOME rev-parse 'HEAD^{tree}' 2>/dev/null)
+                    set -l _nr_ahead_now 1
+                    if git --git-dir=$_nr_git --work-tree=$HOME rev-parse --verify -q origin/main >/dev/null 2>&1
+                        set _nr_ahead_now (git --git-dir=$_nr_git --work-tree=$HOME rev-list --count origin/main..HEAD 2>/dev/null)
+                        test -n "$_nr_ahead_now"; or set _nr_ahead_now 1
+                    end
+                    if test -n "$_nr_cand_tree"
+                        if test "$_nr_cand_tree" != "$_nr_head_tree"; or test "$_nr_ahead_now" != 0
+                            # Same split as the pre-push hook / bin/push-both.
+                            set -l _nr_run_nix 0
+                            if test "$_nr_cand_tree" != "$_nr_head_tree"
+                                set _nr_run_nix 1
+                            else
+                                for _nr_remote in origin sophrosyne
+                                    set -l _nr_ref refs/remotes/$_nr_remote/$_nr_branch
+                                    if not git --git-dir=$_nr_git --work-tree=$HOME rev-parse --verify -q $_nr_ref >/dev/null 2>&1
+                                        set _nr_run_nix 1
+                                    else
+                                        set -l _nr_changed (git --git-dir=$_nr_git --work-tree=$HOME diff --name-only $_nr_ref HEAD 2>/dev/null)
+                                        if test (count $_nr_changed) -gt 0; and string match -q '.config/nix/*' -- $_nr_changed
+                                            set _nr_run_nix 1
+                                        end
+                                    end
+                                end
+                            end
+                            set -l _nr_new_check_dir (mktemp -d $HOME/.cache/nr/check.XXXXXX)
+                            if test -n "$_nr_new_check_dir"
+                                git --git-dir=$_nr_git --work-tree=$HOME archive $_nr_cand_tree 2>/dev/null | tar -x -C $_nr_new_check_dir 2>/dev/null
+                                set -l _nr_arc_status $pipestatus
+                                if test $_nr_arc_status[1] -eq 0; and test $_nr_arc_status[2] -eq 0; and test -x $_nr_new_check_dir/bin/check
+                                    set _nr_check_dir $_nr_new_check_dir
+                                    set _nr_check_tree $_nr_cand_tree
+                                    set -l _nr_check_flags
+                                    if test $_nr_run_nix -eq 0
+                                        set _nr_check_flags --skip-nix
+                                    end
+                                    command rm -f $_nr_check_log
+                                    set _nr_check_rcfile $_nr_check_dir/rc
+                                    printf '%s\n' '#!/bin/sh' 'NR_CHECK_BACKGROUND=1 "$@" >"$NR_CHECK_LOG" 2>&1' 'printf "%s\n" "$?" >"$NR_CHECK_RC"' >$_nr_check_dir/run-check.sh
+                                    env NR_CHECK_LOG=$_nr_check_log NR_CHECK_RC=$_nr_check_rcfile $_nr_check_nice sh $_nr_check_dir/run-check.sh bash $_nr_check_dir/bin/check $_nr_check_flags &
+                                    set _nr_check_pid $last_pid
+                                    echo "nr: bin/check started in the background on the candidate tree (log: $_nr_check_log)"
+                                else
+                                    command rm -rf $_nr_new_check_dir
+                                end
+                            end
+                        end
+                    end
+                    command rm -f $_nr_tmp_index
+                else
+                    command rm -f $_nr_tmp_index
+                end
+            end
+        end
     end
     # NOTE: a build failure during --update is triaged automatically (see the
     # retry loop below). Two things get undone without asking:
@@ -271,86 +393,137 @@ function __nr_run
     set -l _nr_verify_failed no
     set -l _nr_attempt 0
     set -l _nr_build_ok 1
-    while true
-        set _nr_attempt (math $_nr_attempt + 1)
-        if test "$_os" = darwin
-            nh darwin build $HOME/.config/nix $_nr_args 2>&1 | tee $_nr_log
-            set _nr_build_ok $pipestatus[1]
-        else
-            nh os build $HOME/.config/nix $_nr_args 2>&1 | tee $_nr_log
-            set _nr_build_ok $pipestatus[1]
+    set -l _nr_skipped_build 0
+    # If an update produced no changes at all and this exact HEAD was already
+    # built and switched to the current system, there is nothing to rebuild.
+    if test "$_nr_update" = yes; and test (count $_nr_args) -eq 0; and test (count $_nr_inputs) -eq 0
+        if test -n "$_nr_cand_tree"; and test "$_nr_cand_tree" = "$_nr_head_tree"
+            if test -z (git --git-dir=$_nr_git --work-tree=$HOME status --porcelain --untracked-files=all -- .config/nix 2>/dev/null)
+                set -l _nr_stamp_file $HOME/.cache/nr/last-built
+                if test -f $_nr_stamp_file
+                    set -l _nr_stamp (string split \n -- (string trim < $_nr_stamp_file))
+                    set -l _nr_cur_system
+                    if test "$_os" = darwin
+                        set _nr_cur_system (command readlink -f /nix/var/nix/profiles/system 2>/dev/null)
+                    else
+                        set _nr_cur_system (command readlink -f /run/current-system 2>/dev/null)
+                    end
+                    set -l _nr_head_sha (git --git-dir=$_nr_git --work-tree=$HOME rev-parse HEAD 2>/dev/null)
+                    if test (count $_nr_stamp) -ge 2; and test -n "$_nr_cur_system"; and test "$_nr_stamp[1]" = "$_nr_head_sha"; and test "$_nr_stamp[2]" = "$_nr_cur_system"
+                        set _nr_skipped_build 1
+                    end
+                end
+            end
         end
-        if test $_nr_build_ok -eq 0
-            # The build succeeded. Smoke-test the prebuilt packages it produced
-            # before switching to them: a release can build and still be broken
-            # (won't start, wrong payload, broken code signature, a config the
-            # new binary rejects). `nr-pins verify` runs each overlay's optional
-            # verify.sh against the freshly built store path and, on failure,
-            # reverts that bump the same way diagnose undoes a failed build — so
-            # exit 3 means "rebuild with the last-good pin".
-            #
-            # The new system path comes from nh's own output (`>>> /nix/store/…`)
-            # in the log we already tee. A no-change build prints no such line,
-            # and then there is nothing new to verify.
-            set -l _nr_sys (grep -oE '/nix/store/[a-z0-9]{32}-(darwin|nixos)-system[0-9A-Za-z._-]*' $_nr_log 2>/dev/null | tail -1)
-            if test -n "$_nr_sys"
-                bash $HOME/.config/nix/nr-pins verify $_nr_sys
-                set -l _nr_verify $status
-                if test $_nr_verify -eq 3
-                    set _nr_reverted yes
-                    echo "nr: a package failed its smoke test — rolled back to its last-good pin, rebuilding"
+    end
+    if test $_nr_skipped_build -eq 1
+        echo "nr: already built "(git --git-dir=$_nr_git --work-tree=$HOME rev-parse --short HEAD 2>/dev/null)"; skipping build and switch"
+        set _nr_build_ok 0
+        set _nr_switch_ok 0
+    else
+        while true
+            set _nr_attempt (math $_nr_attempt + 1)
+            if test "$_os" = darwin
+                nh darwin build $HOME/.config/nix $_nr_args 2>&1 | tee $_nr_log
+                set _nr_build_ok $pipestatus[1]
+            else
+                nh os build $HOME/.config/nix $_nr_args 2>&1 | tee $_nr_log
+                set _nr_build_ok $pipestatus[1]
+            end
+            if test $_nr_build_ok -eq 0
+                # The build succeeded. Smoke-test the prebuilt packages it produced
+                # before switching to them: a release can build and still be broken
+                # (won't start, wrong payload, broken code signature, a config the
+                # new binary rejects). `nr-pins verify` runs each overlay's optional
+                # verify.sh against the freshly built store path and, on failure,
+                # reverts that bump the same way diagnose undoes a failed build — so
+                # exit 3 means "rebuild with the last-good pin".
+                #
+                # The new system path comes from nh's own output (`>>> /nix/store/…`)
+                # in the log we already tee. A no-change build prints no such line,
+                # and then there is nothing new to verify.
+                set -l _nr_sys (grep -oE '/nix/store/[a-z0-9]{32}-(darwin|nixos)-system[0-9A-Za-z._-]*' $_nr_log 2>/dev/null | tail -1)
+                if test -n "$_nr_sys"
+                    bash $HOME/.config/nix/nr-pins verify $_nr_sys
+                    set -l _nr_verify $status
+                    if test $_nr_verify -eq 3
+                        set _nr_reverted yes
+                        echo "nr: a package failed its smoke test — rolled back to its last-good pin, rebuilding"
+                        # The tree changed, so the speculative check is stale.
+                        if test -n "$_nr_check_pid"
+                            __nr_kill_tree $_nr_check_pid
+                            wait $_nr_check_pid 2>/dev/null
+                            set _nr_check_pid ""
+                        end
+                        if test -n "$_nr_check_dir"; and test -d "$_nr_check_dir"
+                            command rm -rf "$_nr_check_dir"
+                            set _nr_check_dir ""
+                            set _nr_check_tree ""
+                        end
+                        continue
+                    else if test $_nr_verify -ne 0
+                        echo "nr: a package failed its smoke test and could not be rolled back; not switching" >&2
+                        set _nr_verify_failed yes
+                        set _nr_build_ok 1
+                        break
+                    end
+                end
+                break
+            end
+            # The build failed. If this run updated the inputs, ask nr-pins whether
+            # the failure is a regression it can undo: it reads the failing
+            # derivation out of the log and either
+            #   - restores a prebuilt-overlay directory whose just-bumped package is
+            #     the failing derivation (git checkout of the last committed pin), or
+            #   - for each nixpkgs-family input that moved, probes whether that
+            #     input's branch head would have to BUILD the failing package from
+            #     source; if so it pins the input back to the snapshot rev (the last
+            #     rev that worked).
+            # Either way we rebuild. A failure that neither explains — i.e. our own
+            # code — is never touched. Bounded, so an undo that does not actually
+            # help cannot loop forever.
+            if test "$_nr_update" = yes; and test $_nr_attempt -lt 3
+                bash $HOME/.config/nix/nr-pins diagnose $_nr_log
+                set -l _nr_diag $status
+                # 2 = an input was pinned (registry + flake.nix changed);
+                # 3 = an overlay bump was reverted (working tree restored, no
+                #     registry change). Both mean "rebuild"; the commit message
+                #     below has to say which actually happened.
+                if test $_nr_diag -eq 2 -o $_nr_diag -eq 3
+                    if test $_nr_diag -eq 3
+                        set _nr_reverted yes
+                    else
+                        set _nr_pinned yes
+                    end
+                    echo "nr: rolled a dependency back to its last-good pin — rebuilding"
+                    # The tree changed, so the speculative check is stale.
+                    if test -n "$_nr_check_pid"
+                        __nr_kill_tree $_nr_check_pid
+                        wait $_nr_check_pid 2>/dev/null
+                        set _nr_check_pid ""
+                    end
+                    if test -n "$_nr_check_dir"; and test -d "$_nr_check_dir"
+                        command rm -rf "$_nr_check_dir"
+                        set _nr_check_dir ""
+                        set _nr_check_tree ""
+                    end
                     continue
-                else if test $_nr_verify -ne 0
-                    echo "nr: a package failed its smoke test and could not be rolled back; not switching" >&2
-                    set _nr_verify_failed yes
-                    set _nr_build_ok 1
-                    break
                 end
             end
             break
         end
-        # The build failed. If this run updated the inputs, ask nr-pins whether
-        # the failure is a regression it can undo: it reads the failing
-        # derivation out of the log and either
-        #   - restores a prebuilt-overlay directory whose just-bumped package is
-        #     the failing derivation (git checkout of the last committed pin), or
-        #   - for each nixpkgs-family input that moved, probes whether that
-        #     input's branch head would have to BUILD the failing package from
-        #     source; if so it pins the input back to the snapshot rev (the last
-        #     rev that worked).
-        # Either way we rebuild. A failure that neither explains — i.e. our own
-        # code — is never touched. Bounded, so an undo that does not actually
-        # help cannot loop forever.
-        if test "$_nr_update" = yes; and test $_nr_attempt -lt 3
-            bash $HOME/.config/nix/nr-pins diagnose $_nr_log
-            set -l _nr_diag $status
-            # 2 = an input was pinned (registry + flake.nix changed);
-            # 3 = an overlay bump was reverted (working tree restored, no
-            #     registry change). Both mean "rebuild"; the commit message
-            #     below has to say which actually happened.
-            if test $_nr_diag -eq 2 -o $_nr_diag -eq 3
-                if test $_nr_diag -eq 3
-                    set _nr_reverted yes
-                else
-                    set _nr_pinned yes
-                end
-                echo "nr: rolled a dependency back to its last-good pin — rebuilding"
-                continue
+        if test $_nr_build_ok -eq 0
+            if test "$_os" = darwin
+                sudo /run/current-system/sw/bin/darwin-rebuild switch --flake $HOME/.config/nix $_nr_args 2>&1 | tee -a $_nr_log
+                set _nr_switch_ok $pipestatus[1]
+            else
+                doas /run/current-system/sw/bin/nixos-rebuild switch --flake $HOME/.config/nix $_nr_args 2>&1 | tee -a $_nr_log
+                set _nr_switch_ok $pipestatus[1]
             end
-        end
-        break
-    end
-    if test $_nr_build_ok -eq 0
-        if test "$_os" = darwin
-            sudo /run/current-system/sw/bin/darwin-rebuild switch --flake $HOME/.config/nix $_nr_args 2>&1 | tee -a $_nr_log
-            set _nr_switch_ok $pipestatus[1]
         else
-            doas /run/current-system/sw/bin/nixos-rebuild switch --flake $HOME/.config/nix $_nr_args 2>&1 | tee -a $_nr_log
-            set _nr_switch_ok $pipestatus[1]
+            # Build failed — treat as a failed switch (skips commit/push)
+            set _nr_switch_ok 1
         end
-    else
-        # Build failed — treat as a failed switch (skips commit/push)
-        set _nr_switch_ok 1
     end
     if test "$_nr_update" = yes; and test "$_nr_switch_ok" -eq 0
         # Commit the version bumps the update scripts + nh generated, then push.
@@ -387,20 +560,7 @@ function __nr_run
         # listed here, so every swival bump left $HOME dirty and the next `nr`
         # refused to apply main. Fall back to the committed copy, like nr-guard
         # does, for a $HOME that predates the script.
-        set -l _nr_files
-        if test -x $HOME/bin/nr-update-recover
-            set _nr_files ($HOME/bin/nr-update-recover --paths)
-        else
-            set _nr_files (git --git-dir=$_nr_git --work-tree=$HOME show main:bin/nr-update-recover 2>/dev/null | bash -s -- --paths)
-        end
-        # nr-pins is the engine, not its output: committed when it changed (a pin
-        # that nr-pins added or dropped ships with the bump) but never restored by
-        # nr-update-recover, because it is a script people edit.
-        for _nr_f in $HOME/.config/nix/nr-pins
-            if test -e $_nr_f
-                set -a _nr_files $_nr_f
-            end
-        end
+        set -l _nr_files (__nr_update_files $_nr_git)
         if test (count $_nr_files) -gt 0
             git --git-dir=$_nr_git --work-tree=$HOME add $_nr_files
         end
@@ -430,20 +590,104 @@ function __nr_run
         end
         set -l _nr_push_log $HOME/.cache/nr/last-push.log
         if test "$_nr_ahead" != 0
-            command rm -f $_nr_push_log
-            git --git-dir=$_nr_git --work-tree=$HOME push origin 2>&1 | command tee -a $_nr_push_log
-            set -l _nr_push_ok $pipestatus[1]
-            if test $_nr_push_ok -ne 0
-                echo "nr: push to origin FAILED — the bump is committed but not pushed; re-run nr" >&2
-                echo "nr: push output saved at $_nr_push_log" >&2
-            end
-            if test "$_os" = darwin
-                git --git-dir=$_nr_git --work-tree=$HOME push sophrosyne 2>&1 | command tee -a $_nr_push_log
-                set _nr_push_ok $pipestatus[1]
-                if test $_nr_push_ok -ne 0
-                    echo "nr: push to sophrosyne FAILED — the bump is committed but not pushed; re-run nr" >&2
-                    echo "nr: push output saved at $_nr_push_log" >&2
+            set -l _nr_head_tree (git --git-dir=$_nr_git --work-tree=$HOME rev-parse 'HEAD^{tree}' 2>/dev/null)
+            set -l _nr_check_ok 1
+            if test -n "$_nr_check_pid"; and test "$_nr_check_tree" = "$_nr_head_tree"
+                if kill -0 $_nr_check_pid 2>/dev/null
+                    echo "nr: waiting for the background check to finish..."
                 end
+                wait $_nr_check_pid 2>/dev/null
+                set _nr_check_pid ""
+                set -l _nr_rc (string trim < $_nr_check_rcfile 2>/dev/null)
+                if test "$_nr_rc" = 0
+                    echo "nr: background check passed"
+                else
+                    set _nr_check_ok 0
+                    echo "nr: background check FAILED — push aborted." >&2
+                    if test -s $_nr_check_log
+                        tail -n 40 $_nr_check_log >&2
+                    end
+                    echo "nr: full check output saved at $_nr_check_log" >&2
+                end
+                if test -n "$_nr_check_dir"; and test -d "$_nr_check_dir"
+                    command rm -rf "$_nr_check_dir"
+                    set _nr_check_dir ""
+                end
+            else
+                # Tree changed (revert/pin) or the check never started: stop the
+                # stale job and run the gate synchronously on the committed tree.
+                if test -n "$_nr_check_pid"
+                    __nr_kill_tree $_nr_check_pid
+                    wait $_nr_check_pid 2>/dev/null
+                    set _nr_check_pid ""
+                end
+                if test -n "$_nr_check_dir"; and test -d "$_nr_check_dir"
+                    command rm -rf "$_nr_check_dir"
+                    set _nr_check_dir ""
+                end
+                set -l _nr_fb_dir (mktemp -d $HOME/.cache/nr/check.XXXXXX)
+                set -l _nr_fb_ok 0
+                if test -n "$_nr_fb_dir"
+                    git --git-dir=$_nr_git --work-tree=$HOME archive HEAD 2>/dev/null | tar -x -C $_nr_fb_dir 2>/dev/null
+                    set -l _nr_fb_arc $pipestatus
+                    if test $_nr_fb_arc[1] -eq 0; and test $_nr_fb_arc[2] -eq 0; and test -x $_nr_fb_dir/bin/check
+                        echo "nr: running bin/check on the committed tree..."
+                        command rm -f $_nr_check_log
+                        bash $_nr_fb_dir/bin/check 2>&1 | command tee $_nr_check_log
+                        set _nr_fb_ok $pipestatus[1]
+                    end
+                    command rm -rf "$_nr_fb_dir"
+                end
+                if test $_nr_fb_ok -ne 0
+                    set _nr_check_ok 0
+                    echo "nr: check FAILED — push aborted." >&2
+                    echo "nr: full check output saved at $_nr_check_log" >&2
+                end
+            end
+            if test $_nr_check_ok -eq 1
+                set -l _nr_branch (git --git-dir=$_nr_git --work-tree=$HOME symbolic-ref --quiet --short HEAD 2>/dev/null)
+                set -l _nr_head_sha (git --git-dir=$_nr_git --work-tree=$HOME rev-parse HEAD 2>/dev/null)
+                command rm -f $_nr_push_log
+                if test -n "$_nr_branch"
+                    # The gate above ran on this exact tree, so push both remotes
+                    # with --no-verify and verify each remote-tracking ref like
+                    # bin/push-both does. Never force-push.
+                    for _nr_remote in origin sophrosyne
+                        if test "$_nr_remote" = sophrosyne; and test "$_os" != darwin
+                            continue
+                        end
+                        git --git-dir=$_nr_git --work-tree=$HOME push --no-verify $_nr_remote $_nr_branch 2>&1 | command tee -a $_nr_push_log
+                        set -l _nr_push_ok $pipestatus[1]
+                        if test $_nr_push_ok -ne 0
+                            echo "nr: push to $_nr_remote FAILED — the bump is committed but not pushed; re-run nr" >&2
+                            echo "nr: push output saved at $_nr_push_log" >&2
+                        end
+                    end
+                    for _nr_remote in origin sophrosyne
+                        if test "$_nr_remote" = sophrosyne; and test "$_os" != darwin
+                            continue
+                        end
+                        set -l _nr_ref refs/remotes/$_nr_remote/$_nr_branch
+                        set -l _nr_got (git --git-dir=$_nr_git --work-tree=$HOME rev-parse --verify -q $_nr_ref 2>/dev/null)
+                        if test "$_nr_got" != "$_nr_head_sha"
+                            printf 'nr: %s/%s is at %s, expected %s\n' "$_nr_remote" "$_nr_branch" "$_nr_got" "$_nr_head_sha" >&2
+                            echo "nr: push output saved at $_nr_push_log" >&2
+                        end
+                    end
+                else
+                    echo "nr: push skipped — detached HEAD has no branch to push" >&2
+                end
+            end
+        else
+            # Nothing to push: no need to keep the speculative check running.
+            if test -n "$_nr_check_pid"
+                __nr_kill_tree $_nr_check_pid
+                wait $_nr_check_pid 2>/dev/null
+                set _nr_check_pid ""
+            end
+            if test -n "$_nr_check_dir"; and test -d "$_nr_check_dir"
+                command rm -rf "$_nr_check_dir"
+                set _nr_check_dir ""
             end
         end
         # The commit above moved main from $HOME, which leaves worktree/'s index
@@ -466,6 +710,22 @@ function __nr_run
             echo "nr: working tree has uncommitted bumps — fix the build, then re-run nr"
         end
     end
+    # Remember the HEAD and system generation this run left active, so a later
+    # `nr --update` that produces no diff can skip the build and switch.
+    if test "$_nr_switch_ok" -eq 0
+        set -l _nr_now_system
+        if test "$_os" = darwin
+            set _nr_now_system (command readlink -f /nix/var/nix/profiles/system 2>/dev/null)
+        else
+            set _nr_now_system (command readlink -f /run/current-system 2>/dev/null)
+        end
+        set -l _nr_now_head (git --git-dir=$_nr_git --work-tree=$HOME rev-parse HEAD 2>/dev/null)
+        set -l _nr_dirty (git --git-dir=$_nr_git --work-tree=$HOME status --porcelain --untracked-files=all -- .config/nix 2>/dev/null)
+        if test -n "$_nr_now_system"; and test -n "$_nr_now_head"; and test (count $_nr_dirty) -eq 0
+            set -l _nr_stamp_tmp $HOME/.cache/nr/last-built.tmp
+            printf '%s\n%s\n' "$_nr_now_head" "$_nr_now_system" >$_nr_stamp_tmp && command mv -f $_nr_stamp_tmp $HOME/.cache/nr/last-built
+        end
+    end
     # A photo-export rebuild changes the app's code signature, and macOS keys
     # the Photos (TCC) grant to the app's designated requirement — so a rebuild
     # can silently cost the nightly photo backup its access, discovered only
@@ -484,6 +744,17 @@ function __nr_run
     if test "$_nr_old_system" != "$_nr_new_system"; and command --query what-changed
         what-changed "$_nr_old_system" "$_nr_new_system"
     end
+    # A failed build/switch never reaches the push block above; make sure a
+    # speculative check is not left running in the background.
+    if test -n "$_nr_check_pid"
+        __nr_kill_tree $_nr_check_pid
+        wait $_nr_check_pid 2>/dev/null
+        set _nr_check_pid ""
+    end
+    if test -n "$_nr_check_dir"; and test -d "$_nr_check_dir"
+        command rm -rf "$_nr_check_dir"
+        set _nr_check_dir ""
+    end
     # Report the switch, not the last thing printed. Without this the function's
     # exit status is that of the `if` block above, and an unmatched `if` returns
     # 0 — so a failed build exited 0 while nh had just printed "Exited after 1
@@ -494,4 +765,39 @@ function __nr_run
     # (_nr_switch_ok = 0 on success, non-zero on a failed build or switch), so
     # this only makes the existing answer visible to callers.
     return $_nr_switch_ok
+end
+
+function __nr_update_files
+    # Print the update-owned paths (absolute, existing) that nr commits and
+    # resets, including the nr-pins engine itself when it changed.
+    set -l _nr_git $argv[1]
+    set -l _nr_files
+    if test -x $HOME/bin/nr-update-recover
+        set _nr_files ($HOME/bin/nr-update-recover --paths)
+    else
+        set _nr_files (git --git-dir=$_nr_git --work-tree=$HOME show main:bin/nr-update-recover 2>/dev/null | bash -s -- --paths)
+    end
+    for _nr_f in $HOME/.config/nix/nr-pins
+        if test -e $_nr_f
+            set -a _nr_files $_nr_f
+        end
+    end
+    if test (count $_nr_files) -gt 0
+        printf '%s\n' $_nr_files
+    end
+end
+
+function __nr_kill_tree
+    # Recursively terminate a background process tree (best effort). Used to
+    # abandon a speculative bin/check when a rebuild reverts the tree it checks.
+    set -l _nr_pid $argv[1]
+    if test -z "$_nr_pid"
+        return 0
+    end
+    if command -q pgrep
+        for _nr_child in (command pgrep -P $_nr_pid 2>/dev/null)
+            __nr_kill_tree $_nr_child
+        end
+    end
+    command kill -TERM $_nr_pid 2>/dev/null
 end
