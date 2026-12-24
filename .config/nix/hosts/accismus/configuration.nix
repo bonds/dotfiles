@@ -285,6 +285,7 @@ in {
         ../../modules/home/omp.nix
         ../../modules/home/photo-export.nix
         ../../modules/home/pi.nix
+        ../../modules/home/rea.nix
         ../../modules/home/orca.nix
         ../../modules/home/palimpsest.nix
         ../../modules/home/polyptych.nix

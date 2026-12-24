@@ -37,10 +37,12 @@ in {
     duti # set default file handlers for macOS
     flux # blue light filter for sleep
     fortune # random quotes
+    ghidra # Ghidra 12.2, used by REA as its native analysis provider
     google-cloud-sdk # google cloud CLI and friends
     hugo # blog engine
     idris2Packages.idris2Lsp # language service provider for idris2
     idris2Packages.pack # packages manager for idris2
+    jdk25 # full JDK 25 required by Ghidra 12.2 and REA
     pi # Pi coding agent (earendil-works/pi, flake input) wrapped for XDG dirs
     jujutsu # git alternative
     lima # vms for mac
@@ -55,6 +57,7 @@ in {
     pkgs-unstable.openspec # Fission-AI spec-driven development CLI (unstable tracks @latest that the Hermes openspec skills expect)
     openssh # macos ssh doesn't come with resident ssh support
     passage # age-based password manager
+    (pkgs.callPackage ../../pkgs/rea {}) # REA reverse-engineering agent CLI + MCP server (local Darwin package)
     (pkgs.callPackage ../../pkgs/raven {}) # AI-native CLI agent (EverMind-AI Raven)
     (python3.withPackages (p:
       with p; [

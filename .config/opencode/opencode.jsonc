@@ -127,6 +127,14 @@
   },
   "mcp": {
     "servers": {
+      // REA reverse-engineering server (local Darwin package). Node and rea are
+      // stable system-profile symlinks so nix updates do not stale this entry;
+      // the package supplies the Ghidra/JDK paths internally.
+      "rea": {
+        "type": "local",
+        "command": ["/run/current-system/sw/bin/node", "/run/current-system/sw/bin/rea", "mcp"],
+        "disabled": false
+      },
       "sophrosyne": {
         "type": "remote",
         "url": "http://sophrosyne:8892/sse",
