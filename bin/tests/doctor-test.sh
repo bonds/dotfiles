@@ -74,6 +74,16 @@ out="$(run)"
 if printf '%s' "$out" | grep -q 'alpha missing'; then ok "flags a skill missing from a wired path"; else bad "missed the missing skill"; fi
 mv /tmp/doctor-alpha-link "$T/wired/alpha"
 
+mkdir -p "$T/pkg/lib/node_modules/rea-agents/skills/reverse-engineer-anything"
+ln -s "$T/pkg/lib/node_modules/rea-agents/skills/reverse-engineer-anything" "$T/wired/reverse-engineer-anything"
+out="$(run)"; rc=$?
+if [ "$rc" -eq 0 ] && printf '%s' "$out" | grep -q 'in step'; then
+    ok "ignores a package-bundled skill link"
+else
+    bad "flagged the package-bundled REA skill"
+fi
+rm -rf "$T/wired/reverse-engineer-anything" "$T/pkg"
+
 echo "== descriptions and references =="
 grep -v '^description:' "$T/skills/alpha/SKILL.md" >"$T/skills/alpha/SKILL.tmp" && mv "$T/skills/alpha/SKILL.tmp" "$T/skills/alpha/SKILL.md"
 out="$(run)"

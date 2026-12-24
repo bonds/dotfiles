@@ -65,6 +65,12 @@ _WIRED_SKILL_DIRS = (
     ".hermes/skills/dotfiles",
 )
 
+# Package-bundled skills linked into a client directory by home-manager rather
+# than the shared store. REA ships reverse-engineer-anything inside the
+# rea-agents npm package; linking it from the package keeps it in step with the
+# server, so doctor should not flag it as a stray skill.
+_PACKAGE_SKILLS = {"reverse-engineer-anything": "rea-agents"}
+
 
 # Deliberately a fixed list rather than every backticked token: `nr` and `config`
 # are fish functions, so `which` alone reports false failures, and probing every
@@ -92,6 +98,14 @@ def _skills(root: pathlib.Path) -> dict:
         found = re.search(r"(?m)^description:\s*(.*)$", body)
         out[skill.parent.name] = (found.group(1).strip() if found else "", body)
     return out
+
+
+def _package_skill_link(path: pathlib.Path, name: str) -> bool:
+    package = _PACKAGE_SKILLS.get(name)
+    if package is None or not path.is_symlink():
+        return False
+    target = os.path.realpath(path)
+    return f"/lib/node_modules/{package}/skills/{name}" in target
 
 
 def _resolvable(command: str) -> bool:
@@ -154,6 +168,8 @@ def cmd_doctor(args) -> int:
         entries = {p.name for p in path.iterdir() if p.is_dir() and not p.name.startswith(".")}
         extras = sorted(entries - canonical)
         missing = sorted(canonical - entries)
+        package_extras = {extra for extra in extras if _package_skill_link(path / extra, extra)}
+        extras = [extra for extra in extras if extra not in package_extras]
         for extra in extras:
             findings.append(("fail", "skills",
                              f"{str(path).replace(str(HOME), '~')}: {extra} is not in the shared store"))
