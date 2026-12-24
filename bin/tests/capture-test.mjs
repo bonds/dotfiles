@@ -57,8 +57,13 @@ const candidates = (inbox) =>
 				.filter((line) => line.startsWith("- ["))
 		: [];
 
-/** One line per distinct signature means the second identical failure adds none. */
-const waitFor = async (predicate, ms = 2000) => {
+/**
+ * One line per distinct signature means the second identical failure adds none.
+ * The opencode plugin spawns `mem inbox add` with a 5s timeout; under a
+ * throttled background check plus a build, a 2s wait saw nothing while the
+ * child was still running. Wait longer than the plugin's own timeout.
+ */
+const waitFor = async (predicate, ms = 8000) => {
 	const until = Date.now() + ms;
 	while (Date.now() < until) {
 		if (predicate()) return true;
