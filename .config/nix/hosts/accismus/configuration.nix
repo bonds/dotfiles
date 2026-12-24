@@ -276,6 +276,7 @@ in {
         ../../modules/home/crush.nix
         ../../modules/home/direnv.nix
         ../../modules/home/dsh.nix
+        ../../modules/home/dst-controller.nix
         ../../modules/home/fastfetch.nix
         ../../modules/home/halloy.nix
         ../../modules/home/hermes-desktop-app.nix
