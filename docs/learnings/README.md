@@ -131,3 +131,5 @@ lesson that was true once is still a lesson about why it changed.
 - [2026-12-22 — macOS path_helper puts /usr/bin ahead of Nix profiles in login bash](2026-12-22-login-shell-path-helper-nix-paths.md)
 - [2026-12-22 — fish 4.9 waits for background compound commands, and `$$` is not its pid](2026-12-22-fish-background-compound-jobs-wait.md)
 - [2026-12-24 — DST on macOS needs an SDL mapping and a Steam launch-option wrapper](2026-12-24-dst-mac-controller-sdl-mapping.md)
+- [2026-12-24 — fish --no-config leaves fish_function_path unset, and nix-darwin's fish config resets PATH](2026-12-24-fish-tests-config-and-path.md)
+- [2026-12-24 — cache-nix-action v7 fails to merge stores with Determinate Nix 3.25.0](2026-12-24-cache-nix-action-determinate-nix-325.md)

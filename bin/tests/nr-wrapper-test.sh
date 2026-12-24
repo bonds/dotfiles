@@ -41,6 +41,12 @@ expect_out() {
 setup() {
 	rm -rf "${T:?}/home" "${T:?}/tmux" "${T:?}/bin" "${T:?}/release" "${T:?}/out"
 	mkdir -p "$T/home/.config/fish/functions" "$T/bin" "$T/tmux"
+	# System fish config (nix-darwin's /etc/fish/config.fish) may reset PATH
+	# via path_helper before user config runs; put the fixture bin first again.
+	{
+		printf "set -g fish_function_path \"\$HOME/.config/fish/functions\" \$fish_function_path\n"
+		printf "set -gx PATH '%s' \$PATH\n" "$T/bin"
+	} >"$T/home/.config/fish/config.fish"
 	awk '/^function __nr_run/{exit} {print}' "$NR_SRC" >"$T/home/.config/fish/functions/nr.fish"
 	cat >>"$T/home/.config/fish/functions/nr.fish" <<'FISH'
 function __nr_run
@@ -132,7 +138,7 @@ TMUX
 # shellcheck disable=SC2120 # kept argument-capable for ad-hoc extra args
 run_nr() {
 	out=$(HOME="$T/home" PATH="$T/bin:$PATH" FAKE_TMUX_STATE="$T/tmux" \
-		XDG_CONFIG_HOME="$T/home/.config" fish --no-config -c "nr $*" 2>&1)
+		XDG_CONFIG_HOME="$T/home/.config" fish -c "nr $*" 2>&1)
 	rc=$?
 }
 
@@ -146,7 +152,7 @@ wait_session_gone() {
 
 run_nr_bg() {
 	HOME="$T/home" PATH="$T/bin:$PATH" FAKE_TMUX_STATE="$T/tmux" \
-		XDG_CONFIG_HOME="$T/home/.config" fish --no-config -c "nr $*" >"$T/out" 2>&1 &
+		XDG_CONFIG_HOME="$T/home/.config" fish -c "nr $*" >"$T/out" 2>&1 &
 	bg_pid=$!
 }
 
@@ -186,7 +192,7 @@ echo "nr-wrapper"
 # 1. --wait runs the worker, returns its exit status, and preserves spaced args.
 setup
 out=$(HOME="$T/home" PATH="$T/bin:$PATH" FAKE_TMUX_STATE="$T/tmux" \
-	XDG_CONFIG_HOME="$T/home/.config" NR_STUB_RC=7 fish --no-config \
+	XDG_CONFIG_HOME="$T/home/.config" NR_STUB_RC=7 fish \
 	-c 'nr --wait --update "-U" "foo bar"' 2>&1)
 rc=$?
 expect_rc "--wait returns the worker's rc" 7
@@ -206,7 +212,7 @@ fi
 setup
 out=$(HOME="$T/home" PATH="$T/bin:$PATH" FAKE_TMUX_STATE="$T/tmux" \
 	XDG_CONFIG_HOME="$T/home/.config" NR_STUB_RC=3 NR_STUB_DELAY=0.3 \
-	fish --no-config -c 'nr plainarg' 2>&1)
+	fish -c 'nr plainarg' 2>&1)
 rc=$?
 expect_rc "plain detach returns the launcher's 0" 0
 expect_out "plain detach says it started" "started in tmux session 'nr-build'"
@@ -261,7 +267,7 @@ expect_out "joined session without run id says why" "has no run id"
 # 6. --wait joining a session that writes its per-run result succeeds.
 setup
 start_existing_session "joined-run" \
-	"while [ ! -f '$T/release' ]; do sleep 0.02; done; HOME='$T/home' PATH='$T/bin:$PATH' XDG_CONFIG_HOME='$T/home/.config' NR_STUB_RC=5 env NR_RUN_ID=joined-run fish --no-config -c nr"
+	"while [ ! -f '$T/release' ]; do sleep 0.02; done; HOME='$T/home' PATH='$T/bin:$PATH' XDG_CONFIG_HOME='$T/home/.config' NR_STUB_RC=5 env NR_RUN_ID=joined-run fish -c nr"
 run_nr_bg --wait
 wait_for_out "waiting for the existing 'nr-build' session"
 release_session
@@ -275,7 +281,7 @@ setup
 mkdir -p "$T/home/.cache/nr"
 printf '0\n' >"$T/home/.cache/nr/last.rc"
 out=$(HOME="$T/home" PATH="$T/bin:$PATH" FAKE_TMUX_STATE="$T/tmux" \
-	XDG_CONFIG_HOME="$T/home/.config" NR_STUB_KILL=1 fish --no-config \
+	XDG_CONFIG_HOME="$T/home/.config" NR_STUB_KILL=1 fish \
 	-c 'nr --wait' 2>&1)
 rc=$?
 expect_rc "worker killed before result fails" 1
@@ -289,7 +295,7 @@ for i in $(seq -w 1 25); do
 	touch -t "2026010100$i" "$T/home/.cache/nr/result.old-$i"
 done
 out=$(HOME="$T/home" PATH="$T/bin:$PATH" FAKE_TMUX_STATE="$T/tmux" \
-	XDG_CONFIG_HOME="$T/home/.config" fish --no-config -c 'nr --wait' 2>&1)
+	XDG_CONFIG_HOME="$T/home/.config" fish -c 'nr --wait' 2>&1)
 rc=$?
 expect_rc "pruning run succeeds" 0
 newid=$(cat "$T/home/.cache/nr/run.id")
@@ -306,7 +312,7 @@ fi
 setup
 out=$(HOME="$T/home" PATH="$T/bin:$PATH" FAKE_TMUX_STATE="$T/tmux" \
 	XDG_CONFIG_HOME="$T/home/.config" NR_STUB_RC=7 NR_STUB_LOG="failure output" \
-	fish --no-config -c 'nr --wait' 2>&1)
+	fish -c 'nr --wait' 2>&1)
 rc=$?
 expect_rc "failed run returns its rc" 7
 runid=$(cat "$T/home/.cache/nr/run.id")
@@ -321,7 +327,7 @@ fi
 setup
 out=$(HOME="$T/home" PATH="$T/bin:$PATH" FAKE_TMUX_STATE="$T/tmux" \
 	XDG_CONFIG_HOME="$T/home/.config" NR_STUB_RC=0 NR_STUB_LOG="ok output" \
-	fish --no-config -c 'nr --wait' 2>&1)
+	fish -c 'nr --wait' 2>&1)
 rc=$?
 expect_rc "successful run succeeds" 0
 count=$(find "$T/home/.cache/nr" -maxdepth 1 -name 'run.*.log' | wc -l | tr -d ' ')
@@ -338,7 +344,7 @@ for i in $(seq -w 1 25); do
 done
 out=$(HOME="$T/home" PATH="$T/bin:$PATH" FAKE_TMUX_STATE="$T/tmux" \
 	XDG_CONFIG_HOME="$T/home/.config" NR_STUB_RC=7 NR_STUB_LOG="failure output" \
-	fish --no-config -c 'nr --wait' 2>&1)
+	fish -c 'nr --wait' 2>&1)
 rc=$?
 expect_rc "failed run with old logs succeeds" 7
 runid=$(cat "$T/home/.cache/nr/run.id")

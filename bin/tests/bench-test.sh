@@ -53,7 +53,11 @@ SH
 #!/bin/sh
 printf 'testbox.local\n'
 SH
-	chmod +x "$T/bin/hyperfine" "$T/bin/sysbench" "$T/bin/date" "$T/bin/hostname"
+	cat >"$T/bin/nice" <<'SH'
+#!/bin/sh
+exec "$@"
+SH
+	chmod +x "$T/bin/hyperfine" "$T/bin/sysbench" "$T/bin/date" "$T/bin/hostname" "$T/bin/nice"
 	if [ "${1:-}" = nproc ]; then
 		cat >"$T/bin/nproc" <<'SH'
 #!/bin/sh
@@ -73,7 +77,7 @@ SH
 
 run_bench() { # <path-prefix>
 	: >"$T/log"
-	out=$(env HOME="$T/home" PATH="$1" STUB_LOG="$T/log" "$FISH_BIN" "$BENCH" 2>&1)
+	out=$(env HOME="$T/home" PATH="$1" STUB_LOG="$T/log" "$FISH_BIN" --no-config "$BENCH" 2>&1)
 	rc=$?
 }
 
@@ -96,7 +100,7 @@ expect_out "missing sysbench is named" "sysbench is required but it is not insta
 # 3. With both tools and nproc, hyperfine gets the two sysbench runs and an
 #    export path built from date and hostname.
 make_stubs nproc
-run_bench "$T/bin:/usr/bin:/bin:/usr/sbin:/sbin"
+run_bench "$T/bin"
 expect_rc "bench with nproc exits 0" 0
 expect_log "passes the warmup count" "arg:--warmup"
 expect_log "passes the warmup value" "arg:1"
@@ -107,7 +111,7 @@ expect_log "runs the memory test" "arg:sysbench --test=memory --num-threads=8 --
 
 # 4. Without nproc, sysctl supplies the core count.
 make_stubs none sysctl
-run_bench "$T/bin:/usr/bin:/bin:/usr/sbin:/sbin"
+run_bench "$T/bin"
 expect_rc "bench with sysctl fallback exits 0" 0
 expect_log "queries sysctl for hw.ncpu" "sysctl:-n hw.ncpu"
 expect_log "uses the sysctl core count" "arg:sysbench --test=memory --num-threads=6 --max-requests=100000000 run"
