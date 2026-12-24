@@ -241,6 +241,29 @@
       fi
     fi
 
+    # Steam is Valve's bootstrapper, which downloads the real client into
+    # ~/Library/Application Support/Steam and can update itself in place. A
+    # read-only store copy can't self-update, and the Home Manager sync would
+    # overwrite the self-updated copy whenever checksums differ — so, like
+    # Secretive, it lives as a real copy in /Applications and is refreshed only
+    # when the pinned store path changes.
+    steamStoreApp="${pkgs.steam}/Applications/Steam.app"
+    steamApp="/Applications/Steam.app"
+    steamMarker="$stateDir/steam-source"
+    if [ -d "$steamStoreApp" ] \
+      && { [ ! -d "$steamApp" ] || [ "$(cat "$steamMarker" 2>/dev/null || true)" != "$steamStoreApp" ]; }; then
+      if [ -e "$steamApp" ]; then
+        /bin/chmod -R u+w "$steamApp" || true
+        /bin/rm -rf "$steamApp" || true
+      fi
+      if /usr/bin/ditto "$steamStoreApp" "$steamApp"; then
+        echo "$steamStoreApp" > "$steamMarker"
+        /System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -f "$steamApp" || true
+      else
+        echo "steam: could not copy $steamStoreApp to $steamApp" >&2
+      fi
+    fi
+
     # The user agents now point at these stable ~/Applications copies; restart
     # the long-running ones when an app actually changed so an update takes
     # effect without a logout.
