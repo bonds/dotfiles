@@ -257,6 +257,8 @@
         /bin/rm -rf "$steamApp" || true
       fi
       if /usr/bin/ditto "$steamStoreApp" "$steamApp"; then
+        # ditto preserves the read-only store mode; Steam updates itself in place.
+        /bin/chmod -R u+w "$steamApp" || true
         echo "$steamStoreApp" > "$steamMarker"
         /System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -f "$steamApp" || true
       else
