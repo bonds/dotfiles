@@ -178,11 +178,13 @@ fi
 if have python3; then
 	run_test doctor-test.sh bash "$HERE/doctor-test.sh"
 	run_test capture-test.sh bash "$HERE/capture-test.sh"
+	run_test dst-controller-test.sh bash "$HERE/dst-controller-test.sh"
 	run_test hermes-plugin-test.py python3 "$HERE/hermes-plugin-test.py"
 	run_test opencode-cache-report-test.py python3 "$HERE/opencode-cache-report-test.py"
 else
 	skip_test doctor-test.sh "python3 not on PATH"
 	skip_test capture-test.sh "python3 not on PATH"
+	skip_test dst-controller-test.sh "python3 not on PATH"
 	skip_test hermes-plugin-test.py "python3 not on PATH"
 	skip_test opencode-cache-report-test.py "python3 not on PATH"
 fi

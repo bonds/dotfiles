@@ -130,3 +130,4 @@ lesson that was true once is still a lesson about why it changed.
 - [2026-12-21 — gitleaks 8.30.1's `protect --staged` alias scans nothing](2026-12-21-gitleaks-protect-staged-scans-nothing.md)
 - [2026-12-22 — macOS path_helper puts /usr/bin ahead of Nix profiles in login bash](2026-12-22-login-shell-path-helper-nix-paths.md)
 - [2026-12-22 — fish 4.9 waits for background compound commands, and `$$` is not its pid](2026-12-22-fish-background-compound-jobs-wait.md)
+- [2026-12-24 — DST on macOS needs an SDL mapping and a Steam launch-option wrapper](2026-12-24-dst-mac-controller-sdl-mapping.md)

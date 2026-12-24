@@ -12,10 +12,21 @@
 #
 #   /etc/profiles/per-user/scott/bin/dst-controller-wrapper %command%
 #
+# `dst-controller-setup` writes that value into Steam's per-account
+# localconfig.vdf and is run from home-manager activation (so `nr` applies it).
+# Steam rewrites localconfig.vdf on exit, so the helper skips while steam_osx
+# is running and can be rerun by hand after quitting Steam. This is macOS-only;
+# Linux DST does not need the wrapper.
+#
 # The mapping lines below are the macOS entries from SDL_GameControllerDB for
 # Xbox Series/One controllers (045e:0b13, 0b20, 0b22). The wrapper preserves
 # Steam's DYLD_* injection by using Nix's bash (not SIP-protected /bin/bash).
-{pkgs, ...}: let
+{
+  config,
+  lib,
+  pkgs,
+  ...
+}: let
   mappings = ''
     030000005e040000130b000011050000,Xbox One Controller,a:b0,b:b1,back:b10,dpdown:h0.4,dpleft:h0.8,dpright:h0.2,dpup:h0.1,guide:b12,leftshoulder:b6,leftstick:b13,lefttrigger:a5,leftx:a0,lefty:a1,rightshoulder:b7,rightstick:b14,righttrigger:a4,rightx:a2,righty:a3,start:b11,x:b3,y:b4,platform:Mac OS X,
     030000005e040000200b000011050000,Xbox One Controller,a:b0,b:b1,back:b10,dpdown:h0.4,dpleft:h0.8,dpright:h0.2,dpup:h0.1,guide:b12,leftshoulder:b6,leftstick:b13,lefttrigger:a5,leftx:a0,lefty:a1,rightshoulder:b7,rightstick:b14,righttrigger:a4,rightx:a2,righty:a3,start:b11,x:b3,y:b4,platform:Mac OS X,
@@ -65,6 +76,23 @@
 
     exec "$target" "$@"
   '';
-in {
-  home.packages = [dstControllerWrapper];
-}
+
+  launchOption = "${config.home.profileDirectory}/bin/dst-controller-wrapper %command%";
+  dstControllerSetup = pkgs.writeShellScriptBin "dst-controller-setup" ''
+    exec ${pkgs.python3}/bin/python3 ${./dst-controller-steam.py} \
+      --launch-option ${lib.escapeShellArg launchOption} \
+      "$@"
+  '';
+in
+  lib.mkIf pkgs.stdenv.hostPlatform.isDarwin {
+    home.packages = [dstControllerWrapper dstControllerSetup];
+
+    # Steam's localconfig.vdf is per-account local state, not a home.file:
+    # Steam rewrites it on every exit. Run the idempotent helper on each
+    # activation; it is a no-op when the option is already set, and skips with
+    # a warning while steam_osx is running.
+    home.activation.dstControllerLaunchOption = lib.hm.dag.entryAfter ["writeBoundary"] ''
+      $DRY_RUN_CMD "${dstControllerSetup}/bin/dst-controller-setup" --quiet || \
+        echo "warning: dst-controller-setup failed; DST launch option may be unset" >&2
+    '';
+  }
