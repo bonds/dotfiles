@@ -26,9 +26,11 @@
 #   - the 19 routing evals in .config/nix/pkgs/pi/evals/ — they need a Deep
 #     Infra API key and cost money per run, so they stay a manual step.
 #
-# Runner: macos-latest is arm64 (aarch64-darwin), matching the flake's darwin
-# system. (`macos-14` was retired: every run was cancelled in 0s with "The
-# configuration 'macos-14-arm64-us-default' is not supported".) `nix flake
+# Runner: macos-15 is arm64 (aarch64-darwin), matching the flake's darwin
+# system. Pin the image instead of macos-latest: latest moved to macOS 26, whose
+# hosted arm64 pool repeatedly timed out in the queue ("not acquired by Runner
+# of type hosted"). (`macos-14` was retired: every run was cancelled in 0s with
+# "The configuration 'macos-14-arm64-us-default' is not supported".) `nix flake
 # check` evaluates every check for aarch64-darwin (including the eval checks
 # for the x86_64-linux hosts — evaluation is platform independent) and skips
 # x86_64-linux checks with a warning, exactly as it does locally.
@@ -63,7 +65,7 @@ permissions:
 
 jobs:
   flake-check:
-    runs-on: macos-latest
+    runs-on: macos-15
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v5
