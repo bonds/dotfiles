@@ -29,3 +29,14 @@ bundle_id="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$app/Conten
     echo "verify: $app/Contents/MacOS/steam_osx is missing or not executable" >&2
     exit 1
 }
+# The update-manifest bootstrapper must be universal (x86_64 + arm64); the
+# website steam.dmg is Intel-only and triggers the macOS 28 Rosetta warning.
+archs="$(lipo -archs "$app/Contents/MacOS/steam_osx" 2>/dev/null || true)"
+case " $archs " in
+    *" arm64 "*)
+        ;;
+    *)
+        echo "verify: $app/Contents/MacOS/steam_osx is not arm64-capable (archs: '$archs')" >&2
+        exit 1
+        ;;
+esac
