@@ -36,3 +36,4 @@ Rotate: re-run the same `security add-generic-password -U …` line with the new
 - **`gh issue create --label X` does not fail when the label can't be applied** — it prints the issue URL and exits 0. Always confirm with `gh issue view <n> --json labels`. A non-collaborator cannot label on someone else's repo at all (`AddLabelsToLabelable` denied), so expect `labels: []`; a maintainer will label it.
 - The Keychain item was created by `security`, so `security` reads it without a prompt; reading it from fish can raise a one-time "always allow" dialog.
 - `--with-token`'s minimum-scope rule is hard, not a warning — a `public_repo`-only token cannot be logged in that way at all.
+- **Rerunning Actions with the fine-grained PAT fails** — `gh run rerun <id> --repo bonds/dotfiles` returns `Resource not accessible by personal access token`. Use `gh-public run rerun <id> --repo bonds/dotfiles --failed` for public repos like the dotfiles.

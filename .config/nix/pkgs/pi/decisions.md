@@ -232,6 +232,32 @@ would log "passed" for checks that never ran; a suffixed hook is simply absent
 on the other platform, so `nr-pins verify` reports zero packages verified rather
 than a success it did not earn.
 
+**DST's controller fix is a macOS wrapper plus an activation-managed Steam
+launch option** (2026-12-24). DST statically links SDL 2.0.10 (closed-source
+engine), so patching SDL 3 in is not viable (ABI-incompatible with SDL 2).
+`modules/home/dst-controller.nix` installs `dst-controller-wrapper`, which
+points `SDL_GAMECONTROLLERCONFIG_FILE` at the full, Nix-pinned
+`SDL_GameControllerDB` file and execs the game, and `dst-controller-setup`,
+which writes Steam's `LaunchOptions` for app 322330 in every account's
+`localconfig.vdf` on each `nr` (skipping with a warning while `steam_osx` is
+running, because Steam overwrites the file on exit). The wrapper is
+forward-compatible: once Klei ships a newer SDL the DB becomes redundant, not
+harmful. Linux DST needs neither piece. Rejected: embedding a 16-line Xbox
+subset in `SDL_GAMECONTROLLERCONFIG` (covers one controller only), and passing
+the full DB through `SDL_GAMECONTROLLERCONFIG` (SDL 2.0.10's env-var loader
+does not filter by `platform:` — later non-Mac lines overwrite the 20 Mac GUIDs
+— and errors on comments and newer-format fields; only the FILE loader filters
+and skips comments).
+
+**REA is a local Darwin package with Ghidra as its native provider, wired to
+OpenCode only** (2026-12-24). `pkgs/rea` builds tag `rea-agents-7.2.0` with
+`buildNpmPackage` + `importNpmLock` and embeds `GHIDRA_INSTALL_DIR` and
+`JAVA_HOME` in the installed script; OpenCode's MCP entry calls the Nix-store
+`node` and `rea` directly, and the REA skill is linked into OpenCode only.
+`mem doctor` exempts that package-bundled skill symlink. Rejected: per-user
+`npm -g` installs (not reproducible, not tracked), and wiring REA into every
+harness (only OpenCode uses it today).
+
 ## Agents
 
 **Agents run the activating rebuild; Osaurus is the exception.** `nr` needs no
