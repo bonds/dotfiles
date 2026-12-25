@@ -21,8 +21,9 @@ exit, discarding edits made while it was running.
 ## Fix
 
 `modules/home/dst-controller.nix` installs `dst-controller-wrapper` (sets
-`SDL_GAMECONTROLLERCONFIG` from SDL_GameControllerDB and execs the game) and
-`dst-controller-setup`, which patches
+`SDL_GAMECONTROLLERCONFIG_FILE` to the pinned full SDL_GameControllerDB
+database and execs the game; SDL 2.0.10 filters the file by platform at load
+time) and `dst-controller-setup`, which patches
 `UserLocalConfigStore/Software/Valve/Steam/apps/322330/LaunchOptions` in each
 Steam account's `localconfig.vdf`. Home-manager activation runs the helper on
 every `nr`; it skips with a warning while `steam_osx` is running, so quit Steam
