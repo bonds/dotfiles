@@ -82,6 +82,7 @@ static from_instance_fn real_from_instance;
 typedef struct Proxy {
     int in_use;
     void *real;
+    void *devref; /* retained IOHIDDeviceRef for DST's static SDL */
     JoystickGUID guid;
     char guid_str[33];
     char name[128];
@@ -97,7 +98,28 @@ static Proxy proxies[MAX_PROXIES];
 static int joystick_initialized;
 static int deferred_joystick_refs;
 static int deferred_gamecontroller_refs;
+static int backend_is_dst_static;
 static void ensure_joystick_init(void);
+
+/* SDL 2.0.10's IOKit joystick driver stores the IOHIDDeviceRef in its recDevice
+ * (the joystick's hwdata) without retaining it. When the controller is removed,
+ * IOKit can free the device object before SDL's removal callback runs on the
+ * run loop, so the next DARWIN_JoystickUpdate calls IOHIDDeviceGetValue() on a
+ * freed ref and crashes. Hold our own CFRetain on that ref until SDL's callback
+ * has marked the joystick detached, so polling a just-removed device returns an
+ * error instead of dereferencing freed memory. Only valid for the pinned
+ * static SDL 2.0.10 layout (SDL_Joystick->hwdata at 0x80, recDevice->deviceRef
+ * at 0x0). */
+static void *retain_devref(void *jh) {
+    if (!backend_is_dst_static || !jh) return NULL;
+    unsigned char *b = jh;
+    void *hw = *(void **)(b + 0x80);
+    if (!hw) return NULL;
+    void *devref = *(void **)hw;
+    if (!devref) return NULL;
+    CFRetain(devref);
+    return devref;
+}
 
 static long now_ms(void) {
     struct timespec ts;
@@ -172,10 +194,12 @@ static void try_reconnect(Proxy *p) {
             continue;
         }
         p->real = h;
+        p->devref = retain_devref(h);
         p->num_axes = real_num_axes(h);
         p->num_buttons = real_num_buttons(h);
         p->num_hats = real_num_hats(h);
-        logmsg("reconnected %s (%s) at index %d handle %p\n", p->name, p->guid_str, i, h);
+        logmsg("reconnected %s (%s) at index %d handle %p devref %p\n", p->name, p->guid_str, i, h,
+               p->devref);
         last_wait_num = -1;
         return;
     }
@@ -199,6 +223,7 @@ static void *my_open(int index) {
     memset(p, 0, sizeof(*p));
     p->in_use = 1;
     p->real = h;
+    p->devref = retain_devref(h);
     p->guid = real_device_guid(index);
     real_guid_string(p->guid, p->guid_str, (int)sizeof(p->guid_str));
     const char *name = real_name_for_index(index);
@@ -206,8 +231,8 @@ static void *my_open(int index) {
     p->num_axes = real_num_axes(h);
     p->num_buttons = real_num_buttons(h);
     p->num_hats = real_num_hats(h);
-    logmsg("open index=%d %s (%s) handle=%p thread=%lx main=%d\n", index, p->name, p->guid_str, h,
-           (unsigned long)pthread_self(), pthread_main_np());
+    logmsg("open index=%d %s (%s) handle=%p devref=%p thread=%lx main=%d\n", index, p->name,
+           p->guid_str, h, p->devref, (unsigned long)pthread_self(), pthread_main_np());
     return p;
 }
 
@@ -215,6 +240,10 @@ static void my_close(void *h) {
     Proxy *p = as_proxy(h);
     if (!p) { real_close(h); return; }
     if (p->real) real_close(p->real);
+    if (p->devref) {
+        CFRelease(p->devref);
+        p->devref = NULL;
+    }
     logmsg("close %s\n", p->name);
     p->in_use = 0;
     p->real = NULL;
@@ -292,6 +321,10 @@ static void my_update(void) {
             logmsg("disconnected %s (%s)\n", p->name, p->guid_str);
             real_close(p->real);
             p->real = NULL;
+            if (p->devref) {
+                CFRelease(p->devref);
+                p->devref = NULL;
+            }
         }
         if (!p->real) try_reconnect(p);
     }
@@ -528,6 +561,7 @@ static int32_t init_backend(uint32_t apiver, void *table, uint32_t tablesize) {
     dynapi_entry_fn own = find_dst_initialize_jumptable();
     if (own) {
         int32_t rc = own(apiver, table, tablesize);
+        backend_is_dst_static = 1;
         logmsg("backend=dst-static rc=%d\n", rc);
         return rc;
     }
