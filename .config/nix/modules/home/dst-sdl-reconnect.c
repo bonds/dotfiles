@@ -91,6 +91,14 @@ typedef struct Proxy {
 } Proxy;
 static Proxy proxies[MAX_PROXIES];
 
+#define SDL_INIT_JOYSTICK 0x00000200u
+#define SDL_INIT_GAMECONTROLLER 0x00002000u
+
+static int joystick_initialized;
+static int deferred_joystick_refs;
+static int deferred_gamecontroller_refs;
+static void ensure_joystick_init(void);
+
 static long now_ms(void) {
     struct timespec ts;
     clock_gettime(CLOCK_MONOTONIC, &ts);
@@ -180,6 +188,7 @@ static void try_reconnect(Proxy *p) {
 }
 
 static void *my_open(int index) {
+    if (!joystick_initialized && !pthread_main_np()) ensure_joystick_init();
     void *h = real_open(index);
     if (!h) return NULL;
     Proxy *p = NULL;
@@ -326,27 +335,90 @@ static void *my_from_instance(int32_t id) {
 typedef int32_t (*dynapi_entry_fn)(uint32_t, void *, uint32_t);
 typedef int (*init_fn)(uint32_t);
 typedef void (*quit_sub_fn)(uint32_t);
+typedef uint32_t (*was_init_fn)(uint32_t);
 
 static init_fn real_init;
 static init_fn real_init_sub;
 static quit_sub_fn real_quit_sub;
+static was_init_fn real_was_init;
 
+/* DST calls SDL_Init(SDL_INIT_JOYSTICK) on the main thread, which schedules
+ * SDL 2.0.10's IOHIDManager hotplug callbacks on the main run loop in the
+ * private "SDLJoystick" mode. DST then polls SDL_JoystickUpdate from its
+ * SDLInputManager thread, whose run loop never services the main run loop,
+ * so hotplug callbacks never fire. Defer the joystick subsystem init until
+ * the first joystick call on the input thread; SDL then schedules its IOKit
+ * callbacks on the thread that actually polls SDL_JoystickUpdate. */
+static void ensure_joystick_init(void) {
+    if (joystick_initialized) return;
+    joystick_initialized = 1;
+    int j = deferred_joystick_refs;
+    int gc = deferred_gamecontroller_refs;
+    if (j < 1) j = 1;
+    if (gc > j) gc = j;
+    logmsg("lazy joystick init thread=%lx main=%d refs j=%d gc=%d rl=%p\n",
+           (unsigned long)pthread_self(), pthread_main_np(), j, gc, (void *)CFRunLoopGetCurrent());
+    for (int i = 0; i < gc; ++i) {
+        real_init_sub(SDL_INIT_GAMECONTROLLER);
+    }
+    for (int i = gc; i < j; ++i) {
+        real_init_sub(SDL_INIT_JOYSTICK);
+    }
+}
+
+static int handle_init(const char *which, uint32_t flags) {
+    logmsg("%s flags=0x%x thread=%lx main=%d rl=%p\n", which, flags,
+           (unsigned long)pthread_self(), pthread_main_np(), (void *)CFRunLoopGetCurrent());
+    uint32_t jg = flags & (SDL_INIT_JOYSTICK | SDL_INIT_GAMECONTROLLER);
+    if (!joystick_initialized && jg) {
+        if (flags & SDL_INIT_GAMECONTROLLER) {
+            deferred_gamecontroller_refs++;
+            deferred_joystick_refs++;
+        } else {
+            deferred_joystick_refs++;
+        }
+        uint32_t pass = flags & ~(SDL_INIT_JOYSTICK | SDL_INIT_GAMECONTROLLER);
+        int rc = real_init_sub(pass);
+        if (!pthread_main_np()) ensure_joystick_init();
+        return rc;
+    }
+    int rc = real_init_sub(flags);
+    if (!joystick_initialized && jg && !pthread_main_np()) ensure_joystick_init();
+    return rc;
+}
 static int my_init(uint32_t flags) {
-    logmsg("SDL_Init flags=0x%x thread=%lx main=%d rl=%p mainrl=%p\n", flags,
-           (unsigned long)pthread_self(), pthread_main_np(),
-           (void *)CFRunLoopGetCurrent(), (void *)CFRunLoopGetMain());
-    return real_init(flags);
+    return handle_init("SDL_Init", flags);
 }
 static int my_init_sub(uint32_t flags) {
-    logmsg("SDL_InitSubSystem flags=0x%x thread=%lx main=%d rl=%p mainrl=%p\n", flags,
-           (unsigned long)pthread_self(), pthread_main_np(),
-           (void *)CFRunLoopGetCurrent(), (void *)CFRunLoopGetMain());
-    return real_init_sub(flags);
+    return handle_init("SDL_InitSubSystem", flags);
 }
 static void my_quit_sub(uint32_t flags) {
-    logmsg("SDL_QuitSubSystem flags=0x%x thread=%lx main=%d\n", flags,
-           (unsigned long)pthread_self(), pthread_main_np());
+    logmsg("SDL_QuitSubSystem flags=0x%x thread=%lx main=%d initialized=%d\n", flags,
+           (unsigned long)pthread_self(), pthread_main_np(), joystick_initialized);
+    if (!joystick_initialized && (flags & (SDL_INIT_JOYSTICK | SDL_INIT_GAMECONTROLLER))) {
+        if (flags & SDL_INIT_GAMECONTROLLER) {
+            if (deferred_gamecontroller_refs > 0) deferred_gamecontroller_refs--;
+            if (deferred_joystick_refs > 0) deferred_joystick_refs--;
+        } else if (deferred_joystick_refs > 0) {
+            deferred_joystick_refs--;
+        }
+        flags &= ~(SDL_INIT_JOYSTICK | SDL_INIT_GAMECONTROLLER);
+    }
     real_quit_sub(flags);
+}
+static uint32_t my_was_init(uint32_t flags) {
+    uint32_t r = real_was_init(flags);
+    if (!joystick_initialized) {
+        uint32_t pending = 0;
+        if (deferred_joystick_refs > 0) pending |= SDL_INIT_JOYSTICK;
+        if (deferred_gamecontroller_refs > 0) pending |= SDL_INIT_GAMECONTROLLER;
+        r |= (flags == 0) ? pending : (flags & pending);
+    }
+    return r;
+}
+static int my_num_joysticks(void) {
+    if (!joystick_initialized && !pthread_main_np()) ensure_joystick_init();
+    return real_num();
 }
 
 /* Find DST's own SDL_dynapi initialize_jumptable() in the main executable.
@@ -418,6 +490,7 @@ int32_t SDL_DYNAPI_entry(uint32_t apiver, void *table, uint32_t tablesize) {
     real_init = (init_fn)t[13];
     real_init_sub = (init_fn)t[14];
     real_quit_sub = (quit_sub_fn)t[15];
+    real_was_init = (was_init_fn)t[16];
     real_num = (num_fn)t[154];
     real_name_for_index = (name_for_index_fn)t[155];
     real_open = (open_fn)t[156];
@@ -446,6 +519,8 @@ int32_t SDL_DYNAPI_entry(uint32_t apiver, void *table, uint32_t tablesize) {
     t[13] = (void *)my_init;
     t[14] = (void *)my_init_sub;
     t[15] = (void *)my_quit_sub;
+    t[16] = (void *)my_was_init;
+    t[154] = (void *)my_num_joysticks;
     t[156] = (void *)my_open;
     t[174] = (void *)my_close;
     t[168] = (void *)my_update;
