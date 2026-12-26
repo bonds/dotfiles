@@ -71,6 +71,7 @@ in {
     the-powder-toy # physics simulation game
     typescript # javascript dialect
     whisper-cpp # cli tool for converting audio to text
+    (pkgs.callPackage ../../pkgs/xboxctl {}) # xboxctl: Xbox controller firmware updates/calibration (local package)
     xclip # for copying from terminal to clipboard
     yt-dlp # download videos from YouTube and more
   ];
