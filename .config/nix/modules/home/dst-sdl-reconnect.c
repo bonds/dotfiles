@@ -23,6 +23,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 #include <unistd.h>
 
 typedef struct { unsigned char data[16]; } JoystickGUID;
@@ -88,17 +89,28 @@ typedef struct Proxy {
 } Proxy;
 static Proxy proxies[MAX_PROXIES];
 
+static long now_ms(void) {
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return (long)ts.tv_sec * 1000L + ts.tv_nsec / 1000000L;
+}
+
 static void logmsg(const char *fmt, ...) {
     const char *path = getenv("DST_SDL_RECONNECT_LOG");
-    if (!path || !*path) return;
+    if (!path || !*path) path = "/tmp/dst-sdl-reconnect.log";
     int fd = open(path, O_WRONLY | O_CREAT | O_APPEND, 0644);
     if (fd < 0) return;
     char buf[512];
+    int off = snprintf(buf, sizeof(buf), "[%ld] ", now_ms());
     va_list ap;
     va_start(ap, fmt);
-    int n = vsnprintf(buf, sizeof(buf), fmt, ap);
+    int n = vsnprintf(buf + off, sizeof(buf) - (size_t)off, fmt, ap);
     va_end(ap);
-    if (n > 0) write(fd, buf, (size_t)n);
+    if (n > 0) {
+        size_t len = (size_t)off + (size_t)n;
+        if (len >= sizeof(buf)) len = sizeof(buf) - 1;
+        write(fd, buf, len);
+    }
     close(fd);
 }
 
@@ -120,21 +132,48 @@ static int instance_in_use(int32_t id, Proxy *skip) {
 static void try_reconnect(Proxy *p) {
     if (!p || p->real) return;
     int n = real_num();
+    static long last_wait_log = 0;
+    static int last_wait_num = -1;
+    if (n == 0) {
+        long now = now_ms();
+        if (last_wait_num != 0 || now - last_wait_log >= 2000) {
+            logmsg("waiting for %s (%s): real_num=0\n", p->name, p->guid_str);
+            last_wait_num = 0;
+            last_wait_log = now;
+        }
+        return;
+    }
     for (int i = 0; i < n; ++i) {
         JoystickGUID g = real_device_guid(i);
         char s[33];
         real_guid_string(g, s, (int)sizeof(s));
-        if (strcmp(s, p->guid_str) != 0) continue;
+        if (strcmp(s, p->guid_str) != 0) {
+            logmsg("candidate index=%d guid=%s does not match %s\n", i, s, p->guid_str);
+            continue;
+        }
         int32_t id = real_device_instance_id(i);
-        if (id != -1 && instance_in_use(id, p)) continue;
+        if (id != -1 && instance_in_use(id, p)) {
+            logmsg("candidate index=%d guid=%s id=%d already in use\n", i, s, id);
+            continue;
+        }
         void *h = real_open(i);
-        if (!h) continue;
+        if (!h) {
+            logmsg("open index=%d guid=%s failed\n", i, s);
+            continue;
+        }
         p->real = h;
         p->num_axes = real_num_axes(h);
         p->num_buttons = real_num_buttons(h);
         p->num_hats = real_num_hats(h);
         logmsg("reconnected %s (%s) at index %d handle %p\n", p->name, p->guid_str, i, h);
+        last_wait_num = -1;
         return;
+    }
+    long now = now_ms();
+    if (last_wait_num != n || now - last_wait_log >= 2000) {
+        logmsg("waiting for %s (%s): real_num=%d\n", p->name, p->guid_str, n);
+        last_wait_num = n;
+        last_wait_log = now;
     }
 }
 
@@ -170,7 +209,11 @@ static void my_close(void *h) {
 }
 
 static void my_update(void) {
+    static long updates = 0;
+    static long last_status = 0;
+    updates++;
     real_update();
+    if (updates == 1) logmsg("my_update first call\n");
     for (int i = 0; i < MAX_PROXIES; ++i) {
         Proxy *p = &proxies[i];
         if (!p->in_use) continue;
@@ -180,6 +223,14 @@ static void my_update(void) {
             p->real = NULL;
         }
         if (!p->real) try_reconnect(p);
+    }
+    long now = now_ms();
+    if (now - last_status >= 2000) {
+        last_status = now;
+        Proxy *p = &proxies[0];
+        int attached = (p->in_use && p->real) ? real_attached(p->real) : -1;
+        logmsg("status updates=%ld num=%d p0_in_use=%d p0_real=%p p0_attached=%d\n",
+               updates, real_num(), p->in_use, p->real, attached);
     }
 }
 
@@ -217,9 +268,14 @@ static int my_num_hats(void *h) {
     return real_num_hats(h);
 }
 static int my_attached(void *h) {
+    static int last = -1;
     Proxy *p = as_proxy(h);
-    if (p) return p->real ? real_attached(p->real) : 0;
-    return real_attached(h);
+    int r = p ? (p->real ? real_attached(p->real) : 0) : real_attached(h);
+    if (r != last) {
+        logmsg("attached=%d (proxy=%p real=%p)\n", r, (void *)p, p ? p->real : NULL);
+        last = r;
+    }
+    return r;
 }
 static int32_t my_instance_id(void *h) {
     void *r = real_of(h);
