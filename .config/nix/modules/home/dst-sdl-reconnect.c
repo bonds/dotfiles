@@ -18,6 +18,7 @@
 #include <fcntl.h>
 #include <mach-o/dyld.h>
 #include <mach-o/loader.h>
+#include <pthread.h>
 #include <stdarg.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -195,7 +196,8 @@ static void *my_open(int index) {
     p->num_axes = real_num_axes(h);
     p->num_buttons = real_num_buttons(h);
     p->num_hats = real_num_hats(h);
-    logmsg("open index=%d %s (%s) handle=%p\n", index, p->name, p->guid_str, h);
+    logmsg("open index=%d %s (%s) handle=%p thread=%lx main=%d\n", index, p->name, p->guid_str, h,
+           (unsigned long)pthread_self(), pthread_main_np());
     return p;
 }
 
@@ -213,7 +215,9 @@ static void my_update(void) {
     static long last_status = 0;
     updates++;
     real_update();
-    if (updates == 1) logmsg("my_update first call\n");
+    if (updates == 1) {
+        logmsg("my_update first call thread=%lx main=%d\n", (unsigned long)pthread_self(), pthread_main_np());
+    }
     for (int i = 0; i < MAX_PROXIES; ++i) {
         Proxy *p = &proxies[i];
         if (!p->in_use) continue;
@@ -229,8 +233,8 @@ static void my_update(void) {
         last_status = now;
         Proxy *p = &proxies[0];
         int attached = (p->in_use && p->real) ? real_attached(p->real) : -1;
-        logmsg("status updates=%ld num=%d p0_in_use=%d p0_real=%p p0_attached=%d\n",
-               updates, real_num(), p->in_use, p->real, attached);
+        logmsg("status updates=%ld thread=%lx num=%d p0_in_use=%d p0_real=%p p0_attached=%d\n",
+               updates, (unsigned long)pthread_self(), real_num(), p->in_use, p->real, attached);
     }
 }
 
