@@ -249,6 +249,20 @@ does not filter by `platform:` — later non-Mac lines overwrite the 20 Mac GUID
 — and errors on comments and newer-format fields; only the FILE loader filters
 and skips comments).
 
+**DST's controller fix also reconnects a powered-off controller via an
+SDL_DYNAPI shim** (2026-12-25). DST opens its joystick once at startup, so
+`modules/home/dst-sdl-reconnect.c` wraps joystick open/getters/update/close,
+defers SDL's joystick init to DST's input thread so IOKit hotplug callbacks run
+on the polling thread, retains the IOHIDDeviceRef SDL 2.0.10 leaks, and reopens
+the same controller GUID after SDL marks the old handle detached. Its
+`SDL_Quit` hook neutralizes SDL's IOHID teardown (clears recDevice deviceRefs
+and the SDL/HIDAPI IOHID manager globals found by pattern in DST's binary)
+because DST joins its input thread before quitting on the main thread. The
+controller must be connected when DST starts. Rejected: restarting the game,
+patching the statically linked SDL 2.0.10 binary, and making the separate SDL2
+2.32.10 dylib the primary backend (different HIDAPI GUID/mapping and ObjC
+class collision risk; kept only as fallback).
+
 **REA is a local Darwin package with Ghidra as its native provider, wired to
 OpenCode only** (2026-12-24). `pkgs/rea` builds tag `rea-agents-7.2.0` with
 `buildNpmPackage` + `importNpmLock` and embeds `GHIDRA_INSTALL_DIR` and
