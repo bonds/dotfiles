@@ -8,8 +8,16 @@
 #
 # SDL reads SDL_GAMECONTROLLERCONFIG_FILE at startup and filters the file by
 # platform, so the full multi-platform SDL_GameControllerDB database works
-# here and covers any controller in it. Steam for Mac cannot set env vars with
-# `VAR=value %command%`, so point DST's Steam launch options at this wrapper:
+# here and covers any controller in it.
+#
+# DST also opens its SDL joystick once at startup and never rescans, so a
+# controller that powers off and back on is ignored until the game restarts.
+# The wrapper loads dst-sdl-reconnect (a small SDL_DYNAPI shim) on top of a
+# real x86_64 SDL2 dylib; it hands DST a proxy joystick handle and reopens the
+# same controller (matching GUID) when SDL sees it reconnect.
+#
+# Steam for Mac cannot set env vars with `VAR=value %command%`, so point DST's
+# Steam launch options at this wrapper:
 #
 #   /etc/profiles/per-user/scott/bin/dst-controller-wrapper %command%
 #
@@ -33,8 +41,51 @@
     hash = "sha256-cBxPfstdAKXLQBKa6yJWAaECiGjpT6acbQbVi16tMio=";
   };
 
+  # DST's bundled SDL is x86_64 (Rosetta) and opens its joystick once at
+  # startup, never rescanning after a controller powers off and back on.
+  # The shim normally finds DST's own SDL initialize_jumptable and reuses its
+  # bundled SDL 2.0.10 (keeping the shipped ObjC classes and mapping behaviour);
+  # this real SDL2 x86_64 dylib is the fallback if that pattern changes.
+  sdl2x86 = pkgs.stdenv.mkDerivation {
+    pname = "SDL2-x86_64";
+    version = "2.32.10";
+    src = pkgs.fetchurl {
+      url = "https://github.com/libsdl-org/SDL/releases/download/release-2.32.10/SDL2-2.32.10.tar.gz";
+      hash = "sha256-X1mTxTDwhFNcZaaHnpsmrUQRabPiXXidgyhwQKnKUWU=";
+    };
+    nativeBuildInputs = [pkgs.cmake pkgs.ninja];
+    postInstall = ''
+      rm -rf $out/lib/pkgconfig
+    '';
+    cmakeFlags = [
+      "-DCMAKE_OSX_ARCHITECTURES=x86_64"
+      "-DSDL_TEST=OFF"
+      "-DSDL_STATIC=OFF"
+      "-DSDL_SHARED=ON"
+    ];
+  };
+
+  dstSdlReconnect = pkgs.stdenv.mkDerivation {
+    pname = "dst-sdl-reconnect";
+    version = "1";
+    src = ./dst-sdl-reconnect.c;
+    dontUnpack = true;
+    buildPhase = ''
+      runHook preBuild
+      mkdir -p $out/lib
+      $CC -arch x86_64 -O2 -dynamiclib -o $out/lib/libdst-sdl-reconnect.dylib $src
+      runHook postBuild
+    '';
+    installPhase = ''
+      runHook preInstall
+      runHook postInstall
+    '';
+  };
+
   dstControllerWrapper = pkgs.writeShellScriptBin "dst-controller-wrapper" ''
     export SDL_GAMECONTROLLERCONFIG_FILE="${gamecontrollerdb}"
+    export SDL_DYNAMIC_API="${dstSdlReconnect}/lib/libdst-sdl-reconnect.dylib"
+    export DST_SDL_RECONNECT_REAL_SDL="${sdl2x86}/lib/libSDL2-2.0.0.dylib"
 
     # Nix bash is not SIP-protected, so Steam's DYLD_* environment survives.
     # Fall back to Steam's saved copy if a shell stripped DYLD_INSERT_LIBRARIES.
