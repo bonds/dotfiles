@@ -164,50 +164,22 @@ static int instance_in_use(int32_t id, Proxy *skip) {
 static void try_reconnect(Proxy *p) {
     if (!p || p->real) return;
     int n = real_num();
-    static long last_wait_log = 0;
-    static int last_wait_num = -1;
-    if (n == 0) {
-        long now = now_ms();
-        if (last_wait_num != 0 || now - last_wait_log >= 2000) {
-            logmsg("waiting for %s (%s): real_num=0\n", p->name, p->guid_str);
-            last_wait_num = 0;
-            last_wait_log = now;
-        }
-        return;
-    }
     for (int i = 0; i < n; ++i) {
         JoystickGUID g = real_device_guid(i);
         char s[33];
         real_guid_string(g, s, (int)sizeof(s));
-        if (strcmp(s, p->guid_str) != 0) {
-            logmsg("candidate index=%d guid=%s does not match %s\n", i, s, p->guid_str);
-            continue;
-        }
+        if (strcmp(s, p->guid_str) != 0) continue;
         int32_t id = real_device_instance_id(i);
-        if (id != -1 && instance_in_use(id, p)) {
-            logmsg("candidate index=%d guid=%s id=%d already in use\n", i, s, id);
-            continue;
-        }
+        if (id != -1 && instance_in_use(id, p)) continue;
         void *h = real_open(i);
-        if (!h) {
-            logmsg("open index=%d guid=%s failed\n", i, s);
-            continue;
-        }
+        if (!h) continue;
         p->real = h;
         p->devref = retain_devref(h);
         p->num_axes = real_num_axes(h);
         p->num_buttons = real_num_buttons(h);
         p->num_hats = real_num_hats(h);
-        logmsg("reconnected %s (%s) at index %d handle %p devref %p\n", p->name, p->guid_str, i, h,
-               p->devref);
-        last_wait_num = -1;
+        logmsg("reconnected %s (%s) at index %d\n", p->name, p->guid_str, i);
         return;
-    }
-    long now = now_ms();
-    if (last_wait_num != n || now - last_wait_log >= 2000) {
-        logmsg("waiting for %s (%s): real_num=%d\n", p->name, p->guid_str, n);
-        last_wait_num = n;
-        last_wait_log = now;
     }
 }
 
@@ -231,8 +203,7 @@ static void *my_open(int index) {
     p->num_axes = real_num_axes(h);
     p->num_buttons = real_num_buttons(h);
     p->num_hats = real_num_hats(h);
-    logmsg("open index=%d %s (%s) handle=%p devref=%p thread=%lx main=%d\n", index, p->name,
-           p->guid_str, h, p->devref, (unsigned long)pthread_self(), pthread_main_np());
+    logmsg("open index=%d %s (%s)\n", index, p->name, p->guid_str);
     return p;
 }
 
@@ -257,63 +228,16 @@ static void my_close(void *h) {
  * calls IOHIDDeviceGetValue() on the already-invalidated deviceRef and
  * crashes. Pump pending hotplug callbacks before polling so removal sets
  * device->removed (and re-add fires the added callback) first. */
-static int pump_sdl_joystick_events(void) {
+static void pump_sdl_joystick_events(void) {
     static CFStringRef mode;
     if (!mode) mode = CFSTR("SDLJoystick");
-    int n = 0;
     while (CFRunLoopRunInMode(mode, 0, TRUE) == kCFRunLoopRunHandledSource) {
-        n++;
     }
-    return n;
-}
-
-static void log_joystick_state(const char *tag, void *jh) {
-    if (!jh) return;
-    static int last_attached = -1, last_removed = -1, last_inst = -1, last_dinst = -1;
-    static void *last_devref = (void *)1, *last_next = (void *)1;
-    unsigned char *b = jh;
-    int attached = *(int *)(b + 0x60);
-    void *hw = *(void **)(b + 0x80);
-    int inst = *(int *)(b + 0x00);
-    void *next = *(void **)(b + 0x90);
-    void *devref = NULL;
-    int removed = -1, dinst = -1;
-    if (hw) {
-        devref = *(void **)hw;
-        removed = *(int *)((char *)hw + 0x160);
-        dinst = *(int *)((char *)hw + 0x164);
-    }
-    if (attached == last_attached && removed == last_removed && devref == last_devref &&
-        inst == last_inst && dinst == last_dinst && next == last_next) {
-        return;
-    }
-    last_attached = attached;
-    last_removed = removed;
-    last_devref = devref;
-    last_inst = inst;
-    last_dinst = dinst;
-    last_next = next;
-    logmsg("%s jh=%p inst=%d attached=%d hw=%p devref=%p removed=%d dinst=%d next=%p\n",
-           tag, jh, inst, attached, hw, devref, removed, dinst, next);
 }
 
 static void my_update(void) {
-    static long updates = 0;
-    static long last_status = 0;
-    updates++;
-    Proxy *p0 = &proxies[0];
-    if (joystick_initialized) {
-        if (p0->in_use && p0->real) log_joystick_state("pre-pump", p0->real);
-        int handled = pump_sdl_joystick_events();
-        if (handled) {
-            logmsg("pump handled=%d\n", handled);
-            if (p0->in_use && p0->real) log_joystick_state("post-pump", p0->real);
-        }
-    }
+    if (joystick_initialized) pump_sdl_joystick_events();
     real_update();
-    if (updates == 1) {
-        logmsg("my_update first call thread=%lx main=%d\n", (unsigned long)pthread_self(), pthread_main_np());
-    }
     for (int i = 0; i < MAX_PROXIES; ++i) {
         Proxy *p = &proxies[i];
         if (!p->in_use) continue;
@@ -327,23 +251,6 @@ static void my_update(void) {
             }
         }
         if (!p->real) try_reconnect(p);
-    }
-    long now = now_ms();
-    if (now - last_status >= 2000) {
-        last_status = now;
-        Proxy *p = &proxies[0];
-        int attached = (p->in_use && p->real) ? real_attached(p->real) : -1;
-        logmsg("status updates=%ld thread=%lx num=%d p0_in_use=%d p0_real=%p p0_attached=%d\n",
-               updates, (unsigned long)pthread_self(), real_num(), p->in_use, p->real, attached);
-        void *j = p->in_use ? p->real : NULL;
-        for (int n = 0; j && n < 4; ++n) {
-            unsigned char *b = j;
-            int inst = *(int *)b;
-            int at = *(int *)(b + 0x60);
-            void *hw = *(void **)(b + 0x80);
-            logmsg("  list[%d] jh=%p inst=%d attached=%d hw=%p\n", n, j, inst, at, hw);
-            j = *(void **)(b + 0x90);
-        }
     }
 }
 
@@ -440,6 +347,7 @@ static init_fn real_init;
 static init_fn real_init_sub;
 static quit_sub_fn real_quit_sub;
 static was_init_fn real_was_init;
+static void (*real_quit)(void);
 
 /* DST calls SDL_Init(SDL_INIT_JOYSTICK) on the main thread, which schedules
  * SDL 2.0.10's IOHIDManager hotplug callbacks on the main run loop in the
@@ -455,8 +363,8 @@ static void ensure_joystick_init(void) {
     int gc = deferred_gamecontroller_refs;
     if (j < 1) j = 1;
     if (gc > j) gc = j;
-    logmsg("lazy joystick init thread=%lx main=%d refs j=%d gc=%d rl=%p\n",
-           (unsigned long)pthread_self(), pthread_main_np(), j, gc, (void *)CFRunLoopGetCurrent());
+    logmsg("lazy joystick init thread=%lx main=%d refs j=%d gc=%d\n",
+           (unsigned long)pthread_self(), pthread_main_np(), j, gc);
     for (int i = 0; i < gc; ++i) {
         real_init_sub(SDL_INIT_GAMECONTROLLER);
     }
@@ -466,8 +374,7 @@ static void ensure_joystick_init(void) {
 }
 
 static int handle_init(const char *which, uint32_t flags) {
-    logmsg("%s flags=0x%x thread=%lx main=%d rl=%p\n", which, flags,
-           (unsigned long)pthread_self(), pthread_main_np(), (void *)CFRunLoopGetCurrent());
+    (void)which;
     uint32_t jg = flags & (SDL_INIT_JOYSTICK | SDL_INIT_GAMECONTROLLER);
     if (!joystick_initialized && jg) {
         if (flags & SDL_INIT_GAMECONTROLLER) {
@@ -492,8 +399,6 @@ static int my_init_sub(uint32_t flags) {
     return handle_init("SDL_InitSubSystem", flags);
 }
 static void my_quit_sub(uint32_t flags) {
-    logmsg("SDL_QuitSubSystem flags=0x%x thread=%lx main=%d initialized=%d\n", flags,
-           (unsigned long)pthread_self(), pthread_main_np(), joystick_initialized);
     if (!joystick_initialized && (flags & (SDL_INIT_JOYSTICK | SDL_INIT_GAMECONTROLLER))) {
         if (flags & SDL_INIT_GAMECONTROLLER) {
             if (deferred_gamecontroller_refs > 0) deferred_gamecontroller_refs--;
@@ -504,6 +409,55 @@ static void my_quit_sub(uint32_t flags) {
         flags &= ~(SDL_INIT_JOYSTICK | SDL_INIT_GAMECONTROLLER);
     }
     real_quit_sub(flags);
+}
+/* DST joins its SDLInputManager thread before calling SDL_Quit on the main
+ * thread. Because we initialized SDL's IOKit joystick driver on that input
+ * thread, its IOHIDManager and devices are scheduled on the input thread's run
+ * loop, but SDL 2.0.10's DARWIN_JoystickQuit/FreeDevice unschedule them from
+ * CFRunLoopGetCurrent() (the main run loop), crashing inside
+ * CFRunLoopRemoveSource. Before real SDL_Quit, close our proxies, clear the
+ * recDevice deviceRefs so FreeDevice skips the wrong-run-loop unschedule, and
+ * null the manager pointer so DARWIN_JoystickQuit skips unscheduling/closing it
+ * (the process is exiting; the input thread's run loop is already gone). */
+static void **dst_gp_device_list;
+static void **dst_hidman;
+static void **dst_hid_mgr;
+
+static void neutralize_sdl_joystick_teardown(void) {
+    if (!backend_is_dst_static) return;
+    if (dst_gp_device_list) {
+        void *dev = *dst_gp_device_list;
+        for (int n = 0; dev && n < 64; ++n) {
+            void *next = *(void **)((char *)dev + 0x178);
+            *(void **)dev = NULL; /* recDevice->deviceRef */
+            dev = next;
+        }
+    }
+    if (dst_hidman) *dst_hidman = NULL;
+    if (dst_hid_mgr) *dst_hid_mgr = NULL;
+}
+
+static void close_all_proxies(void) {
+    for (int i = 0; i < MAX_PROXIES; ++i) {
+        Proxy *p = &proxies[i];
+        if (!p->in_use) continue;
+        if (p->real) real_close(p->real);
+        if (p->devref) {
+            CFRelease(p->devref);
+            p->devref = NULL;
+        }
+        p->real = NULL;
+        p->in_use = 0;
+    }
+}
+
+static void my_quit(void) {
+    if (joystick_initialized && backend_is_dst_static) {
+        logmsg("SDL_Quit\n");
+        close_all_proxies();
+        neutralize_sdl_joystick_teardown();
+    }
+    real_quit();
 }
 static uint32_t my_was_init(uint32_t flags) {
     uint32_t r = real_was_init(flags);
@@ -557,12 +511,80 @@ static dynapi_entry_fn find_dst_initialize_jumptable(void) {
     return NULL;
 }
 
+/* Locate SDL 2.0.10's static IOHID state in DST's main executable:
+ *   DARWIN_JoystickQuit: mov rdi, [rip+gpDeviceList]; call FreeDevice; ...
+ *                        mov rbx, [rip+hidman]; test rbx,rbx; je ...
+ *   hidapi hid_exit:     mov rdi, [rip+hid_mgr]; test rdi,rdi; je ...
+ *                        push rbp; mov rbp,rsp; xor esi,esi; call IOHIDManagerClose ...
+ * Returns bitmask 1 (gpDeviceList+hidman) | 2 (hidapi hid_mgr). */
+static int find_dst_sdl_state(void) {
+    const struct mach_header_64 *mh = (const struct mach_header_64 *)_dyld_get_image_header(0);
+    intptr_t slide = _dyld_get_image_vmaddr_slide(0);
+    if (!mh || mh->magic != MH_MAGIC_64) return 0;
+    uintptr_t data_lo = 0, data_hi = 0;
+    const struct load_command *cmd = (const struct load_command *)((const uint8_t *)mh + sizeof(*mh));
+    for (uint32_t i = 0; i < mh->ncmds; ++i) {
+        if (cmd->cmd == LC_SEGMENT_64) {
+            const struct segment_command_64 *seg = (const struct segment_command_64 *)cmd;
+            if (strcmp(seg->segname, "__DATA") == 0 || strcmp(seg->segname, "__DATA_CONST") == 0) {
+                uintptr_t lo = (uintptr_t)(slide + (intptr_t)seg->vmaddr);
+                uintptr_t hi = lo + (uintptr_t)seg->vmsize;
+                if (!data_lo || lo < data_lo) data_lo = lo;
+                if (hi > data_hi) data_hi = hi;
+            }
+        }
+        cmd = (const struct load_command *)((const uint8_t *)cmd + cmd->cmdsize);
+    }
+    if (!data_lo) return 0;
+    cmd = (const struct load_command *)((const uint8_t *)mh + sizeof(*mh));
+    for (uint32_t i = 0; i < mh->ncmds; ++i) {
+        if (cmd->cmd == LC_SEGMENT_64) {
+            const struct segment_command_64 *seg = (const struct segment_command_64 *)cmd;
+            if (strcmp(seg->segname, "__TEXT") == 0) {
+                const uint8_t *p = (const uint8_t *)(slide + (intptr_t)seg->vmaddr);
+                size_t n = (size_t)seg->vmsize;
+                for (size_t off = 0; off + 28 <= n; ++off) {
+                    const uint8_t *q = p + off;
+                    if (!dst_gp_device_list && q[0] == 0x48 && q[1] == 0x8b && q[2] == 0x3d &&
+                        q[7] == 0xe8 && q[12] == 0x48 && q[13] == 0x85 && q[14] == 0xc0 &&
+                        q[15] == 0x75 && q[17] == 0x48 && q[18] == 0x8b && q[19] == 0x1d &&
+                        q[24] == 0x48 && q[25] == 0x85 && q[26] == 0xdb && q[27] == 0x74) {
+                        int32_t d1, d2;
+                        memcpy(&d1, q + 3, 4);
+                        memcpy(&d2, q + 20, 4);
+                        uintptr_t gp = (uintptr_t)(q + 7 + d1);
+                        uintptr_t hm = (uintptr_t)(q + 24 + d2);
+                        if (gp >= data_lo && gp + 8 <= data_hi && hm >= data_lo &&
+                            hm + 8 <= data_hi) {
+                            dst_gp_device_list = (void **)gp;
+                            dst_hidman = (void **)hm;
+                        }
+                    }
+                    if (!dst_hid_mgr && q[0] == 0x48 && q[1] == 0x8b && q[2] == 0x3d &&
+                        q[7] == 0x48 && q[8] == 0x85 && q[9] == 0xff && q[10] == 0x74 &&
+                        q[12] == 0x55 && q[13] == 0x48 && q[14] == 0x89 && q[15] == 0xe5 &&
+                        q[16] == 0x31 && q[17] == 0xf6 && q[18] == 0xe8 && q[23] == 0x48 &&
+                        q[24] == 0x8b && q[25] == 0x3d) {
+                        int32_t d;
+                        memcpy(&d, q + 3, 4);
+                        uintptr_t hm = (uintptr_t)(q + 7 + d);
+                        if (hm >= data_lo && hm + 8 <= data_hi) dst_hid_mgr = (void **)hm;
+                    }
+                }
+            }
+        }
+        cmd = (const struct load_command *)((const uint8_t *)cmd + cmd->cmdsize);
+    }
+    return (dst_gp_device_list && dst_hidman ? 1 : 0) | (dst_hid_mgr ? 2 : 0);
+}
+
 static int32_t init_backend(uint32_t apiver, void *table, uint32_t tablesize) {
     dynapi_entry_fn own = find_dst_initialize_jumptable();
     if (own) {
         int32_t rc = own(apiver, table, tablesize);
         backend_is_dst_static = 1;
-        logmsg("backend=dst-static rc=%d\n", rc);
+        int have_state = find_dst_sdl_state();
+        logmsg("backend=dst-static rc=%d state=%d\n", rc, have_state);
         return rc;
     }
     const char *lib = getenv("DST_SDL_RECONNECT_REAL_SDL");
@@ -591,6 +613,7 @@ int32_t SDL_DYNAPI_entry(uint32_t apiver, void *table, uint32_t tablesize) {
     real_init_sub = (init_fn)t[14];
     real_quit_sub = (quit_sub_fn)t[15];
     real_was_init = (was_init_fn)t[16];
+    real_quit = (void (*)(void))t[17];
     real_num = (num_fn)t[154];
     real_name_for_index = (name_for_index_fn)t[155];
     real_open = (open_fn)t[156];
@@ -620,6 +643,7 @@ int32_t SDL_DYNAPI_entry(uint32_t apiver, void *table, uint32_t tablesize) {
     t[14] = (void *)my_init_sub;
     t[15] = (void *)my_quit_sub;
     t[16] = (void *)my_was_init;
+    t[17] = (void *)my_quit;
     t[154] = (void *)my_num_joysticks;
     t[156] = (void *)my_open;
     t[174] = (void *)my_close;
