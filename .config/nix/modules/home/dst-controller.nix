@@ -73,7 +73,7 @@
     buildPhase = ''
       runHook preBuild
       mkdir -p $out/lib
-      $CC -arch x86_64 -O2 -dynamiclib -o $out/lib/libdst-sdl-reconnect.dylib $src
+      $CC -arch x86_64 -O2 -dynamiclib -framework CoreFoundation -o $out/lib/libdst-sdl-reconnect.dylib $src
       runHook postBuild
     '';
     installPhase = ''

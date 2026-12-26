@@ -14,6 +14,7 @@
  * the proxy polls SDL for a device with the same GUID and reopens it, so the
  * next poll from DST sees the reconnected controller with no game restart.
  */
+#include <CoreFoundation/CoreFoundation.h>
 #include <dlfcn.h>
 #include <fcntl.h>
 #include <mach-o/dyld.h>
@@ -323,6 +324,30 @@ static void *my_from_instance(int32_t id) {
 }
 
 typedef int32_t (*dynapi_entry_fn)(uint32_t, void *, uint32_t);
+typedef int (*init_fn)(uint32_t);
+typedef void (*quit_sub_fn)(uint32_t);
+
+static init_fn real_init;
+static init_fn real_init_sub;
+static quit_sub_fn real_quit_sub;
+
+static int my_init(uint32_t flags) {
+    logmsg("SDL_Init flags=0x%x thread=%lx main=%d rl=%p mainrl=%p\n", flags,
+           (unsigned long)pthread_self(), pthread_main_np(),
+           (void *)CFRunLoopGetCurrent(), (void *)CFRunLoopGetMain());
+    return real_init(flags);
+}
+static int my_init_sub(uint32_t flags) {
+    logmsg("SDL_InitSubSystem flags=0x%x thread=%lx main=%d rl=%p mainrl=%p\n", flags,
+           (unsigned long)pthread_self(), pthread_main_np(),
+           (void *)CFRunLoopGetCurrent(), (void *)CFRunLoopGetMain());
+    return real_init_sub(flags);
+}
+static void my_quit_sub(uint32_t flags) {
+    logmsg("SDL_QuitSubSystem flags=0x%x thread=%lx main=%d\n", flags,
+           (unsigned long)pthread_self(), pthread_main_np());
+    real_quit_sub(flags);
+}
 
 /* Find DST's own SDL_dynapi initialize_jumptable() in the main executable.
  * Its prologue checks SDL_DYNAPI_VERSION==1 and the 2.0.10 table size 0x14f8;
@@ -390,6 +415,9 @@ int32_t SDL_DYNAPI_entry(uint32_t apiver, void *table, uint32_t tablesize) {
         logmsg("SDL dynapi table too small: %u\n", tablesize);
         return -1;
     }
+    real_init = (init_fn)t[13];
+    real_init_sub = (init_fn)t[14];
+    real_quit_sub = (quit_sub_fn)t[15];
     real_num = (num_fn)t[154];
     real_name_for_index = (name_for_index_fn)t[155];
     real_open = (open_fn)t[156];
@@ -415,6 +443,9 @@ int32_t SDL_DYNAPI_entry(uint32_t apiver, void *table, uint32_t tablesize) {
     real_rumble = (rumble_fn)t[627];
     real_power = (power_fn)t[544];
 
+    t[13] = (void *)my_init;
+    t[14] = (void *)my_init_sub;
+    t[15] = (void *)my_quit_sub;
     t[156] = (void *)my_open;
     t[174] = (void *)my_close;
     t[168] = (void *)my_update;
