@@ -228,18 +228,59 @@ static void my_close(void *h) {
  * calls IOHIDDeviceGetValue() on the already-invalidated deviceRef and
  * crashes. Pump pending hotplug callbacks before polling so removal sets
  * device->removed (and re-add fires the added callback) first. */
-static void pump_sdl_joystick_events(void) {
+static int pump_sdl_joystick_events(void) {
     static CFStringRef mode;
     if (!mode) mode = CFSTR("SDLJoystick");
+    int n = 0;
     while (CFRunLoopRunInMode(mode, 0, TRUE) == kCFRunLoopRunHandledSource) {
+        n++;
     }
+    return n;
+}
+
+static void log_joystick_state(const char *tag, void *jh) {
+    if (!jh) return;
+    static int last_attached = -1, last_removed = -1, last_inst = -1, last_dinst = -1;
+    static void *last_devref = (void *)1, *last_next = (void *)1;
+    unsigned char *b = jh;
+    int attached = *(int *)(b + 0x60);
+    void *hw = *(void **)(b + 0x80);
+    int inst = *(int *)(b + 0x00);
+    void *next = *(void **)(b + 0x90);
+    void *devref = NULL;
+    int removed = -1, dinst = -1;
+    if (hw) {
+        devref = *(void **)hw;
+        removed = *(int *)((char *)hw + 0x160);
+        dinst = *(int *)((char *)hw + 0x164);
+    }
+    if (attached == last_attached && removed == last_removed && devref == last_devref &&
+        inst == last_inst && dinst == last_dinst && next == last_next) {
+        return;
+    }
+    last_attached = attached;
+    last_removed = removed;
+    last_devref = devref;
+    last_inst = inst;
+    last_dinst = dinst;
+    last_next = next;
+    logmsg("%s jh=%p inst=%d attached=%d hw=%p devref=%p removed=%d dinst=%d next=%p\n",
+           tag, jh, inst, attached, hw, devref, removed, dinst, next);
 }
 
 static void my_update(void) {
     static long updates = 0;
     static long last_status = 0;
     updates++;
-    if (joystick_initialized) pump_sdl_joystick_events();
+    Proxy *p0 = &proxies[0];
+    if (joystick_initialized) {
+        if (p0->in_use && p0->real) log_joystick_state("pre-pump", p0->real);
+        int handled = pump_sdl_joystick_events();
+        if (handled) {
+            logmsg("pump handled=%d\n", handled);
+            if (p0->in_use && p0->real) log_joystick_state("post-pump", p0->real);
+        }
+    }
     real_update();
     if (updates == 1) {
         logmsg("my_update first call thread=%lx main=%d\n", (unsigned long)pthread_self(), pthread_main_np());
@@ -261,6 +302,15 @@ static void my_update(void) {
         int attached = (p->in_use && p->real) ? real_attached(p->real) : -1;
         logmsg("status updates=%ld thread=%lx num=%d p0_in_use=%d p0_real=%p p0_attached=%d\n",
                updates, (unsigned long)pthread_self(), real_num(), p->in_use, p->real, attached);
+        void *j = p->in_use ? p->real : NULL;
+        for (int n = 0; j && n < 4; ++n) {
+            unsigned char *b = j;
+            int inst = *(int *)b;
+            int at = *(int *)(b + 0x60);
+            void *hw = *(void **)(b + 0x80);
+            logmsg("  list[%d] jh=%p inst=%d attached=%d hw=%p\n", n, j, inst, at, hw);
+            j = *(void **)(b + 0x90);
+        }
     }
 }
 
