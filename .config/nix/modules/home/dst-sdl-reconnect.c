@@ -220,10 +220,26 @@ static void my_close(void *h) {
     p->real = NULL;
 }
 
+/* SDL's IOKit joystick driver schedules its IOHIDManager callbacks on the
+ * thread that initialized the joystick subsystem (now the input thread), but
+ * SDL only pumps that run loop in DARWIN_JoystickDetect(), which runs at the
+ * END of SDL_JoystickUpdate(). A controller removal that happens between
+ * updates is therefore not seen until after the next update, and the update
+ * calls IOHIDDeviceGetValue() on the already-invalidated deviceRef and
+ * crashes. Pump pending hotplug callbacks before polling so removal sets
+ * device->removed (and re-add fires the added callback) first. */
+static void pump_sdl_joystick_events(void) {
+    static CFStringRef mode;
+    if (!mode) mode = CFSTR("SDLJoystick");
+    while (CFRunLoopRunInMode(mode, 0, TRUE) == kCFRunLoopRunHandledSource) {
+    }
+}
+
 static void my_update(void) {
     static long updates = 0;
     static long last_status = 0;
     updates++;
+    if (joystick_initialized) pump_sdl_joystick_events();
     real_update();
     if (updates == 1) {
         logmsg("my_update first call thread=%lx main=%d\n", (unsigned long)pthread_self(), pthread_main_np());
