@@ -547,9 +547,11 @@ static int my_rumble(void *h, uint16_t lo, uint16_t hi, uint32_t ms) {
 
 /* DST's macOS build never drives controller vibration: its InputDevice
  * subclasses inherit an empty SetVibration(magnitude) stub at vtable +0xd0,
- * so both TheHaptics and TheInputProxy's Vibrator call a no-op. Replace the
- * vtable slots that point at that stub with this hook, and send the Xbox
- * Bluetooth LE rumble output report directly to the controller SDL opened. */
+ * so TheInputProxy's Vibrator calls a no-op, and they report no vibration
+ * support at vtable +0x20 (inherited `xor eax,eax; ret`), so Haptics::Manager
+ * wraps them in a null device instead of ever reaching +0xd0. Patch both
+ * slots in the three vtables and send the Xbox Bluetooth LE rumble output
+ * report directly to the controller SDL opened. */
 static double last_vibration = -1.0;
 static int vibration_transport_warned;
 
@@ -559,6 +561,15 @@ static int is_bluetooth_hid(IOHIDDeviceRef dev) {
     char buf[64];
     int ok = CFStringGetCString((CFStringRef)t, buf, sizeof(buf), kCFStringEncodingUTF8);
     return ok && strstr(buf, "Bluetooth") != NULL;
+}
+
+static int my_supports_vibration(void *self) {
+    static int logged;
+    if (logged < 4) {
+        logged++;
+        logmsg("vibrate capability queried self=%p\n", self);
+    }
+    return 1;
 }
 
 static void my_set_vibration(void *self, double magnitude) {
@@ -627,6 +638,7 @@ static void install_vibration_hook(void) {
         return;
     }
     int patched = 0;
+    int caps_patched = 0;
     cmd = (const struct load_command *)((const uint8_t *)mh + sizeof(*mh));
     for (uint32_t i = 0; i < mh->ncmds; ++i) {
         if (cmd->cmd == LC_SEGMENT_64) {
@@ -646,12 +658,31 @@ static void install_vibration_hook(void) {
                 }
                 *(uintptr_t *)a = (uintptr_t)&my_set_vibration;
                 patched++;
+                /* Haptics::Manager only wraps an InputDevice when its
+                 * vtable +0x20 capability query returns true. In this build
+                 * that slot is the inherited `xor eax,eax; ret` stub. */
+                if (a >= lo + 0xb0) {
+                    uintptr_t capslot = a - 0xb0;
+                    uintptr_t capfn = *(uintptr_t *)capslot;
+                    const uint8_t *code = (const uint8_t *)capfn;
+                    if (capfn && code[0] == 0x31 && code[1] == 0xc0 && code[2] == 0xc3) {
+                        vm_address_t cpage = (vm_address_t)capslot &
+                                             ~(vm_address_t)(vm_page_size - 1);
+                        vm_size_t clen = (vm_size_t)((capslot + 8 - cpage + vm_page_size - 1) &
+                                                     ~(vm_address_t)(vm_page_size - 1));
+                        if (vm_protect(mach_task_self(), cpage, clen, FALSE,
+                                       VM_PROT_READ | VM_PROT_WRITE | VM_PROT_COPY) == KERN_SUCCESS) {
+                            *(uintptr_t *)capslot = (uintptr_t)&my_supports_vibration;
+                            caps_patched++;
+                        }
+                    }
+                }
             }
         }
     next:
         cmd = (const struct load_command *)((const uint8_t *)cmd + cmd->cmdsize);
     }
-    logmsg("vibrate hook: stub=%p patched=%d\n", (void *)stub, patched);
+    logmsg("vibrate hook: stub=%p patched=%d caps=%d\n", (void *)stub, patched, caps_patched);
 }
 static int my_power(void *h) {
     void *r = real_of(h);

@@ -19,15 +19,20 @@ initialisation references them. Both `TheHaptics` and `TheInputProxy`'s
 slot `+0xd0`, but both SDL input-device subclasses inherit the base class's
 empty `ret` stub at `0x100244a6e` (three vtable slots: base + keyboard/mouse +
 controller). Console builds override that slot; the macOS build does not.
+`Haptics::Manager` also gates wrapping an `InputDevice` on the vtable `+0x20`
+capability query, which is the inherited `xor eax,eax; ret` stub returning
+false, so `TheHaptics` uses a null device and never reaches `+0xd0` at all.
 
 ## Fix
 
 `modules/home/dst-sdl-reconnect.c` finds the stub by its unique
 `add rdi,0x968; jmp Vibrator::Update; ret` pattern in the main executable, makes
 the three `__DATA` vtable slots writable with `vm_protect(VM_PROT_COPY)`, and
-replaces the stub pointer with a hook that sends the Xbox Bluetooth LE rumble
-output report (`{0x03, 0x0F, 0, 0, motor, motor, 0xFF, 0x00, 0xEB}`) via
+replaces the `+0xd0` stub pointer with a hook that sends the Xbox Bluetooth LE
+rumble output report (`{0x03, 0x0F, 0, 0, motor, motor, 0xFF, 0x00, 0xEB}`) via
 `IOHIDDeviceSetReport` on the retained `IOHIDDeviceRef` of the open controller.
-`dst-controller.nix` links `-framework IOKit` for the shim. The hook is wired
-into DST's own `+0xd0` callers, so no SDL rumble API is involved; the report
-uses motor bytes 0..100 scaled from the 0..1 magnitude.
+It also replaces the matching `+0x20` slot (`xor eax,eax; ret`) with a function
+returning true so `Haptics::Manager` builds its real device. `dst-controller.nix`
+links `-framework IOKit` for the shim. The hook is wired into DST's own `+0xd0`
+callers, so no SDL rumble API is involved; the report uses motor bytes 0..100
+scaled from the 0..1 magnitude.
