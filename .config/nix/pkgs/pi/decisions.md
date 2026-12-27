@@ -254,11 +254,15 @@ SDL_DYNAPI shim** (2026-12-25). DST opens its joystick once at startup, so
 `modules/home/dst-sdl-reconnect.c` wraps joystick open/getters/update/close,
 defers SDL's joystick init to DST's input thread so IOKit hotplug callbacks run
 on the polling thread, retains the IOHIDDeviceRef SDL 2.0.10 leaks, and reopens
-the same controller GUID after SDL marks the old handle detached. Its
-`SDL_Quit` hook neutralizes SDL's IOHID teardown (clears recDevice deviceRefs
-and the SDL/HIDAPI IOHID manager globals found by pattern in DST's binary)
-because DST joins its input thread before quitting on the main thread. The
-controller must be connected when DST starts. Rejected: restarting the game,
+the same controller GUID after SDL marks the old handle detached. If no
+controller is connected at startup it presents a ghost joystick (last real
+controller's GUID/name/counts saved under
+`~/Library/Application Support/dst-sdl-reconnect/controller.state`, or an
+Xbox fallback) and binds the real controller when it appears; a GUID mismatch
+still binds and updates the saved profile. Its `SDL_Quit` hook neutralizes
+SDL's IOHID teardown (clears recDevice deviceRefs and the SDL/HIDAPI IOHID
+manager globals found by pattern in DST's binary) because DST joins its input
+thread before quitting on the main thread. Rejected: restarting the game,
 patching the statically linked SDL 2.0.10 binary, and making the separate SDL2
 2.32.10 dylib the primary backend (different HIDAPI GUID/mapping and ObjC
 class collision risk; kept only as fallback).

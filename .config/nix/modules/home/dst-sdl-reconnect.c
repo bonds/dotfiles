@@ -13,6 +13,9 @@
  * DST gets an opaque proxy handle; when the physical controller detaches,
  * the proxy polls SDL for a device with the same GUID and reopens it, so the
  * next poll from DST sees the reconnected controller with no game restart.
+ * If no controller is connected at DST startup, the shim presents a synthetic
+ * ghost joystick (using the last real controller's saved GUID/name/counts or
+ * an Xbox fallback) and binds the real controller when it powers on.
  */
 #include <CoreFoundation/CoreFoundation.h>
 #include <dlfcn.h>
@@ -25,6 +28,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/stat.h>
 #include <time.h>
 #include <unistd.h>
 
@@ -81,6 +85,8 @@ static from_instance_fn real_from_instance;
 #define MAX_PROXIES 32
 typedef struct Proxy {
     int in_use;
+    int ghost; /* synthetic proxy presented when no controller existed at startup */
+    int32_t virtual_id;
     void *real;
     void *devref; /* retained IOHIDDeviceRef for DST's static SDL */
     JoystickGUID guid;
@@ -89,8 +95,36 @@ typedef struct Proxy {
     int num_axes;
     int num_buttons;
     int num_hats;
+    int real_axes;
+    int real_buttons;
+    int real_hats;
 } Proxy;
 static Proxy proxies[MAX_PROXIES];
+
+/* DST enumerates joysticks only at startup. If none is connected then, the
+ * shim presents a synthetic "ghost" joystick so DST creates and polls an
+ * input device; when a real controller appears later the ghost proxy binds
+ * to it. Remember the last real controller's GUID/name/counts so the next
+ * off-at-launch session uses a GUID that has a mapping in the database. */
+#define FALLBACK_GUID "030000005e040000130b000017050000"
+#define FALLBACK_NAME "Xbox Series Controller"
+#define FALLBACK_AXES 6
+#define FALLBACK_BUTTONS 15
+#define FALLBACK_HATS 1
+
+typedef struct {
+    JoystickGUID guid;
+    char guid_str[33];
+    char name[128];
+    int num_axes;
+    int num_buttons;
+    int num_hats;
+} ControllerProfile;
+
+static ControllerProfile ghost_profile;
+static int ghost_profile_loaded;
+static int ghost_decided;
+static int ghost_active;
 
 #define SDL_INIT_JOYSTICK 0x00000200u
 #define SDL_INIT_GAMECONTROLLER 0x00002000u
@@ -146,6 +180,132 @@ static void logmsg(const char *fmt, ...) {
     close(fd);
 }
 
+static int hexval(int c) {
+    if (c >= '0' && c <= '9') return c - '0';
+    if (c >= 'a' && c <= 'f') return c - 'a' + 10;
+    if (c >= 'A' && c <= 'F') return c - 'A' + 10;
+    return -1;
+}
+
+static int guid_from_string(const char *s, JoystickGUID *g) {
+    if (!s || strlen(s) != 32 || !g) return 0;
+    for (int i = 0; i < 16; ++i) {
+        int hi = hexval((unsigned char)s[i * 2]);
+        int lo = hexval((unsigned char)s[i * 2 + 1]);
+        if (hi < 0 || lo < 0) return 0;
+        g->data[i] = (unsigned char)((hi << 4) | lo);
+    }
+    return 1;
+}
+
+static const char *state_path(void) {
+    static char path[1024];
+    const char *env = getenv("DST_SDL_RECONNECT_STATE");
+    if (env && *env) return env;
+    const char *home = getenv("HOME");
+    if (home && *home) {
+        snprintf(path, sizeof(path),
+                 "%s/Library/Application Support/dst-sdl-reconnect/controller.state", home);
+        return path;
+    }
+    return "/tmp/dst-sdl-reconnect.state";
+}
+
+static void ensure_state_dir(const char *path) {
+    char dir[1024];
+    snprintf(dir, sizeof(dir), "%s", path);
+    char *slash = strrchr(dir, '/');
+    if (!slash || slash == dir) return;
+    *slash = 0;
+    for (char *p = dir + 1; *p; ++p) {
+        if (*p == '/') {
+            *p = 0;
+            mkdir(dir, 0700);
+            *p = '/';
+        }
+    }
+    mkdir(dir, 0700);
+}
+
+static int load_controller_profile(ControllerProfile *out) {
+    FILE *f = fopen(state_path(), "r");
+    if (!f) return 0;
+    char guid[64] = {0}, name[128] = {0};
+    int axes = 0, buttons = 0, hats = 0;
+    int n = fscanf(f, "%63s %d %d %d %127[^\n]", guid, &axes, &buttons, &hats, name);
+    fclose(f);
+    if (n != 5) return 0;
+    JoystickGUID g;
+    if (!guid_from_string(guid, &g)) return 0;
+    if (axes < 0 || axes > 64 || buttons < 0 || buttons > 128 || hats < 0 || hats > 16) return 0;
+    if (axes == 0 && buttons == 0) return 0;
+    memset(out, 0, sizeof(*out));
+    out->guid = g;
+    snprintf(out->guid_str, sizeof(out->guid_str), "%s", guid);
+    char *nm = name;
+    while (*nm == ' ' || *nm == '\t') nm++;
+    if (*nm) snprintf(out->name, sizeof(out->name), "%s", nm);
+    else snprintf(out->name, sizeof(out->name), "%s", FALLBACK_NAME);
+    out->num_axes = axes;
+    out->num_buttons = buttons;
+    out->num_hats = hats;
+    return 1;
+}
+
+static void save_controller_profile(const char *guid_str, const char *name, int axes, int buttons, int hats) {
+    if (!guid_str || strlen(guid_str) != 32) return;
+    JoystickGUID g;
+    if (!guid_from_string(guid_str, &g)) return;
+    if (axes < 0 || axes > 64 || buttons < 0 || buttons > 128 || hats < 0 || hats > 16) return;
+    if (axes == 0 && buttons == 0) return;
+    const char *path = state_path();
+    ensure_state_dir(path);
+    char tmp[1100];
+    snprintf(tmp, sizeof(tmp), "%s.tmp", path);
+    FILE *f = fopen(tmp, "w");
+    if (!f) {
+        logmsg("state: cannot write %s\n", tmp);
+        return;
+    }
+    const char *nm = (name && *name) ? name : FALLBACK_NAME;
+    fprintf(f, "%s %d %d %d %s\n", guid_str, axes, buttons, hats, nm);
+    if (fclose(f) != 0) {
+        logmsg("state: close failed %s\n", tmp);
+        return;
+    }
+    if (rename(tmp, path) != 0) logmsg("state: rename failed %s\n", path);
+}
+
+static void ensure_ghost_profile(void) {
+    if (ghost_profile_loaded) return;
+    ghost_profile_loaded = 1;
+    if (load_controller_profile(&ghost_profile)) {
+        logmsg("ghost profile loaded guid=%s name=\"%s\" axes=%d buttons=%d hats=%d\n",
+               ghost_profile.guid_str, ghost_profile.name, ghost_profile.num_axes,
+               ghost_profile.num_buttons, ghost_profile.num_hats);
+        return;
+    }
+    memset(&ghost_profile, 0, sizeof(ghost_profile));
+    snprintf(ghost_profile.guid_str, sizeof(ghost_profile.guid_str), "%s", FALLBACK_GUID);
+    guid_from_string(FALLBACK_GUID, &ghost_profile.guid);
+    snprintf(ghost_profile.name, sizeof(ghost_profile.name), "%s", FALLBACK_NAME);
+    ghost_profile.num_axes = FALLBACK_AXES;
+    ghost_profile.num_buttons = FALLBACK_BUTTONS;
+    ghost_profile.num_hats = FALLBACK_HATS;
+    logmsg("ghost profile fallback guid=%s axes=%d buttons=%d hats=%d\n",
+           ghost_profile.guid_str, ghost_profile.num_axes,
+           ghost_profile.num_buttons, ghost_profile.num_hats);
+}
+
+static void remember_controller(int index, void *h) {
+    JoystickGUID g = real_device_guid(index);
+    char s[33];
+    real_guid_string(g, s, (int)sizeof(s));
+    const char *name = real_name_for_index(index);
+    save_controller_profile(s, name ? name : "", real_num_axes(h),
+                            real_num_buttons(h), real_num_hats(h));
+}
+
 static Proxy *as_proxy(void *h) {
     for (int i = 0; i < MAX_PROXIES; ++i) {
         if (proxies[i].in_use && (void *)&proxies[i] == h) return &proxies[i];
@@ -164,45 +324,75 @@ static int instance_in_use(int32_t id, Proxy *skip) {
 static void try_reconnect(Proxy *p) {
     if (!p || p->real) return;
     int n = real_num();
-    for (int i = 0; i < n; ++i) {
-        JoystickGUID g = real_device_guid(i);
-        char s[33];
-        real_guid_string(g, s, (int)sizeof(s));
-        if (strcmp(s, p->guid_str) != 0) continue;
-        int32_t id = real_device_instance_id(i);
-        if (id != -1 && instance_in_use(id, p)) continue;
-        void *h = real_open(i);
-        if (!h) continue;
-        p->real = h;
-        p->devref = retain_devref(h);
-        p->num_axes = real_num_axes(h);
-        p->num_buttons = real_num_buttons(h);
-        p->num_hats = real_num_hats(h);
-        logmsg("reconnected %s (%s) at index %d\n", p->name, p->guid_str, i);
-        return;
+    if (n <= 0) return;
+    int passes = p->ghost ? 2 : 1;
+    for (int pass = 0; pass < passes; ++pass) {
+        for (int i = 0; i < n; ++i) {
+            JoystickGUID g = real_device_guid(i);
+            char s[33];
+            real_guid_string(g, s, (int)sizeof(s));
+            int match = (strcmp(s, p->guid_str) == 0);
+            if (pass == 0 ? !match : match) continue;
+            int32_t id = real_device_instance_id(i);
+            if (id != -1 && instance_in_use(id, p)) continue;
+            void *h = real_open(i);
+            if (!h) continue;
+            p->real = h;
+            p->devref = retain_devref(h);
+            p->real_axes = real_num_axes(h);
+            p->real_buttons = real_num_buttons(h);
+            p->real_hats = real_num_hats(h);
+            if (match) {
+                logmsg("reconnected %s (%s) at index %d\n", p->name, p->guid_str, i);
+            } else {
+                const char *rn = real_name_for_index(i);
+                logmsg("bound %s (real guid %s) to ghost %s at index %d\n",
+                       rn ? rn : "controller", s, p->guid_str, i);
+            }
+            remember_controller(i, h);
+            return;
+        }
     }
 }
 
 static void *my_open(int index) {
     if (!joystick_initialized && !pthread_main_np()) ensure_joystick_init();
-    void *h = real_open(index);
-    if (!h) return NULL;
     Proxy *p = NULL;
     for (int i = 0; i < MAX_PROXIES; ++i) {
         if (!proxies[i].in_use) { p = &proxies[i]; break; }
     }
+    if (ghost_active && index == 0) {
+        if (!p) return NULL;
+        memset(p, 0, sizeof(*p));
+        p->in_use = 1;
+        p->ghost = 1;
+        p->virtual_id = 0x40000000 + (int32_t)(p - proxies);
+        p->guid = ghost_profile.guid;
+        snprintf(p->guid_str, sizeof(p->guid_str), "%s", ghost_profile.guid_str);
+        snprintf(p->name, sizeof(p->name), "%s", ghost_profile.name);
+        p->num_axes = ghost_profile.num_axes;
+        p->num_buttons = ghost_profile.num_buttons;
+        p->num_hats = ghost_profile.num_hats;
+        logmsg("open ghost index=0 %s (%s)\n", p->name, p->guid_str);
+        try_reconnect(p);
+        return p;
+    }
+    void *h = real_open(index);
+    if (!h) return NULL;
     if (!p) { real_close(h); return NULL; }
     memset(p, 0, sizeof(*p));
     p->in_use = 1;
+    p->ghost = 0;
     p->real = h;
     p->devref = retain_devref(h);
     p->guid = real_device_guid(index);
     real_guid_string(p->guid, p->guid_str, (int)sizeof(p->guid_str));
     const char *name = real_name_for_index(index);
     if (name) snprintf(p->name, sizeof(p->name), "%s", name);
-    p->num_axes = real_num_axes(h);
-    p->num_buttons = real_num_buttons(h);
-    p->num_hats = real_num_hats(h);
+    p->num_axes = p->real_axes = real_num_axes(h);
+    p->num_buttons = p->real_buttons = real_num_buttons(h);
+    p->num_hats = p->real_hats = real_num_hats(h);
+    remember_controller(index, h);
     logmsg("open index=%d %s (%s)\n", index, p->name, p->guid_str);
     return p;
 }
@@ -245,6 +435,7 @@ static void my_update(void) {
             logmsg("disconnected %s (%s)\n", p->name, p->guid_str);
             real_close(p->real);
             p->real = NULL;
+            p->real_axes = p->real_buttons = p->real_hats = 0;
             if (p->devref) {
                 CFRelease(p->devref);
                 p->devref = NULL;
@@ -261,16 +452,22 @@ static void *real_of(void *h) {
 }
 
 static int16_t my_get_axis(void *h, int axis) {
-    void *r = real_of(h);
-    return r ? real_get_axis(r, axis) : 0;
+    Proxy *p = as_proxy(h);
+    if (!p) return real_get_axis(h, axis);
+    if (!p->real || axis < 0 || axis >= p->real_axes) return 0;
+    return real_get_axis(p->real, axis);
 }
 static uint8_t my_get_button(void *h, int button) {
-    void *r = real_of(h);
-    return r ? real_get_button(r, button) : 0;
+    Proxy *p = as_proxy(h);
+    if (!p) return real_get_button(h, button);
+    if (!p->real || button < 0 || button >= p->real_buttons) return 0;
+    return real_get_button(p->real, button);
 }
 static uint8_t my_get_hat(void *h, int hat) {
-    void *r = real_of(h);
-    return r ? real_get_hat(r, hat) : 0;
+    Proxy *p = as_proxy(h);
+    if (!p) return real_get_hat(h, hat);
+    if (!p->real || hat < 0 || hat >= p->real_hats) return 0;
+    return real_get_hat(p->real, hat);
 }
 static int my_num_axes(void *h) {
     Proxy *p = as_proxy(h);
@@ -290,6 +487,7 @@ static int my_num_hats(void *h) {
 static int my_attached(void *h) {
     static int last = -1;
     Proxy *p = as_proxy(h);
+    if (p && p->ghost) return 1;
     int r = p ? (p->real ? real_attached(p->real) : 0) : real_attached(h);
     if (r != last) {
         logmsg("attached=%d (proxy=%p real=%p)\n", r, (void *)p, p ? p->real : NULL);
@@ -298,7 +496,9 @@ static int my_attached(void *h) {
     return r;
 }
 static int32_t my_instance_id(void *h) {
-    void *r = real_of(h);
+    Proxy *p = as_proxy(h);
+    if (p && p->ghost) return p->virtual_id;
+    void *r = p ? p->real : h;
     return r ? real_instance_id(r) : -1;
 }
 static const char *my_name(void *h) {
@@ -310,6 +510,18 @@ static JoystickGUID my_get_guid(void *h) {
     Proxy *p = as_proxy(h);
     if (p) return p->guid;
     return real_get_guid(h);
+}
+static const char *my_name_for_index(int index) {
+    if (ghost_active && index == 0) return ghost_profile.name;
+    return real_name_for_index(index);
+}
+static JoystickGUID my_device_guid(int index) {
+    if (ghost_active && index == 0) return ghost_profile.guid;
+    return real_device_guid(index);
+}
+static int32_t my_device_instance_id(int index) {
+    if (ghost_active && index == 0) return 0x40000000;
+    return real_device_instance_id(index);
 }
 static uint16_t my_get_vendor(void *h) {
     void *r = real_of(h);
@@ -333,7 +545,9 @@ static int my_power(void *h) {
 }
 static void *my_from_instance(int32_t id) {
     for (int i = 0; i < MAX_PROXIES; ++i) {
-        if (proxies[i].in_use && proxies[i].real && real_instance_id(proxies[i].real) == id) return &proxies[i];
+        if (!proxies[i].in_use) continue;
+        if (proxies[i].ghost && proxies[i].virtual_id == id) return &proxies[i];
+        if (proxies[i].real && real_instance_id(proxies[i].real) == id) return &proxies[i];
     }
     return NULL;
 }
@@ -471,7 +685,17 @@ static uint32_t my_was_init(uint32_t flags) {
 }
 static int my_num_joysticks(void) {
     if (!joystick_initialized && !pthread_main_np()) ensure_joystick_init();
-    return real_num();
+    int n = real_num();
+    if (!ghost_decided) {
+        ghost_decided = 1;
+        ghost_active = (n == 0);
+        if (ghost_active) {
+            ensure_ghost_profile();
+            logmsg("ghost active (no controllers at startup)\n");
+        }
+    }
+    if (ghost_active) return 1;
+    return n;
 }
 
 /* Find DST's own SDL_dynapi initialize_jumptable() in the main executable.
@@ -1184,7 +1408,9 @@ int32_t SDL_DYNAPI_entry(uint32_t apiver, void *table, uint32_t tablesize) {
     t[16] = (void *)my_was_init;
     t[17] = (void *)my_quit;
     t[154] = (void *)my_num_joysticks;
+    t[155] = (void *)my_name_for_index;
     t[156] = (void *)my_open;
+    t[158] = (void *)my_device_guid;
     t[174] = (void *)my_close;
     t[168] = (void *)my_update;
     t[170] = (void *)my_get_axis;
@@ -1203,6 +1429,7 @@ int32_t SDL_DYNAPI_entry(uint32_t apiver, void *table, uint32_t tablesize) {
     t[627] = (void *)my_rumble;
     t[544] = (void *)my_power;
     t[546] = (void *)my_from_instance;
+    t[577] = (void *)my_device_instance_id;
     if (relay_mode()) {
         if (tablesize >= 671 * sizeof(void *)) {
             install_relay_hooks(t);

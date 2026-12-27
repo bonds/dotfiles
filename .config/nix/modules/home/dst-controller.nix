@@ -14,7 +14,9 @@
 # controller that powers off and back on is ignored until the game restarts.
 # The wrapper loads dst-sdl-reconnect (a small SDL_DYNAPI shim) on top of a
 # real x86_64 SDL2 dylib; it hands DST a proxy joystick handle and reopens the
-# same controller (matching GUID) when SDL sees it reconnect.
+# same controller (matching GUID) when SDL sees it reconnect. If no controller
+# is connected at startup it presents a ghost joystick (last saved profile or
+# an Xbox fallback) and binds the real controller when it appears.
 #
 # Steam for Mac cannot set env vars with `VAR=value %command%`, so point DST's
 # Steam launch options at this wrapper:
