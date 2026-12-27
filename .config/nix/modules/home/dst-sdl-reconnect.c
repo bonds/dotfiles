@@ -609,6 +609,55 @@ static void my_set_vibration(void *self, double magnitude) {
     }
 }
 
+/* Haptics::Device::Play builds the vibration wav path from a global
+ * std::string that says "haptics/vibration", but DST's data ships the files
+ * under data/haptics/vibration/vibration/<name>.wav. The loader therefore
+ * fails and no haptic entry is ever queued. Patch that std::string in place
+ * (short -> long libc++ layout) just before the first Play. */
+typedef int (*haptic_play_fn)(void *, void *, void *);
+static haptic_play_fn orig_haptic_play;
+static int haptics_wav_prefix_patched;
+
+static void ensure_haptics_wav_prefix(void) {
+    if (haptics_wav_prefix_patched) return;
+    const struct mach_header_64 *mh = (const struct mach_header_64 *)_dyld_get_image_header(0);
+    intptr_t slide = _dyld_get_image_vmaddr_slide(0);
+    if (!mh || mh->magic != MH_MAGIC_64) return;
+    static const char short_prefix[] = "haptics/vibration";
+    const struct load_command *cmd = (const struct load_command *)((const uint8_t *)mh + sizeof(*mh));
+    for (uint32_t i = 0; i < mh->ncmds; ++i) {
+        if (cmd->cmd == LC_SEGMENT_64) {
+            const struct segment_command_64 *seg = (const struct segment_command_64 *)cmd;
+            if (strncmp(seg->segname, "__DATA", 6) == 0) {
+                uint8_t *p = (uint8_t *)(slide + (intptr_t)seg->vmaddr);
+                size_t n = (size_t)seg->vmsize;
+                for (size_t off = 0; off + 18 <= n; ++off) {
+                    if (p[off] != 0x22 || p[off + 18] != 0) continue;
+                    if (memcmp(p + off + 1, short_prefix, 17) != 0) continue;
+                    const char *long_prefix = "haptics/vibration/vibration";
+                    size_t nlen = strlen(long_prefix);
+                    char *buf = (char *)malloc(nlen + 1);
+                    if (!buf) return;
+                    memcpy(buf, long_prefix, nlen + 1);
+                    uint64_t *q = (uint64_t *)(p + off);
+                    q[0] = (uint64_t)(nlen | 1); /* libc++ long-string capacity */
+                    q[1] = nlen;
+                    q[2] = (uint64_t)(uintptr_t)buf;
+                    haptics_wav_prefix_patched = 1;
+                    logmsg("haptics wav prefix patched at %p\n", (void *)(p + off));
+                    return;
+                }
+            }
+        }
+        cmd = (const struct load_command *)((const uint8_t *)cmd + cmd->cmdsize);
+    }
+}
+
+static int my_haptic_play(void *self, void *info, void *effect) {
+    ensure_haptics_wav_prefix();
+    return orig_haptic_play ? orig_haptic_play(self, info, effect) : 0;
+}
+
 static void install_vibration_hook(void) {
     if (!backend_is_dst_static) return;
     const struct mach_header_64 *mh = (const struct mach_header_64 *)_dyld_get_image_header(0);
@@ -683,6 +732,42 @@ static void install_vibration_hook(void) {
         cmd = (const struct load_command *)((const uint8_t *)cmd + cmd->cmdsize);
     }
     logmsg("vibrate hook: stub=%p patched=%d caps=%d\n", (void *)stub, patched, caps_patched);
+
+    /* Hook Haptics::Device::Play (vtable +0x10) so the wav path prefix is
+     * corrected just before the loader runs. Offsets are relative to the
+     * SetVibration stub in the same binary. */
+    uintptr_t play = stub + 0x1476de;
+    uintptr_t upd = stub + 0x147e3e;
+    static const uint8_t play_sig[] = {0x55, 0x41, 0x57, 0x41, 0x56,
+                                       0x41, 0x55, 0x41, 0x54, 0x53};
+    int play_patched = 0;
+    if (memcmp((const void *)play, play_sig, sizeof(play_sig)) == 0) {
+        cmd = (const struct load_command *)((const uint8_t *)mh + sizeof(*mh));
+        for (uint32_t i = 0; i < mh->ncmds; ++i) {
+            if (cmd->cmd == LC_SEGMENT_64) {
+                const struct segment_command_64 *seg = (const struct segment_command_64 *)cmd;
+                if (strncmp(seg->segname, "__DATA", 6) == 0) {
+                    uintptr_t lo = (uintptr_t)(slide + (intptr_t)seg->vmaddr);
+                    uintptr_t hi = lo + (uintptr_t)seg->vmsize;
+                    for (uintptr_t a = (lo + 7) & ~(uintptr_t)7; a + 0x28 <= hi; a += 8) {
+                        if (*(uintptr_t *)a != play) continue;
+                        if (*(uintptr_t *)(a + 0x20) != upd) continue;
+                        vm_address_t page = (vm_address_t)a & ~(vm_address_t)(vm_page_size - 1);
+                        vm_size_t len = (vm_size_t)((a + 8 - page + vm_page_size - 1) &
+                                                    ~(vm_address_t)(vm_page_size - 1));
+                        if (vm_protect(mach_task_self(), page, len, FALSE,
+                                       VM_PROT_READ | VM_PROT_WRITE | VM_PROT_COPY) != KERN_SUCCESS)
+                            continue;
+                        orig_haptic_play = (haptic_play_fn)*(uintptr_t *)a;
+                        *(uintptr_t *)a = (uintptr_t)&my_haptic_play;
+                        play_patched++;
+                    }
+                }
+            }
+            cmd = (const struct load_command *)((const uint8_t *)cmd + cmd->cmdsize);
+        }
+    }
+    logmsg("haptics play hook: play=%p patched=%d\n", (void *)play, play_patched);
 }
 static int my_power(void *h) {
     void *r = real_of(h);
