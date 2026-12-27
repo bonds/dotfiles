@@ -136,3 +136,4 @@ lesson that was true once is still a lesson about why it changed.
 - [2026-12-24 — cache-nix-action v7 fails to merge stores with Determinate Nix 3.25.0](2026-12-24-cache-nix-action-determinate-nix-325.md)
 - [2026-12-25 — DST on macOS only opens its SDL joystick once, so a controller power cycle needs an SDL_DYNAPI shim](2026-12-25-dst-joystick-reconnect.md)
 - [2026-12-27 — DST borderless fullscreen on macOS needs a CGDisplay mode switch, not just a borderless window](2026-12-27-dst-borderless-fullscreen-display-mode.md)
+- [2026-12-27 — DST's macOS build stubs out controller vibration, so the Vibration setting is silent](2026-12-27-dst-macos-controller-rumble.md)

@@ -18,10 +18,12 @@
  * an Xbox fallback) and binds the real controller when it powers on.
  */
 #include <CoreFoundation/CoreFoundation.h>
+#include <IOKit/hid/IOHIDLib.h>
 #include <dlfcn.h>
 #include <fcntl.h>
 #include <mach-o/dyld.h>
 #include <mach-o/loader.h>
+#include <mach/mach.h>
 #include <pthread.h>
 #include <stdarg.h>
 #include <stdint.h>
@@ -537,7 +539,119 @@ static uint16_t my_get_product_version(void *h) {
 }
 static int my_rumble(void *h, uint16_t lo, uint16_t hi, uint32_t ms) {
     void *r = real_of(h);
-    return r ? real_rumble(r, lo, hi, ms) : -1;
+    int rc = r ? real_rumble(r, lo, hi, ms) : -1;
+    logmsg("rumble %s lo=%u hi=%u ms=%u rc=%d\n",
+           as_proxy(h) ? "proxy" : "direct", lo, hi, ms, rc);
+    return rc;
+}
+
+/* DST's macOS build never drives controller vibration: its InputDevice
+ * subclasses inherit an empty SetVibration(magnitude) stub at vtable +0xd0,
+ * so both TheHaptics and TheInputProxy's Vibrator call a no-op. Replace the
+ * vtable slots that point at that stub with this hook, and send the Xbox
+ * Bluetooth LE rumble output report directly to the controller SDL opened. */
+static double last_vibration = -1.0;
+static int vibration_transport_warned;
+
+static int is_bluetooth_hid(IOHIDDeviceRef dev) {
+    CFTypeRef t = IOHIDDeviceGetProperty(dev, CFSTR(kIOHIDTransportKey));
+    if (!t || CFGetTypeID(t) != CFStringGetTypeID()) return 0;
+    char buf[64];
+    int ok = CFStringGetCString((CFStringRef)t, buf, sizeof(buf), kCFStringEncodingUTF8);
+    return ok && strstr(buf, "Bluetooth") != NULL;
+}
+
+static void my_set_vibration(void *self, double magnitude) {
+    (void)self;
+    if (!(magnitude >= 0.0)) magnitude = 0.0;
+    if (magnitude > 1.0) magnitude = 1.0;
+    void *devref = NULL;
+    for (int i = 0; i < MAX_PROXIES; ++i) {
+        Proxy *p = &proxies[i];
+        if (p->in_use && p->real && p->devref) {
+            if (is_bluetooth_hid((IOHIDDeviceRef)p->devref)) {
+                devref = p->devref;
+            } else if (!vibration_transport_warned) {
+                vibration_transport_warned = 1;
+                logmsg("vibrate unsupported transport (only Bluetooth Xbox report implemented)\n");
+            }
+            break;
+        }
+    }
+    if (magnitude != last_vibration) {
+        logmsg("vibrate magnitude=%.3f devref=%p\n", magnitude, devref);
+        last_vibration = magnitude;
+    }
+    if (!devref) return;
+    uint8_t motor = (uint8_t)(magnitude * 100.0 + 0.5);
+    if (motor > 100) motor = 100;
+    uint8_t pkt[9] = {0x03, 0x0F, 0x00, 0x00, motor, motor, 0xFF, 0x00, 0xEB};
+    IOReturn rc = IOHIDDeviceSetReport((IOHIDDeviceRef)devref, kIOHIDReportTypeOutput,
+                                       0x03, pkt, sizeof(pkt));
+    if (rc != kIOReturnSuccess) {
+        static long last_err;
+        long now = now_ms();
+        if (now - last_err > 1000) {
+            logmsg("vibrate setreport rc=0x%x\n", rc);
+            last_err = now;
+        }
+    }
+}
+
+static void install_vibration_hook(void) {
+    if (!backend_is_dst_static) return;
+    const struct mach_header_64 *mh = (const struct mach_header_64 *)_dyld_get_image_header(0);
+    intptr_t slide = _dyld_get_image_vmaddr_slide(0);
+    if (!mh || mh->magic != MH_MAGIC_64) return;
+    static const uint8_t pat[] = {0x48, 0x81, 0xc7, 0x68, 0x09, 0x00, 0x00, 0xe9};
+    uintptr_t stub = 0;
+    const struct load_command *cmd = (const struct load_command *)((const uint8_t *)mh + sizeof(*mh));
+    for (uint32_t i = 0; i < mh->ncmds; ++i) {
+        if (cmd->cmd == LC_SEGMENT_64) {
+            const struct segment_command_64 *seg = (const struct segment_command_64 *)cmd;
+            if (strcmp(seg->segname, "__TEXT") == 0) {
+                const uint8_t *p = (const uint8_t *)(slide + (intptr_t)seg->vmaddr);
+                size_t n = (size_t)seg->vmsize;
+                for (size_t off = 0; off + sizeof(pat) + 5 <= n; ++off) {
+                    if (memcmp(p + off, pat, sizeof(pat)) != 0) continue;
+                    if (p[off + sizeof(pat) + 4] != 0xc3) continue;
+                    stub = (uintptr_t)(p + off + sizeof(pat) + 4);
+                    break;
+                }
+            }
+        }
+        cmd = (const struct load_command *)((const uint8_t *)cmd + cmd->cmdsize);
+    }
+    if (!stub) {
+        logmsg("vibrate hook: stub pattern not found\n");
+        return;
+    }
+    int patched = 0;
+    cmd = (const struct load_command *)((const uint8_t *)mh + sizeof(*mh));
+    for (uint32_t i = 0; i < mh->ncmds; ++i) {
+        if (cmd->cmd == LC_SEGMENT_64) {
+            const struct segment_command_64 *seg = (const struct segment_command_64 *)cmd;
+            if (strncmp(seg->segname, "__DATA", 6) != 0) goto next;
+            uintptr_t lo = (uintptr_t)(slide + (intptr_t)seg->vmaddr);
+            uintptr_t hi = lo + (uintptr_t)seg->vmsize;
+            for (uintptr_t a = (lo + 7) & ~(uintptr_t)7; a + 8 <= hi; a += 8) {
+                if (*(uintptr_t *)a != stub) continue;
+                vm_address_t page = (vm_address_t)a & ~(vm_address_t)(vm_page_size - 1);
+                vm_size_t len = (vm_size_t)((a + 8 - page + vm_page_size - 1) &
+                                            ~(vm_address_t)(vm_page_size - 1));
+                if (vm_protect(mach_task_self(), page, len, FALSE,
+                               VM_PROT_READ | VM_PROT_WRITE | VM_PROT_COPY) != KERN_SUCCESS) {
+                    logmsg("vibrate hook: vm_protect failed at %p\n", (void *)a);
+                    continue;
+                }
+                *(uintptr_t *)a = (uintptr_t)&my_set_vibration;
+                patched++;
+            }
+        }
+    next:
+        cmd = (const struct load_command *)((const uint8_t *)cmd + cmd->cmdsize);
+    }
+    logmsg("vibrate hook: stub=%p patched=%d\n", (void *)stub, patched);
 }
 static int my_power(void *h) {
     void *r = real_of(h);
@@ -1837,6 +1951,7 @@ int32_t SDL_DYNAPI_entry(uint32_t apiver, void *table, uint32_t tablesize) {
             logmsg("relay hooks: dynapi table too small %u\n", tablesize);
         }
     }
+    install_vibration_hook();
     logmsg("shim loaded tablesize=%u\n", tablesize);
     return 0;
 }
