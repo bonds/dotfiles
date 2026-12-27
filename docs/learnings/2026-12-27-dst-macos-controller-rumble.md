@@ -43,3 +43,11 @@ libc++ string `"haptics/vibration/vibration"`. `dst-controller.nix` links
 `-framework IOKit` for the shim. The hook is wired into DST's own `+0xd0`
 callers, so no SDL rumble API is involved; the report uses motor bytes 0..100
 scaled from the 0..1 magnitude.
+
+`Haptics::Update` runs on the main thread every frame while a haptic is active
+and calls `SetVibration` each frame. `IOHIDDeviceSetReport` is synchronous and
+blocks for a Bluetooth LE connection interval (measured ~30ms per report, and
+~320ms for the first one after idle), so calling it inline dropped frames and
+hitched on every vibration event. The shim therefore hands the latest motor
+value to a background pthread that coalesces intermediate values and performs
+the HID write there; the main thread only updates a queued value under a mutex.

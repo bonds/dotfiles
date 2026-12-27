@@ -552,8 +552,52 @@ static int my_rumble(void *h, uint16_t lo, uint16_t hi, uint32_t ms) {
  * wraps them in a null device instead of ever reaching +0xd0. Patch both
  * slots in the three vtables and send the Xbox Bluetooth LE rumble output
  * report directly to the controller SDL opened. */
-static double last_vibration = -1.0;
 static int vibration_transport_warned;
+
+/* DST's Haptics::Update runs on the main thread every frame while a haptic is
+ * active and calls SetVibration each time. IOHIDDeviceSetReport is synchronous
+ * and blocks until the next Bluetooth LE connection interval (often 7.5-30ms),
+ * so sending it inline stalls the frame. Hand the latest motor value to a
+ * background thread that coalesces intermediate values and does the HID write. */
+static pthread_mutex_t vib_mu = PTHREAD_MUTEX_INITIALIZER;
+static pthread_cond_t vib_cv = PTHREAD_COND_INITIALIZER;
+static pthread_t vib_thread;
+static int vib_have_pending;
+static void *vib_pending_dev; /* CFRetained IOHIDDeviceRef */
+static uint8_t vib_pending_motor;
+static void *vib_last_dev; /* CFRetained; last value queued or sent */
+static uint8_t vib_last_motor;
+static int vib_last_valid;
+
+static void *vibration_worker(void *arg) {
+    (void)arg;
+    for (;;) {
+        pthread_mutex_lock(&vib_mu);
+        while (!vib_have_pending) pthread_cond_wait(&vib_cv, &vib_mu);
+        void *dev = vib_pending_dev;
+        uint8_t motor = vib_pending_motor;
+        vib_pending_dev = NULL;
+        vib_have_pending = 0;
+        pthread_mutex_unlock(&vib_mu);
+
+        uint8_t pkt[9] = {0x03, 0x0F, 0x00, 0x00, motor, motor, 0xFF, 0x00, 0xEB};
+        long t0 = now_ms();
+        IOReturn rc = IOHIDDeviceSetReport((IOHIDDeviceRef)dev, kIOHIDReportTypeOutput,
+                                           0x03, pkt, sizeof(pkt));
+        long dt = now_ms() - t0;
+        logmsg("vibrate motor=%u devref=%p dt=%ldms rc=0x%x\n", motor, dev, dt, rc);
+        if (rc != kIOReturnSuccess) {
+            static long last_err;
+            long now = now_ms();
+            if (now - last_err > 1000) {
+                logmsg("vibrate setreport rc=0x%x\n", rc);
+                last_err = now;
+            }
+        }
+        CFRelease(dev);
+    }
+    return NULL;
+}
 
 static int is_bluetooth_hid(IOHIDDeviceRef dev) {
     CFTypeRef t = IOHIDDeviceGetProperty(dev, CFSTR(kIOHIDTransportKey));
@@ -589,24 +633,37 @@ static void my_set_vibration(void *self, double magnitude) {
             break;
         }
     }
-    if (magnitude != last_vibration) {
-        logmsg("vibrate magnitude=%.3f devref=%p\n", magnitude, devref);
-        last_vibration = magnitude;
-    }
     if (!devref) return;
     uint8_t motor = (uint8_t)(magnitude * 100.0 + 0.5);
     if (motor > 100) motor = 100;
-    uint8_t pkt[9] = {0x03, 0x0F, 0x00, 0x00, motor, motor, 0xFF, 0x00, 0xEB};
-    IOReturn rc = IOHIDDeviceSetReport((IOHIDDeviceRef)devref, kIOHIDReportTypeOutput,
-                                       0x03, pkt, sizeof(pkt));
-    if (rc != kIOReturnSuccess) {
-        static long last_err;
-        long now = now_ms();
-        if (now - last_err > 1000) {
-            logmsg("vibrate setreport rc=0x%x\n", rc);
-            last_err = now;
+
+    pthread_mutex_lock(&vib_mu);
+    static int vib_thread_started;
+    if (!vib_thread_started) {
+        if (pthread_create(&vib_thread, NULL, vibration_worker, NULL) != 0) {
+            pthread_mutex_unlock(&vib_mu);
+            logmsg("vibrate worker thread failed to start\n");
+            return;
         }
+        pthread_detach(vib_thread);
+        vib_thread_started = 1;
     }
+    if (vib_last_valid && vib_last_dev == devref && vib_last_motor == motor) {
+        pthread_mutex_unlock(&vib_mu);
+        return;
+    }
+    CFRetain(devref);
+    if (vib_last_dev) CFRelease(vib_last_dev);
+    vib_last_dev = devref;
+    vib_last_motor = motor;
+    vib_last_valid = 1;
+    if (vib_have_pending && vib_pending_dev) CFRelease(vib_pending_dev);
+    CFRetain(devref);
+    vib_pending_dev = devref;
+    vib_pending_motor = motor;
+    vib_have_pending = 1;
+    pthread_cond_signal(&vib_cv);
+    pthread_mutex_unlock(&vib_mu);
 }
 
 /* Haptics::Device::Play builds the vibration wav path from a global
