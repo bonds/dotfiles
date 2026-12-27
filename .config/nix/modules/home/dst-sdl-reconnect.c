@@ -857,6 +857,8 @@ static int32_t init_backend(uint32_t apiver, void *table, uint32_t tablesize) {
 typedef struct { int x, y, w, h; } SDL_Rect_t;
 typedef int (*set_fullscreen_fn)(void *, uint32_t);
 typedef int (*set_display_mode_fn)(void *, const void *);
+typedef int (*get_window_display_mode_fn)(void *, void *);
+typedef int (*get_display_mode_fn)(int, void *);
 typedef int (*set_bordered_fn)(void *, int);
 typedef void (*set_resizable_fn)(void *, int);
 typedef int (*set_position_fn)(void *, int, int);
@@ -874,6 +876,9 @@ typedef int (*poll_event_fn)(void *);
 
 static set_fullscreen_fn real_set_fullscreen;
 static set_display_mode_fn real_set_display_mode;
+static get_window_display_mode_fn real_get_window_display_mode;
+static get_display_mode_fn real_get_current_display_mode;
+static get_display_mode_fn real_get_desktop_display_mode;
 static set_bordered_fn real_set_bordered;
 static set_resizable_fn real_set_resizable;
 static set_position_fn real_set_window_position;
@@ -1528,6 +1533,65 @@ static int my_set_display_mode(void *win, const void *mode) {
     return 0;
 }
 
+/* DST's options screen reads the current resolution from SDL. Real SDL still
+ * thinks the window/display is at the desktop mode because we switch the
+ * CGDisplay directly and bypass SDL_SetWindowDisplayMode; report the mode the
+ * borderless window is actually rendering at. */
+static void borderless_override_mode(void *mode) {
+    SDL_DisplayMode_t *m = (SDL_DisplayMode_t *)mode;
+    if (!plain_borderless() || !borderless_fullscreen || !m) return;
+    if (fullscreen_w <= 0 || fullscreen_h <= 0) return;
+    m->w = fullscreen_w;
+    m->h = fullscreen_h;
+    if (pending_mode_valid && pending_mode_hz > 0) {
+        m->refresh_rate = pending_mode_hz;
+    } else if (m->refresh_rate <= 0) {
+        m->refresh_rate = 60;
+    }
+}
+
+static int my_get_window_display_mode(void *win, void *mode) {
+    int rc = real_get_window_display_mode(win, mode);
+    if (!plain_borderless()) return rc;
+    if (rc == 0) borderless_override_mode(mode);
+    if (rc == 0 && mode) {
+        SDL_DisplayMode_t *m = (SDL_DisplayMode_t *)mode;
+        logmsg("SDL_GetWindowDisplayMode win=%p -> %dx%d@%d\n",
+               win, m->w, m->h, m->refresh_rate);
+    } else {
+        logmsg("SDL_GetWindowDisplayMode win=%p rc=%d\n", win, rc);
+    }
+    return rc;
+}
+
+static int my_get_current_display_mode(int display_index, void *mode) {
+    int rc = real_get_current_display_mode(display_index, mode);
+    if (!plain_borderless()) return rc;
+    if (rc == 0) borderless_override_mode(mode);
+    if (rc == 0 && mode) {
+        SDL_DisplayMode_t *m = (SDL_DisplayMode_t *)mode;
+        logmsg("SDL_GetCurrentDisplayMode index=%d -> %dx%d@%d\n",
+               display_index, m->w, m->h, m->refresh_rate);
+    } else {
+        logmsg("SDL_GetCurrentDisplayMode index=%d rc=%d\n", display_index, rc);
+    }
+    return rc;
+}
+
+static int my_get_desktop_display_mode(int display_index, void *mode) {
+    int rc = real_get_desktop_display_mode(display_index, mode);
+    if (!plain_borderless()) return rc;
+    if (rc == 0) borderless_override_mode(mode);
+    if (rc == 0 && mode) {
+        SDL_DisplayMode_t *m = (SDL_DisplayMode_t *)mode;
+        logmsg("SDL_GetDesktopDisplayMode index=%d -> %dx%d@%d\n",
+               display_index, m->w, m->h, m->refresh_rate);
+    } else {
+        logmsg("SDL_GetDesktopDisplayMode index=%d rc=%d\n", display_index, rc);
+    }
+    return rc;
+}
+
 static int my_set_bordered(void *win, int bordered) {
     logmsg("SDL_SetWindowBordered win=%p bordered=%d\n", win, bordered);
     if (plain_borderless()) bordered = 0;
@@ -1649,6 +1713,9 @@ static int my_set_window_grab(void *win, int grabbed) {
 static void install_relay_hooks(void **t) {
     real_set_fullscreen = (set_fullscreen_fn)t[495];
     real_set_display_mode = (set_display_mode_fn)t[467];
+    real_get_window_display_mode = (get_window_display_mode_fn)t[468];
+    real_get_desktop_display_mode = (get_display_mode_fn)t[463];
+    real_get_current_display_mode = (get_display_mode_fn)t[464];
     real_set_bordered = (set_bordered_fn)t[488];
     real_set_resizable = (set_resizable_fn)t[556];
     real_set_window_position = (set_position_fn)t[480];
@@ -1667,6 +1734,9 @@ static void install_relay_hooks(void **t) {
     t[81] = (void *)my_poll_event;
     t[495] = (void *)my_set_fullscreen;
     t[467] = (void *)my_set_display_mode;
+    t[468] = (void *)my_get_window_display_mode;
+    t[463] = (void *)my_get_desktop_display_mode;
+    t[464] = (void *)my_get_current_display_mode;
     t[470] = (void *)my_create_window;
     t[488] = (void *)my_set_bordered;
     t[482] = (void *)my_set_window_size;
