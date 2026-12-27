@@ -665,7 +665,10 @@ static void close_all_proxies(void) {
     }
 }
 
+static void borderless_restore_on_exit(void);
+
 static void my_quit(void) {
+    borderless_restore_on_exit();
     if (joystick_initialized && backend_is_dst_static) {
         logmsg("SDL_Quit\n");
         close_all_proxies();
@@ -837,10 +840,12 @@ static int32_t init_backend(uint32_t apiver, void *table, uint32_t tablesize) {
  * overlays can forward clicks without Accessibility permission.
  *
  * DST_BORDERLESS=1 uses the same window hooks without the virtual-display
- * override or input FIFO: the window covers the current display's desktop
- * bounds, DST's fullscreen/windowed toggles stay borderless fullscreen, and
- * Cmd+Tab continues to work because SDL never enters a fullscreen Space or
- * captures the display.
+ * override or input FIFO. In fullscreen it switches the display to DST's
+ * chosen resolution and keeps a borderless window covering the whole display;
+ * SDL never enters a fullscreen Space or captures the display, so Cmd+Tab
+ * keeps working. The desktop display mode is restored when DST loses focus,
+ * switches to windowed, or exits. In windowed mode the window is borderless
+ * and sized to DST's requested window size so its viewport matches.
  *
  * Without either variable these hooks are not installed and the shim behaves
  * exactly like the controller reconnect shim. */
@@ -907,11 +912,25 @@ static int borderless_requested(void) {
     return cached;
 }
 
-static int relay_mode(void) {
+static int span_relay_requested(void) {
     static int cached = -1;
     if (cached < 0) {
         const char *v = getenv("DST_SPAN_RELAY");
-        int enabled = ((v && *v && strcmp(v, "0") != 0) || borderless_requested());
+        cached = (v && *v && strcmp(v, "0") != 0) ? 1 : 0;
+    }
+    return cached;
+}
+
+/* Plain borderless fullscreen (DST_BORDERLESS) rather than dst-span's
+ * virtual-display relay. */
+static int plain_borderless(void) {
+    return borderless_requested() && !span_relay_requested();
+}
+
+static int relay_mode(void) {
+    static int cached = -1;
+    if (cached < 0) {
+        int enabled = span_relay_requested() || borderless_requested();
         if (enabled && is_dedicated_server()) {
             logmsg("window hooks skipped: dedicated server process\n");
         }
@@ -943,6 +962,171 @@ static RelayDisplay relay_display(void) {
         else logmsg("relay display: DST_SPAN_DISPLAY unset/invalid\n");
     }
     return d;
+}
+
+/* ---- plain borderless fullscreen display-mode handling ----
+ *
+ * DST sets SDL_VIDEO_HIGHDPI_DISABLED, so its window coordinates and render
+ * pixels are 1:1. To let it render at the display's native resolution we have
+ * to switch the CGDisplay to the mode DST requested (e.g. 2560x1664), then a
+ * borderless window covering the display bounds matches DST's internal
+ * fullscreen width/height. Without this the desktop stays at its HiDPI scaled
+ * mode (1024x666 points) and DST renders at only that size.
+ */
+typedef struct {
+    uint32_t format;
+    int w, h, refresh_rate;
+    void *driverdata;
+} SDL_DisplayMode_t;
+
+static void *borderless_window;
+static int borderless_fullscreen;
+static int borderless_windowed_x = 0;
+static int borderless_windowed_y = 0;
+static int fullscreen_w;
+static int fullscreen_h;
+static int pending_mode_valid;
+static int pending_mode_w;
+static int pending_mode_h;
+static int pending_mode_hz;
+
+static CGDirectDisplayID desktop_display_id;
+static CGDisplayModeRef desktop_display_mode;
+static int desktop_mode_captured;
+static CGDisplayModeRef game_display_mode;
+static int game_mode_applied;
+
+static void apply_borderless_full(void *win);
+static void borderless_update_focus(void);
+
+static int same_cg_mode(CGDisplayModeRef a, CGDisplayModeRef b) {
+    if (!a || !b) return 0;
+    return CGDisplayModeGetWidth(a) == CGDisplayModeGetWidth(b) &&
+           CGDisplayModeGetHeight(a) == CGDisplayModeGetHeight(b) &&
+           CGDisplayModeGetPixelWidth(a) == CGDisplayModeGetPixelWidth(b) &&
+           CGDisplayModeGetPixelHeight(a) == CGDisplayModeGetPixelHeight(b);
+}
+
+static CGDisplayModeRef copy_cg_mode_for_size(CGDirectDisplayID display, int w, int h) {
+    CGDisplayModeRef current = CGDisplayCopyDisplayMode(display);
+    if (current) {
+        if ((int)CGDisplayModeGetWidth(current) == w && (int)CGDisplayModeGetHeight(current) == h)
+            return current;
+        CGDisplayModeRelease(current);
+    }
+    const void *keys[] = {kCGDisplayShowDuplicateLowResolutionModes};
+    const void *values[] = {kCFBooleanTrue};
+    CFDictionaryRef options = CFDictionaryCreate(NULL, keys, values, 1,
+                                                 &kCFTypeDictionaryKeyCallBacks,
+                                                 &kCFTypeDictionaryValueCallBacks);
+    CFArrayRef modes = CGDisplayCopyAllDisplayModes(display, options);
+    if (options) CFRelease(options);
+    if (!modes) return NULL;
+    CGDisplayModeRef best = NULL;
+    CFIndex count = CFArrayGetCount(modes);
+    for (CFIndex i = 0; i < count; ++i) {
+        CGDisplayModeRef m = (CGDisplayModeRef)CFArrayGetValueAtIndex(modes, i);
+        if ((int)CGDisplayModeGetWidth(m) != w || (int)CGDisplayModeGetHeight(m) != h) continue;
+        if (CGDisplayModeGetPixelWidth(m) == (size_t)w && CGDisplayModeGetPixelHeight(m) == (size_t)h) {
+            best = m;
+            break;
+        }
+        if (!best) best = m;
+    }
+    if (best) CFRetain(best);
+    CFRelease(modes);
+    return best;
+}
+
+static void ensure_desktop_mode(CGDirectDisplayID display) {
+    if (desktop_mode_captured && desktop_display_id == display) return;
+    if (desktop_display_mode) {
+        CGDisplayModeRelease(desktop_display_mode);
+        desktop_display_mode = NULL;
+    }
+    desktop_display_id = display;
+    desktop_display_mode = CGDisplayCopyDisplayMode(display);
+    desktop_mode_captured = desktop_display_mode ? 1 : 0;
+    if (desktop_display_mode) {
+        logmsg("borderless desktop mode display=%u %lux%lu pixels %lux%lu\n",
+               (unsigned)display,
+               (unsigned long)CGDisplayModeGetWidth(desktop_display_mode),
+               (unsigned long)CGDisplayModeGetHeight(desktop_display_mode),
+               (unsigned long)CGDisplayModeGetPixelWidth(desktop_display_mode),
+               (unsigned long)CGDisplayModeGetPixelHeight(desktop_display_mode));
+    } else {
+        logmsg("borderless: no desktop mode for display=%u\n", (unsigned)display);
+    }
+}
+
+static void restore_desktop_mode(void) {
+    if (!game_mode_applied || !desktop_display_mode) return;
+    CGError err = CGDisplaySetDisplayMode(desktop_display_id, desktop_display_mode, NULL);
+    logmsg("borderless restore desktop mode display=%u err=%d\n",
+           (unsigned)desktop_display_id, (int)err);
+    if (err == kCGErrorSuccess) {
+        game_mode_applied = 0;
+        if (game_display_mode) {
+            CGDisplayModeRelease(game_display_mode);
+            game_display_mode = NULL;
+        }
+    }
+}
+
+static int apply_game_display_mode(CGDirectDisplayID display, int w, int h) {
+    ensure_desktop_mode(display);
+    CGDisplayModeRef target = copy_cg_mode_for_size(display, w, h);
+    if (!target) {
+        logmsg("borderless: no display mode %dx%d on display=%u\n", w, h, (unsigned)display);
+        return -1;
+    }
+    if (same_cg_mode(target, desktop_display_mode)) {
+        CGDisplayModeRelease(target);
+        restore_desktop_mode();
+        return 0;
+    }
+    CGDisplayModeRef current = CGDisplayCopyDisplayMode(display);
+    int already = same_cg_mode(current, target);
+    if (current) CGDisplayModeRelease(current);
+    if (!already) {
+        CGError err = CGDisplaySetDisplayMode(display, target, NULL);
+        logmsg("borderless display mode %dx%d display=%u err=%d\n",
+               w, h, (unsigned)display, (int)err);
+        if (err != kCGErrorSuccess) {
+            CGDisplayModeRelease(target);
+            return -1;
+        }
+    } else {
+        logmsg("borderless display mode %dx%d already active\n", w, h);
+    }
+    game_mode_applied = 1;
+    if (game_display_mode) CGDisplayModeRelease(game_display_mode);
+    game_display_mode = target;
+    return 0;
+}
+
+static CGDirectDisplayID borderless_display_for_window(void *win) {
+    if (win && real_get_window_display_index && real_get_display_bounds) {
+        int idx = real_get_window_display_index(win);
+        SDL_Rect_t sr = {0, 0, 0, 0};
+        if (idx >= 0 && real_get_display_bounds(idx, &sr) == 0 && sr.w > 0 && sr.h > 0) {
+            CGDirectDisplayID ids[16];
+            uint32_t n = 0;
+            if (CGGetOnlineDisplayList(16, ids, &n) == kCGErrorSuccess) {
+                for (uint32_t i = 0; i < n; ++i) {
+                    CGRect b = CGDisplayBounds(ids[i]);
+                    if ((int)b.origin.x == sr.x && (int)b.origin.y == sr.y &&
+                        (int)b.size.width == sr.w && (int)b.size.height == sr.h)
+                        return ids[i];
+                }
+            }
+        }
+    }
+    return CGMainDisplayID();
+}
+
+static void borderless_restore_on_exit(void) {
+    if (plain_borderless()) restore_desktop_mode();
 }
 
 static id nsapp_shared(void) {
@@ -986,6 +1170,29 @@ static void force_key_window(const char *why) {
     logmsg("force_key_window (%s)\n", why);
 }
 
+static void borderless_update_focus(void) {
+    static int last_active = -1;
+    if (!plain_borderless() || !borderless_window) return;
+    id app = nsapp_shared();
+    if (!app) return;
+    signed char (*isActiveFn)(id, SEL) = (signed char (*)(id, SEL))objc_msgSend;
+    int active = isActiveFn(app, sel_registerName("isActive")) != 0;
+    if (last_active < 0) {
+        last_active = active;
+        return;
+    }
+    if (active == last_active) return;
+    last_active = active;
+    logmsg("borderless focus active=%d fullscreen=%d\n", active, borderless_fullscreen);
+    if (!active) {
+        restore_desktop_mode();
+    } else if (borderless_fullscreen) {
+        CGDirectDisplayID display = borderless_display_for_window(borderless_window);
+        apply_game_display_mode(display, fullscreen_w, fullscreen_h);
+        apply_borderless_full(borderless_window);
+    }
+}
+
 /* AppKit/SDL can reset the app's presentation options (e.g. around focus or
  * world transitions), which brings the menu bar and Dock back. Check
  * periodically and reapply, logging every observed value. */
@@ -994,6 +1201,7 @@ static void ensure_fullscreen_presentation(void) {
     static unsigned long last;
     static int have_last;
     static int last_had_key = -1;
+    borderless_update_focus();
     if ((++calls % 15) != 0) return;
     id app = nsapp_shared();
     if (!app) return;
@@ -1253,6 +1461,11 @@ static void apply_borderless_full(void *win) {
         int rc = real_get_display_bounds(idx, &r);
         logmsg("apply_borderless_full win=%p idx=%d rc=%d bounds=%d,%d %dx%d\n", win, idx, rc, r.x, r.y, r.w, r.h);
         if (idx < 0 || rc != 0 || r.w <= 0 || r.h <= 0) return;
+        if (plain_borderless() && borderless_fullscreen &&
+            (r.w != fullscreen_w || r.h != fullscreen_h)) {
+            logmsg("borderless bounds %dx%d != requested %dx%d\n",
+                   r.w, r.h, fullscreen_w, fullscreen_h);
+        }
     }
     logmsg("apply_borderless_full win=%p bounds=%d,%d %dx%d\n", win, r.x, r.y, r.w, r.h);
     input_window_h = r.h;
@@ -1272,37 +1485,78 @@ static void apply_borderless_full(void *win) {
 
 static int my_set_fullscreen(void *win, uint32_t flags) {
     logmsg("SDL_SetWindowFullscreen win=%p flags=0x%x\n", win, flags);
-    if (borderless_requested() || flags != 0) apply_borderless_full(win);
+    if (plain_borderless()) {
+        if (flags != 0) {
+            borderless_fullscreen = 1;
+            if (pending_mode_valid) {
+                fullscreen_w = pending_mode_w;
+                fullscreen_h = pending_mode_h;
+                CGDirectDisplayID display = borderless_display_for_window(win);
+                apply_game_display_mode(display, fullscreen_w, fullscreen_h);
+            }
+            apply_borderless_full(win);
+        } else {
+            borderless_fullscreen = 0;
+        }
+        return 0;
+    }
+    if (flags == 0) return 0;
+    apply_borderless_full(win);
     return 0;
 }
 
 static int my_set_display_mode(void *win, const void *mode) {
     logmsg("SDL_SetWindowDisplayMode win=%p mode=%p\n", win, mode);
+    if (plain_borderless()) {
+        if (!mode) {
+            pending_mode_valid = 0;
+            restore_desktop_mode();
+            if (win) {
+                real_set_bordered(win, 0);
+                real_set_resizable(win, 0);
+                real_set_window_position(win, borderless_windowed_x, borderless_windowed_y);
+            }
+        } else {
+            const SDL_DisplayMode_t *m = (const SDL_DisplayMode_t *)mode;
+            logmsg("borderless pending mode %dx%d @%d\n", m->w, m->h, m->refresh_rate);
+            pending_mode_w = m->w;
+            pending_mode_h = m->h;
+            pending_mode_hz = m->refresh_rate;
+            pending_mode_valid = (m->w > 0 && m->h > 0);
+        }
+    }
     return 0;
 }
 
 static int my_set_bordered(void *win, int bordered) {
     logmsg("SDL_SetWindowBordered win=%p bordered=%d\n", win, bordered);
-    if (borderless_requested()) bordered = 0;
+    if (plain_borderless()) bordered = 0;
     return real_set_bordered(win, bordered);
 }
 
 static void my_set_resizable(void *win, int v) {
     logmsg("SDL_SetWindowResizable win=%p v=%d\n", win, v);
-    if (borderless_requested()) v = 0;
+    if (plain_borderless()) v = 0;
     real_set_resizable(win, v);
 }
 
 static int my_set_window_position(void *win, int x, int y) {
     logmsg("SDL_SetWindowPosition win=%p %d,%d\n", win, x, y);
-    if (borderless_requested()) return 0;
+    if (plain_borderless() && borderless_fullscreen) return 0;
     return real_set_window_position(win, x, y);
 }
 
 static void my_set_window_size(void *win, int w, int h) {
     logmsg("SDL_SetWindowSize win=%p %dx%d\n", win, w, h);
-    if (borderless_requested()) {
-        apply_borderless_full(win);
+    if (plain_borderless()) {
+        if (borderless_fullscreen) {
+            apply_borderless_full(win);
+            return;
+        }
+        real_set_bordered(win, 0);
+        real_set_resizable(win, 0);
+        real_set_window_size(win, w, h);
+        real_set_window_position(win, borderless_windowed_x, borderless_windowed_y);
         return;
     }
     real_set_window_size(win, w, h);
@@ -1325,6 +1579,39 @@ static uint32_t my_get_window_flags(void *win) {
 }
 
 static void *my_create_window(const char *title, int x, int y, int w, int h, uint32_t flags) {
+    if (plain_borderless()) {
+        int start_fullscreen = (flags & 0x1u) != 0;
+        borderless_windowed_x = x;
+        borderless_windowed_y = y;
+        if (start_fullscreen) {
+            borderless_fullscreen = 1;
+            fullscreen_w = w;
+            fullscreen_h = h;
+            apply_game_display_mode(CGMainDisplayID(), w, h);
+            x = 0;
+            y = 0;
+        } else {
+            borderless_fullscreen = 0;
+        }
+        uint32_t bflags = (flags & ~(0x1001u | 0x20u)) | 0x10u;
+        logmsg("SDL_CreateWindow borderless title=%s x=%d y=%d %dx%d flags=0x%x -> 0x%x fullscreen=%d\n",
+               title ? title : "(null)", x, y, w, h, flags, bflags, start_fullscreen);
+        void *win = real_create_window(title, x, y, w, h, bflags);
+        logmsg("SDL_CreateWindow -> %p\n", win);
+        if (win) {
+            borderless_window = win;
+            real_set_bordered(win, 0);
+            real_set_resizable(win, 0);
+            if (start_fullscreen) {
+                apply_borderless_full(win);
+            } else {
+                real_set_window_size(win, w, h);
+                real_set_window_position(win, borderless_windowed_x, borderless_windowed_y);
+                real_show_window(win);
+            }
+        }
+        return win;
+    }
     RelayDisplay rd = relay_display();
     int cx = x, cy = y, cw = w, ch = h;
     if (rd.valid) {
@@ -1344,12 +1631,18 @@ static void *my_create_window(const char *title, int x, int y, int w, int h, uin
 
 static void my_destroy_window(void *win) {
     logmsg("SDL_DestroyWindow win=%p\n", win);
+    if (plain_borderless() && win == borderless_window) {
+        restore_desktop_mode();
+        borderless_window = NULL;
+        borderless_fullscreen = 0;
+    }
     real_destroy_window(win);
 }
 
 static int my_set_window_grab(void *win, int grabbed) {
     logmsg("SDL_SetWindowGrab win=%p grabbed=%d\n", win, grabbed);
-    if (grabbed) apply_fullscreen_presentation();
+    if (grabbed && (!plain_borderless() || borderless_fullscreen))
+        apply_fullscreen_presentation();
     return real_set_window_grab(win, grabbed);
 }
 

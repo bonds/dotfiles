@@ -88,9 +88,9 @@
     export SDL_GAMECONTROLLERCONFIG_FILE="${gamecontrollerdb}"
     export SDL_DYNAMIC_API="${dstSdlReconnect}/lib/libdst-sdl-reconnect.dylib"
     export DST_SDL_RECONNECT_REAL_SDL="${sdl2x86}/lib/libSDL2-2.0.0.dylib"
-    # Turn DST's fullscreen window into a borderless desktop window covering
-    # the current display, without SDL's fullscreen Space transition or display
-    # capture (Cmd+Tab keeps working).
+    # Turn DST's fullscreen window into a borderless desktop window at the
+    # chosen display resolution, without SDL's fullscreen Space transition or
+    # display capture (Cmd+Tab keeps working).
     export DST_BORDERLESS=1
 
     # Nix bash is not SIP-protected, so Steam's DYLD_* environment survives.
