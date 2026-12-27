@@ -825,17 +825,24 @@ static int32_t init_backend(uint32_t apiver, void *table, uint32_t tablesize) {
     return rc;
 }
 
-/* ---- dst-span relay hooks (opt-in via DST_SPAN_RELAY=1) ----
+/* ---- dst-span relay / borderless fullscreen hooks ----
  *
+ * Opt-in via DST_SPAN_RELAY=1 (dst-span) or DST_BORDERLESS=1 (plain DST).
  * When dst-span launches DST through dst-controller-wrapper it sets
  * DST_SPAN_RELAY=1, DST_SPAN_DISPLAY=x,y,w,h (the virtual display's bounds)
  * and DST_SPAN_INPUT_FIFO=<path>. The hooks below turn DST's fullscreen window
- * into a borderless normal-level window covering the virtual display, hide the
+ * into a borderless normal-level window covering the display, hide the
  * Dock/menu bar while DST is active (matching exclusive fullscreen), and post
  * synthetic mouse events from the FIFO into DST's window so the physical
  * overlays can forward clicks without Accessibility permission.
  *
- * Without DST_SPAN_RELAY these hooks are not installed and the shim behaves
+ * DST_BORDERLESS=1 uses the same window hooks without the virtual-display
+ * override or input FIFO: the window covers the current display's desktop
+ * bounds, DST's fullscreen/windowed toggles stay borderless fullscreen, and
+ * Cmd+Tab continues to work because SDL never enters a fullscreen Space or
+ * captures the display.
+ *
+ * Without either variable these hooks are not installed and the shim behaves
  * exactly like the controller reconnect shim. */
 #include <CoreGraphics/CoreGraphics.h>
 #include <errno.h>
@@ -891,14 +898,24 @@ static int is_dedicated_server(void) {
     return cached;
 }
 
+static int borderless_requested(void) {
+    static int cached = -1;
+    if (cached < 0) {
+        const char *v = getenv("DST_BORDERLESS");
+        cached = (v && *v && strcmp(v, "0") != 0) ? 1 : 0;
+    }
+    return cached;
+}
+
 static int relay_mode(void) {
     static int cached = -1;
     if (cached < 0) {
         const char *v = getenv("DST_SPAN_RELAY");
-        if (v && *v && strcmp(v, "0") != 0 && is_dedicated_server()) {
-            logmsg("relay hooks skipped: dedicated server process\n");
+        int enabled = ((v && *v && strcmp(v, "0") != 0) || borderless_requested());
+        if (enabled && is_dedicated_server()) {
+            logmsg("window hooks skipped: dedicated server process\n");
         }
-        cached = (v && *v && strcmp(v, "0") != 0 && !is_dedicated_server()) ? 1 : 0;
+        cached = (enabled && !is_dedicated_server()) ? 1 : 0;
     }
     return cached;
 }
@@ -1255,8 +1272,7 @@ static void apply_borderless_full(void *win) {
 
 static int my_set_fullscreen(void *win, uint32_t flags) {
     logmsg("SDL_SetWindowFullscreen win=%p flags=0x%x\n", win, flags);
-    if (flags == 0) return 0;
-    apply_borderless_full(win);
+    if (borderless_requested() || flags != 0) apply_borderless_full(win);
     return 0;
 }
 
@@ -1267,21 +1283,28 @@ static int my_set_display_mode(void *win, const void *mode) {
 
 static int my_set_bordered(void *win, int bordered) {
     logmsg("SDL_SetWindowBordered win=%p bordered=%d\n", win, bordered);
+    if (borderless_requested()) bordered = 0;
     return real_set_bordered(win, bordered);
 }
 
 static void my_set_resizable(void *win, int v) {
     logmsg("SDL_SetWindowResizable win=%p v=%d\n", win, v);
+    if (borderless_requested()) v = 0;
     real_set_resizable(win, v);
 }
 
 static int my_set_window_position(void *win, int x, int y) {
     logmsg("SDL_SetWindowPosition win=%p %d,%d\n", win, x, y);
+    if (borderless_requested()) return 0;
     return real_set_window_position(win, x, y);
 }
 
 static void my_set_window_size(void *win, int w, int h) {
     logmsg("SDL_SetWindowSize win=%p %dx%d\n", win, w, h);
+    if (borderless_requested()) {
+        apply_borderless_full(win);
+        return;
+    }
     real_set_window_size(win, w, h);
 }
 
@@ -1312,7 +1335,7 @@ static void *my_create_window(const char *title, int x, int y, int w, int h, uin
     }
     logmsg("SDL_CreateWindow title=%s x=%d y=%d %dx%d flags=0x%x create=%d,%d %dx%d\n",
            title ? title : "(null)", x, y, w, h, flags, cx, cy, cw, ch);
-    uint32_t stripped = flags & ~0x1u;
+    uint32_t stripped = flags & ~0x1001u;
     void *win = real_create_window(title, cx, cy, cw, ch, stripped);
     logmsg("SDL_CreateWindow -> %p\n", win);
     if (win) apply_borderless_full(win);
