@@ -88,6 +88,9 @@
     export SDL_GAMECONTROLLERCONFIG_FILE="${gamecontrollerdb}"
     export SDL_DYNAMIC_API="${dstSdlReconnect}/lib/libdst-sdl-reconnect.dylib"
     export DST_SDL_RECONNECT_REAL_SDL="${sdl2x86}/lib/libSDL2-2.0.0.dylib"
+    # Keep fullscreen in the current Space as a borderless desktop window
+    # instead of SDL's native fullscreen Space transition.
+    export SDL_VIDEO_MAC_FULLSCREEN_SPACES=0
 
     # Nix bash is not SIP-protected, so Steam's DYLD_* environment survives.
     # Fall back to Steam's saved copy if a shell stripped DYLD_INSERT_LIBRARIES.
