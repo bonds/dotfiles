@@ -1,4 +1,4 @@
-function polyp --description "Launch Don't Starve Together through polyptych's game relay"
+function dst-polyp --description "Launch Don't Starve Together through polyptych's game relay"
     # Prefer the stably signed local app bundle: macOS TCC (Screen Recording
     # and Local Network) remembers grants for that identity/path, while the
     # ad-hoc-signed Nix store bundle changes path on every rebuild.
@@ -8,7 +8,7 @@ function polyp --description "Launch Don't Starve Together through polyptych's g
     else if command -q polyptych
         command polyptych game $argv
     else
-        echo "polyp: no signed app at $app and no polyptych on PATH" >&2
+        echo "dst-polyp: no signed app at $app and no polyptych on PATH" >&2
         return 1
     end
 end
