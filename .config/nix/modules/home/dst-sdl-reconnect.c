@@ -953,8 +953,10 @@ static void close_all_proxies(void) {
 }
 
 static void borderless_restore_on_exit(void);
+static void idle_cursor_release(const char *why);
 
 static void my_quit(void) {
+    idle_cursor_release("SDL_Quit");
     borderless_restore_on_exit();
     if (joystick_initialized && backend_is_dst_static) {
         logmsg("SDL_Quit\n");
@@ -1608,6 +1610,128 @@ static int cursor_is_visible(void) {
 }
 #pragma clang diagnostic pop
 
+/* ---- idle cursor hiding for plain borderless DST ----
+ *
+ * DST shows the macOS pointer all the time even while playing with a
+ * controller. In plain borderless mode, hide it with CGDisplayHideCursor once
+ * the mouse has been idle for DST_CURSOR_IDLE_MS (default 3000 ms, 0 disables),
+ * and show it again as soon as the mouse moves or a button is pressed. Only
+ * hide while DST is the active application; show immediately on focus loss,
+ * window destruction, and quit so the desktop pointer is never left hidden.
+ * This uses a separate CG hide count from dst-span's relay cursor path, which
+ * is disabled here because idle hiding is plain-borderless-only. */
+#define IDLE_CURSOR_DEFAULT_MS 3000L
+
+static int idle_cursor_hidden;
+static int idle_cursor_active_prev = -1;
+static long idle_cursor_focus_ms;
+static long idle_cursor_last_tick_ms;
+static int idle_cursor_timeout_loaded;
+static long idle_cursor_timeout_cached;
+
+static long idle_cursor_timeout_ms(void) {
+    if (!idle_cursor_timeout_loaded) {
+        idle_cursor_timeout_loaded = 1;
+        idle_cursor_timeout_cached = IDLE_CURSOR_DEFAULT_MS;
+        const char *v = getenv("DST_CURSOR_IDLE_MS");
+        if (v && *v) {
+            char *end = NULL;
+            long ms = strtol(v, &end, 10);
+            if (end != v && *end == '\0' && ms >= 0) idle_cursor_timeout_cached = ms;
+        }
+        logmsg("cursor idle: timeout=%ldms\n", idle_cursor_timeout_cached);
+    }
+    return idle_cursor_timeout_cached;
+}
+
+static int idle_cursor_window_active(void) {
+    id app = nsapp_shared();
+    if (!app) return 0;
+    signed char (*isActiveFn)(id, SEL) = (signed char (*)(id, SEL))objc_msgSend;
+    return isActiveFn(app, sel_registerName("isActive")) != 0;
+}
+
+static double idle_cursor_seconds_since_activity(void) {
+    static const CGEventType types[] = {
+        kCGEventMouseMoved,
+        kCGEventLeftMouseDragged,
+        kCGEventRightMouseDragged,
+        kCGEventOtherMouseDragged,
+        kCGEventLeftMouseDown,
+        kCGEventLeftMouseUp,
+        kCGEventRightMouseDown,
+        kCGEventRightMouseUp,
+        kCGEventOtherMouseDown,
+        kCGEventOtherMouseUp,
+        kCGEventScrollWheel,
+    };
+    CFTimeInterval best = 1.0e9;
+    for (size_t i = 0; i < sizeof(types) / sizeof(types[0]); ++i) {
+        CFTimeInterval s = CGEventSourceSecondsSinceLastEventType(
+            kCGEventSourceStateCombinedSessionState, types[i]);
+        if (s >= 0 && s < best) best = s;
+    }
+    return best;
+}
+
+static void idle_cursor_show(const char *why) {
+    if (!idle_cursor_hidden) return;
+    int before = cursor_is_visible();
+    CGError err = CGDisplayShowCursor(CGMainDisplayID());
+    if (err == kCGErrorSuccess) idle_cursor_hidden = 0;
+    logmsg("cursor idle: show (%s) err=%d hidden=%d visible=%d->%d\n",
+           why, (int)err, idle_cursor_hidden, before, cursor_is_visible());
+}
+
+static void idle_cursor_release(const char *why) {
+    if (!idle_cursor_hidden) return;
+    idle_cursor_show(why);
+}
+
+static void idle_cursor_hide(void) {
+    if (idle_cursor_hidden) return;
+    if (!cursor_is_visible()) return; /* already hidden by someone else */
+    int before = cursor_is_visible();
+    CGError err = CGDisplayHideCursor(CGMainDisplayID());
+    if (err == kCGErrorSuccess) idle_cursor_hidden = 1;
+    logmsg("cursor idle: hide err=%d hidden=%d visible=%d->%d\n",
+           (int)err, idle_cursor_hidden, before, cursor_is_visible());
+}
+
+static void idle_cursor_tick(void) {
+    if (!plain_borderless()) return;
+    long timeout = idle_cursor_timeout_ms();
+    if (timeout <= 0 || !borderless_window) return;
+    long now = now_ms();
+    if (now - idle_cursor_last_tick_ms < 16) return;
+    idle_cursor_last_tick_ms = now;
+    int active = idle_cursor_window_active();
+    if (!active) {
+        if (idle_cursor_hidden) idle_cursor_show("focus lost");
+        idle_cursor_active_prev = 0;
+        return;
+    }
+    if (idle_cursor_active_prev != 1) {
+        idle_cursor_active_prev = 1;
+        idle_cursor_focus_ms = now;
+        if (idle_cursor_hidden) idle_cursor_show("focus regained");
+    }
+    if (idle_cursor_hidden && cursor_is_visible()) {
+        /* SDL/DST or another cursor path showed it behind our back. */
+        idle_cursor_hidden = 0;
+        logmsg("cursor idle: externally shown while hidden\n");
+    }
+    double since_sec = idle_cursor_seconds_since_activity();
+    long since_ms = since_sec > 1.0e7 ? 10000000000L : (long)(since_sec * 1000.0);
+    long focused_ms = now - idle_cursor_focus_ms;
+    long idle_ms = since_ms < focused_ms ? since_ms : focused_ms;
+    if (idle_ms < timeout) {
+        if (idle_cursor_hidden) idle_cursor_show("mouse activity");
+        return;
+    }
+    if (!idle_cursor_hidden) idle_cursor_hide();
+}
+
 static void relay_hide_cursor(void) {
     if (relay_cursor_hidden) {
         logmsg("cursor: hide ignored (already hidden)\n");
@@ -1739,12 +1863,14 @@ static void drain_input_fifo(void) {
 
 static void my_pump_events(void) {
     ensure_fullscreen_presentation();
+    idle_cursor_tick();
     drain_input_fifo();
     real_pump_events();
 }
 
 static int my_poll_event(void *event) {
     ensure_fullscreen_presentation();
+    idle_cursor_tick();
     drain_input_fifo();
     return real_poll_event(event);
 }
@@ -1996,6 +2122,7 @@ static void *my_create_window(const char *title, int x, int y, int w, int h, uin
 static void my_destroy_window(void *win) {
     logmsg("SDL_DestroyWindow win=%p\n", win);
     if (plain_borderless() && win == borderless_window) {
+        idle_cursor_release("window destroyed");
         restore_desktop_mode();
         clear_fullscreen_presentation();
         borderless_window = NULL;

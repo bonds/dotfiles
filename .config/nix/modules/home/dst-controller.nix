@@ -92,6 +92,8 @@
     # chosen display resolution, without SDL's fullscreen Space transition or
     # display capture (Cmd+Tab keeps working).
     export DST_BORDERLESS=1
+    # Hide the macOS pointer after 3 s without mouse movement (0 disables).
+    export DST_CURSOR_IDLE_MS="''${DST_CURSOR_IDLE_MS:-3000}"
 
     # Nix bash is not SIP-protected, so Steam's DYLD_* environment survives.
     # Fall back to Steam's saved copy if a shell stripped DYLD_INSERT_LIBRARIES.
