@@ -278,11 +278,11 @@
         ]
       },
       "locked": {
-        "lastModified": 1798405156,
-        "narHash": "sha256-HfZEAZmNWfZwAmZeDbhOhqfXjWQj432Xp/OXtI3LaaU=",
+        "lastModified": 1798407739,
+        "narHash": "sha256-Qb4qlPDOjDuLcgP4NAQN2A/ZvW39IctAtaacuqWE+vE=",
         "owner": "bonds",
         "repo": "polyptych",
-        "rev": "36d5381bfb360b7b79046d7cb0edaa40e31addb8",
+        "rev": "4f1f9f3abb6720ee9655c9f4f57273b382c3c61f",
         "type": "github"
       },
       "original": {

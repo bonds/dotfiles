@@ -1126,7 +1126,8 @@ static int32_t init_backend(uint32_t apiver, void *table, uint32_t tablesize) {
  * into a borderless normal-level window covering the display, hide the
  * Dock/menu bar while DST is active (matching exclusive fullscreen), and post
  * synthetic mouse events from the FIFO into DST's window so the physical
- * overlays can forward clicks without Accessibility permission.
+ * overlays can forward clicks without Accessibility permission. The relay also
+ * reports overlay visibility over the same FIFO for idle cursor hiding.
  *
  * DST_BORDERLESS=1 uses the same window hooks without the virtual-display
  * override or input FIFO. In fullscreen it switches the display to DST's
@@ -1597,12 +1598,6 @@ static void post_mouse_event(id app, id window, long type, double x, double y,
     postFn(app, sel_registerName("postEvent:atStart:"), event, 0);
 }
 
-/* Cursor visibility must be changed from DST's process: macOS only honours
- * CGDisplayHideCursor from the foreground application, and DST is frontmost
- * while the relay overlays are shown. dst-span requests hide/show over the
- * same FIFO used for mouse input. */
-static int relay_cursor_hidden;
-
 #pragma clang diagnostic push
 #pragma clang diagnostic ignored "-Wdeprecated-declarations"
 static int cursor_is_visible(void) {
@@ -1610,16 +1605,25 @@ static int cursor_is_visible(void) {
 }
 #pragma clang diagnostic pop
 
-/* ---- idle cursor hiding for plain borderless DST ----
+/* ---- idle cursor hiding (plain borderless DST and relay) ----
  *
  * DST shows the macOS pointer all the time even while playing with a
- * controller. In plain borderless mode, hide it with CGDisplayHideCursor once
- * the mouse has been idle for DST_CURSOR_IDLE_MS (default 3000 ms, 0 disables),
- * and show it again as soon as the mouse moves or a button is pressed. Only
- * hide while DST is the active application; show immediately on focus loss,
- * window destruction, and quit so the desktop pointer is never left hidden.
- * This uses a separate CG hide count from dst-span's relay cursor path, which
- * is disabled here because idle hiding is plain-borderless-only. */
+ * controller. Hide it with CGDisplayHideCursor once the mouse has been idle
+ * for DST_CURSOR_IDLE_MS (default 3000 ms, 0 disables), and show it again as
+ * soon as the mouse moves or a button is pressed. Only hide while DST is the
+ * active application; show immediately on focus loss, window destruction, and
+ * quit so the desktop pointer is never left hidden.
+ *
+ * In plain borderless mode DST's own window is enough. In relay mode the
+ * relay hides its overlays when another app, Space, Mission Control, or a
+ * system consent dialog is in front, and reports that gate over the input
+ * FIFO (kind 4 = overlays shown, kind 5 = overlays hidden). While the gate is
+ * hidden the cursor stays visible.
+ *
+ * Cursor visibility must be changed from DST's process: macOS only honours
+ * CGDisplayHideCursor from the foreground application. CGDisplayHideCursor and
+ * CGDisplayShowCursor also share one process-global hide count, so both modes
+ * use a single hidden flag and hide/show stay paired. */
 #define IDLE_CURSOR_DEFAULT_MS 3000L
 
 static int idle_cursor_hidden;
@@ -1628,6 +1632,8 @@ static long idle_cursor_focus_ms;
 static long idle_cursor_last_tick_ms;
 static int idle_cursor_timeout_loaded;
 static long idle_cursor_timeout_cached;
+static int relay_overlays_shown;
+static int relay_overlays_known;
 
 static long idle_cursor_timeout_ms(void) {
     if (!idle_cursor_timeout_loaded) {
@@ -1698,16 +1704,32 @@ static void idle_cursor_hide(void) {
            (int)err, idle_cursor_hidden, before, cursor_is_visible());
 }
 
+static void relay_set_overlays_shown(int shown) {
+    if (relay_overlays_known && relay_overlays_shown == shown) return;
+    relay_overlays_known = 1;
+    relay_overlays_shown = shown;
+    logmsg("cursor idle: relay overlays %s\n", shown ? "shown" : "hidden");
+    /* Reset the active edge so the idle timer restarts from now. */
+    idle_cursor_active_prev = 0;
+    if (!shown && idle_cursor_hidden) idle_cursor_show("overlays hidden");
+}
+
 static void idle_cursor_tick(void) {
-    if (!plain_borderless()) return;
+    if (!plain_borderless() && !span_relay_requested()) return;
     long timeout = idle_cursor_timeout_ms();
-    if (timeout <= 0 || !borderless_window) return;
+    if (timeout <= 0 || !borderless_window) {
+        if (idle_cursor_hidden)
+            idle_cursor_show(!borderless_window ? "no window" : "timeout disabled");
+        idle_cursor_active_prev = 0;
+        return;
+    }
     long now = now_ms();
     if (now - idle_cursor_last_tick_ms < 16) return;
     idle_cursor_last_tick_ms = now;
     int active = idle_cursor_window_active();
-    if (!active) {
-        if (idle_cursor_hidden) idle_cursor_show("focus lost");
+    int allowed = active && (plain_borderless() || relay_overlays_shown);
+    if (!allowed) {
+        if (idle_cursor_hidden) idle_cursor_show(active ? "overlays hidden" : "focus lost");
         idle_cursor_active_prev = 0;
         return;
     }
@@ -1717,9 +1739,9 @@ static void idle_cursor_tick(void) {
         if (idle_cursor_hidden) idle_cursor_show("focus regained");
     }
     if (idle_cursor_hidden && cursor_is_visible()) {
-        /* SDL/DST or another cursor path showed it behind our back. */
-        idle_cursor_hidden = 0;
-        logmsg("cursor idle: externally shown while hidden\n");
+        /* SDL/DST or the window server showed it behind our back. Balance our
+         * own hide count before deciding whether to hide it again. */
+        idle_cursor_show("externally shown");
     }
     double since_sec = idle_cursor_seconds_since_activity();
     long since_ms = since_sec > 1.0e7 ? 10000000000L : (long)(since_sec * 1000.0);
@@ -1732,35 +1754,13 @@ static void idle_cursor_tick(void) {
     if (!idle_cursor_hidden) idle_cursor_hide();
 }
 
-static void relay_hide_cursor(void) {
-    if (relay_cursor_hidden) {
-        logmsg("cursor: hide ignored (already hidden)\n");
-        return;
-    }
-    int before = cursor_is_visible();
-    CGError err = CGDisplayHideCursor(CGMainDisplayID());
-    if (err == kCGErrorSuccess) relay_cursor_hidden = 1;
-    logmsg("cursor: hide err=%d hidden=%d visible=%d->%d\n", err, relay_cursor_hidden, before, cursor_is_visible());
-}
-
-static void relay_show_cursor(void) {
-    if (!relay_cursor_hidden) {
-        logmsg("cursor: show ignored (not hidden)\n");
-        return;
-    }
-    int before = cursor_is_visible();
-    CGError err = CGDisplayShowCursor(CGMainDisplayID());
-    if (err == kCGErrorSuccess) relay_cursor_hidden = 0;
-    logmsg("cursor: show err=%d hidden=%d visible=%d->%d\n", err, relay_cursor_hidden, before, cursor_is_visible());
-}
-
 static void process_span_input(const SpanInputMsg *msg) {
     if (msg->kind == 4) {
-        relay_hide_cursor();
+        relay_set_overlays_shown(1);
         return;
     }
     if (msg->kind == 5) {
-        relay_show_cursor();
+        relay_set_overlays_shown(0);
         return;
     }
     id app = nsapp_shared();
@@ -2115,18 +2115,23 @@ static void *my_create_window(const char *title, int x, int y, int w, int h, uin
     uint32_t stripped = flags & ~0x1001u;
     void *win = real_create_window(title, cx, cy, cw, ch, stripped);
     logmsg("SDL_CreateWindow -> %p\n", win);
-    if (win) apply_borderless_full(win);
+    if (win) {
+        borderless_window = win;
+        apply_borderless_full(win);
+    }
     return win;
 }
 
 static void my_destroy_window(void *win) {
     logmsg("SDL_DestroyWindow win=%p\n", win);
-    if (plain_borderless() && win == borderless_window) {
+    if (win == borderless_window) {
         idle_cursor_release("window destroyed");
-        restore_desktop_mode();
-        clear_fullscreen_presentation();
+        if (plain_borderless()) {
+            restore_desktop_mode();
+            clear_fullscreen_presentation();
+            borderless_fullscreen = 0;
+        }
         borderless_window = NULL;
-        borderless_fullscreen = 0;
     }
     real_destroy_window(win);
 }
