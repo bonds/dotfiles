@@ -601,6 +601,545 @@ static int32_t init_backend(uint32_t apiver, void *table, uint32_t tablesize) {
     return rc;
 }
 
+/* ---- dst-span relay hooks (opt-in via DST_SPAN_RELAY=1) ----
+ *
+ * When dst-span launches DST through dst-controller-wrapper it sets
+ * DST_SPAN_RELAY=1, DST_SPAN_DISPLAY=x,y,w,h (the virtual display's bounds)
+ * and DST_SPAN_INPUT_FIFO=<path>. The hooks below turn DST's fullscreen window
+ * into a borderless normal-level window covering the virtual display, hide the
+ * Dock/menu bar while DST is active (matching exclusive fullscreen), and post
+ * synthetic mouse events from the FIFO into DST's window so the physical
+ * overlays can forward clicks without Accessibility permission.
+ *
+ * Without DST_SPAN_RELAY these hooks are not installed and the shim behaves
+ * exactly like the controller reconnect shim. */
+#include <CoreGraphics/CoreGraphics.h>
+#include <errno.h>
+#include <objc/message.h>
+#include <objc/runtime.h>
+
+typedef struct { int x, y, w, h; } SDL_Rect_t;
+typedef int (*set_fullscreen_fn)(void *, uint32_t);
+typedef int (*set_display_mode_fn)(void *, const void *);
+typedef int (*set_bordered_fn)(void *, int);
+typedef void (*set_resizable_fn)(void *, int);
+typedef int (*set_position_fn)(void *, int, int);
+typedef void (*set_size_fn)(void *, int, int);
+typedef void (*show_window_fn)(void *);
+typedef int (*raise_window_fn)(void *);
+typedef uint32_t (*get_flags_fn)(void *);
+typedef int (*get_display_bounds_fn)(int, SDL_Rect_t *);
+typedef int (*get_window_display_index_fn)(void *);
+typedef void *(*create_window_fn)(const char *, int, int, int, int, uint32_t);
+typedef void (*destroy_window_fn)(void *);
+typedef int (*set_grab_fn)(void *, int);
+typedef void (*pump_events_fn)(void);
+typedef int (*poll_event_fn)(void *);
+
+static set_fullscreen_fn real_set_fullscreen;
+static set_display_mode_fn real_set_display_mode;
+static set_bordered_fn real_set_bordered;
+static set_resizable_fn real_set_resizable;
+static set_position_fn real_set_window_position;
+static set_size_fn real_set_window_size;
+static show_window_fn real_show_window;
+static raise_window_fn real_raise_window;
+static get_flags_fn real_get_window_flags;
+static get_display_bounds_fn real_get_display_bounds;
+static get_window_display_index_fn real_get_window_display_index;
+static create_window_fn real_create_window;
+static destroy_window_fn real_destroy_window;
+static set_grab_fn real_set_window_grab;
+static pump_events_fn real_pump_events;
+static poll_event_fn real_poll_event;
+
+/* DST spawns the Master/Caves dedicated server shards as child processes
+ * (dontstarve_dedicated_server_nullrenderer), which inherit the wrapper's
+ * environment and therefore also load this shim with DST_SPAN_RELAY=1. The
+ * relay hooks are only for the game client window, so leave the server
+ * processes completely untouched. */
+static int is_dedicated_server(void) {
+    static int cached = -1;
+    if (cached < 0) {
+        const char *name = getprogname();
+        cached = (name && (strstr(name, "dedicated_server") || strstr(name, "nullrenderer"))) ? 1 : 0;
+    }
+    return cached;
+}
+
+static int relay_mode(void) {
+    static int cached = -1;
+    if (cached < 0) {
+        const char *v = getenv("DST_SPAN_RELAY");
+        if (v && *v && strcmp(v, "0") != 0 && is_dedicated_server()) {
+            logmsg("relay hooks skipped: dedicated server process\n");
+        }
+        cached = (v && *v && strcmp(v, "0") != 0 && !is_dedicated_server()) ? 1 : 0;
+    }
+    return cached;
+}
+
+typedef struct { int valid, x, y, w, h; } RelayDisplay;
+
+static RelayDisplay relay_display(void) {
+    static int cached = -1;
+    static RelayDisplay d;
+    if (cached < 0) {
+        cached = 0;
+        const char *v = getenv("DST_SPAN_DISPLAY");
+        if (v && *v) {
+            int x, y, w, h;
+            if (sscanf(v, "%d,%d,%d,%d", &x, &y, &w, &h) == 4 && w > 0 && h > 0) {
+                d.valid = 1;
+                d.x = x;
+                d.y = y;
+                d.w = w;
+                d.h = h;
+                cached = 1;
+            }
+        }
+        if (cached) logmsg("relay display=%d,%d %dx%d\n", d.x, d.y, d.w, d.h);
+        else logmsg("relay display: DST_SPAN_DISPLAY unset/invalid\n");
+    }
+    return d;
+}
+
+static id nsapp_shared(void) {
+    Class cls = objc_getClass("NSApplication");
+    if (!cls) return NULL;
+    id (*sharedFn)(id, SEL) = (id (*)(id, SEL))objc_msgSend;
+    return sharedFn((id)cls, sel_registerName("sharedApplication"));
+}
+
+/* Hide the menu bar and Dock while DST is the active app, matching the old
+ * exclusive-fullscreen presentation. Other apps' options take over on Cmd+Tab
+ * away; DST's options reapply when it becomes active again. */
+static void apply_fullscreen_presentation(void) {
+    id app = nsapp_shared();
+    if (!app) { logmsg("presentation: no shared app\n"); return; }
+    SEL setSel = sel_registerName("setPresentationOptions:");
+    void (*setFn)(id, SEL, unsigned long) = (void (*)(id, SEL, unsigned long))objc_msgSend;
+    /* NSApplicationPresentationHideDock (1<<1) | HideMenuBar (1<<3) */
+    setFn(app, setSel, (1UL << 1) | (1UL << 3));
+    SEL getSel = sel_registerName("presentationOptions");
+    unsigned long (*getFn)(id, SEL) = (unsigned long (*)(id, SEL))objc_msgSend;
+    logmsg("presentation options -> 0x%lx\n", getFn(app, getSel));
+}
+
+static id current_dst_window(void);
+
+/* DST is activated by dst-span before its window exists. If the window later
+ * joins the virtual display's Space without becoming key, WindowServer keeps
+ * the Space's front connection on the previous app and the menu bar stays
+ * visible even though presentationOptions reads back as HideDock|HideMenuBar.
+ * Explicitly activate DST and make its window key so the Space switches to it. */
+static void force_key_window(const char *why) {
+    id app = nsapp_shared();
+    if (!app) return;
+    id w = current_dst_window();
+    if (!w) return;
+    void (*activateFn)(id, SEL, signed char) = (void (*)(id, SEL, signed char))objc_msgSend;
+    activateFn(app, sel_registerName("activateIgnoringOtherApps:"), 1);
+    void (*makeKeyFn)(id, SEL, id) = (void (*)(id, SEL, id))objc_msgSend;
+    makeKeyFn(w, sel_registerName("makeKeyAndOrderFront:"), NULL);
+    logmsg("force_key_window (%s)\n", why);
+}
+
+/* AppKit/SDL can reset the app's presentation options (e.g. around focus or
+ * world transitions), which brings the menu bar and Dock back. Check
+ * periodically and reapply, logging every observed value. */
+static void ensure_fullscreen_presentation(void) {
+    static unsigned long calls;
+    static unsigned long last;
+    static int have_last;
+    static int last_had_key = -1;
+    if ((++calls % 15) != 0) return;
+    id app = nsapp_shared();
+    if (!app) return;
+    unsigned long (*getFn)(id, SEL) = (unsigned long (*)(id, SEL))objc_msgSend;
+    unsigned long cur = getFn(app, sel_registerName("presentationOptions"));
+    if (!have_last || cur != last) {
+        logmsg("presentation check options=0x%lx\n", cur);
+        last = cur;
+        have_last = 1;
+    }
+    if (cur != ((1UL << 1) | (1UL << 3))) {
+        logmsg("presentation reset detected options=0x%lx, reapplying\n", cur);
+        apply_fullscreen_presentation();
+    }
+    signed char (*isActiveFn)(id, SEL) = (signed char (*)(id, SEL))objc_msgSend;
+    int active = isActiveFn(app, sel_registerName("isActive")) != 0;
+    id key = ((id (*)(id, SEL))objc_msgSend)(app, sel_registerName("keyWindow"));
+    int has_key = key != NULL;
+    if (active && !has_key && last_had_key != 0) {
+        force_key_window("active without key window");
+    }
+    last_had_key = has_key;
+}
+
+/* ---- synthetic input from dst-span via FIFO ---- */
+extern void *objc_autoreleasePoolPush(void);
+extern void objc_autoreleasePoolPop(void *);
+
+typedef struct {
+    uint32_t kind;
+    uint32_t button;
+    uint32_t clicks;
+    uint32_t reserved;
+    double x;
+    double y;
+} SpanInputMsg;
+
+typedef struct { double x, y; } NSPoint_t;
+
+static int input_fifo_fd = -2;
+static int input_fifo_logged_fail;
+static int input_window_h;
+static int input_logged_move;
+static int input_logged_nil_window;
+static unsigned char input_buf[4096];
+static size_t input_buf_len;
+
+static id current_dst_window(void) {
+    id app = nsapp_shared();
+    if (!app) return NULL;
+    id (*getFn)(id, SEL) = (id (*)(id, SEL))objc_msgSend;
+    id w = getFn(app, sel_registerName("keyWindow"));
+    if (!w) w = getFn(app, sel_registerName("mainWindow"));
+    if (w) return w;
+    id arr = getFn(app, sel_registerName("windows"));
+    if (!arr) return NULL;
+    unsigned long (*countFn)(id, SEL) = (unsigned long (*)(id, SEL))objc_msgSend;
+    id (*objFn)(id, SEL, unsigned long) = (id (*)(id, SEL, unsigned long))objc_msgSend;
+    unsigned long n = countFn(arr, sel_registerName("count"));
+    if (n == 0) return NULL;
+    return objFn(arr, sel_registerName("objectAtIndex:"), 0);
+}
+
+static double nsprocess_uptime(void) {
+    Class cls = objc_getClass("NSProcessInfo");
+    if (!cls) return 0.0;
+    id (*processInfoFn)(id, SEL) = (id (*)(id, SEL))objc_msgSend;
+    id pi = processInfoFn((id)cls, sel_registerName("processInfo"));
+    if (!pi) return 0.0;
+    double (*uptimeFn)(id, SEL) = (double (*)(id, SEL))objc_msgSend;
+    return uptimeFn(pi, sel_registerName("systemUptime"));
+}
+
+static void post_mouse_event(id app, id window, long type, double x, double y,
+                             unsigned long flags, long clicks, float pressure) {
+    if (!app || !window || input_window_h <= 0) return;
+    long windowNumber = ((long (*)(id, SEL))objc_msgSend)(window, sel_registerName("windowNumber"));
+    NSPoint_t loc;
+    /* SDL computes (int)(window->h - point.y); offset by half a point so the
+     * integer result is exactly y and the point stays inside the window. */
+    loc.x = x + 0.5;
+    loc.y = (double)input_window_h - y - 0.5;
+    SEL sel = sel_registerName("mouseEventWithType:location:modifierFlags:timestamp:windowNumber:context:eventNumber:clickCount:pressure:");
+    id (*eventFn)(id, SEL, long, NSPoint_t, unsigned long, double, long, id, long, long, float) =
+        (id (*)(id, SEL, long, NSPoint_t, unsigned long, double, long, id, long, long, float))objc_msgSend;
+    id event = eventFn((id)objc_getClass("NSEvent"), sel, type, loc, flags,
+                       nsprocess_uptime(), windowNumber, NULL, 0, clicks, pressure);
+    if (!event) return;
+    void (*postFn)(id, SEL, id, signed char) = (void (*)(id, SEL, id, signed char))objc_msgSend;
+    postFn(app, sel_registerName("postEvent:atStart:"), event, 0);
+}
+
+/* Cursor visibility must be changed from DST's process: macOS only honours
+ * CGDisplayHideCursor from the foreground application, and DST is frontmost
+ * while the relay overlays are shown. dst-span requests hide/show over the
+ * same FIFO used for mouse input. */
+static int relay_cursor_hidden;
+
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wdeprecated-declarations"
+static int cursor_is_visible(void) {
+    return CGCursorIsVisible() ? 1 : 0;
+}
+#pragma clang diagnostic pop
+
+static void relay_hide_cursor(void) {
+    if (relay_cursor_hidden) {
+        logmsg("cursor: hide ignored (already hidden)\n");
+        return;
+    }
+    int before = cursor_is_visible();
+    CGError err = CGDisplayHideCursor(CGMainDisplayID());
+    if (err == kCGErrorSuccess) relay_cursor_hidden = 1;
+    logmsg("cursor: hide err=%d hidden=%d visible=%d->%d\n", err, relay_cursor_hidden, before, cursor_is_visible());
+}
+
+static void relay_show_cursor(void) {
+    if (!relay_cursor_hidden) {
+        logmsg("cursor: show ignored (not hidden)\n");
+        return;
+    }
+    int before = cursor_is_visible();
+    CGError err = CGDisplayShowCursor(CGMainDisplayID());
+    if (err == kCGErrorSuccess) relay_cursor_hidden = 0;
+    logmsg("cursor: show err=%d hidden=%d visible=%d->%d\n", err, relay_cursor_hidden, before, cursor_is_visible());
+}
+
+static void process_span_input(const SpanInputMsg *msg) {
+    if (msg->kind == 4) {
+        relay_hide_cursor();
+        return;
+    }
+    if (msg->kind == 5) {
+        relay_show_cursor();
+        return;
+    }
+    id app = nsapp_shared();
+    id window = current_dst_window();
+    if (!app || !window || input_window_h <= 0) {
+        if (!input_logged_nil_window) {
+            logmsg("input: no NSApp/NSWindow (app=%p win=%p h=%d)\n", app, window, input_window_h);
+            input_logged_nil_window = 1;
+        }
+        return;
+    }
+    if (msg->kind == 0) {
+        post_mouse_event(app, window, 5, msg->x, msg->y, 0, 0, 0.0f); /* mouseMoved */
+        if (!input_logged_move) {
+            logmsg("input: first move at=%.1f,%.1f\n", msg->x, msg->y);
+            input_logged_move = 1;
+        }
+        return;
+    }
+    if (msg->kind == 3) {
+        long type = 6; /* leftMouseDragged */
+        if (msg->button == 1) type = 7;      /* rightMouseDragged */
+        else if (msg->button == 2) type = 27; /* otherMouseDragged */
+        post_mouse_event(app, window, type, msg->x, msg->y, 0, 0, 1.0f);
+        return;
+    }
+    /* Button down/up: send a motion first so SDL's mouse->x/y is at the click
+     * position before SDL_SendMouseButtonClicks runs. */
+    post_mouse_event(app, window, 5, msg->x, msg->y, 0, 0, 0.0f);
+    long type;
+    unsigned long flags = 0;
+    if (msg->button == 1) {
+        /* NSEvent factory events report buttonNumber 0 for rightMouseDown, so
+         * use leftMouseDown/Up with Control; SDL's Ctrl-click emulation (hint
+         * SDL_MAC_CTRL_CLICK_EMULATE_RIGHT_CLICK=1) maps it to SDL_BUTTON_RIGHT. */
+        flags = (1UL << 18); /* NSEventModifierFlagControl */
+        type = (msg->kind == 1) ? 1 : 2;
+    } else if (msg->button == 0) {
+        type = (msg->kind == 1) ? 1 : 2;
+    } else {
+        return; /* other button: factory NSEvent would report buttonNumber 0 */
+    }
+    long clicks = (long)(msg->clicks ? msg->clicks : 1);
+    post_mouse_event(app, window, type, msg->x, msg->y, flags, clicks,
+                     (msg->kind == 1) ? 1.0f : 0.0f);
+    logmsg("input: button=%u %s x=%.1f y=%.1f clicks=%ld\n", msg->button,
+           (msg->kind == 1 ? "down" : "up"), msg->x, msg->y, clicks);
+}
+
+static void drain_input_fifo(void) {
+    if (!pthread_main_np()) return;
+    if (input_fifo_fd == -2) {
+        const char *path = getenv("DST_SPAN_INPUT_FIFO");
+        if (!path || !*path) { input_fifo_fd = -1; return; }
+        input_fifo_fd = open(path, O_RDONLY | O_NONBLOCK);
+        if (input_fifo_fd < 0) {
+            if (!input_fifo_logged_fail) {
+                logmsg("input: open %s failed errno=%d\n", path, errno);
+                input_fifo_logged_fail = 1;
+            }
+            input_fifo_fd = -2;
+            return;
+        }
+        logmsg("input: fifo opened path=%s fd=%d\n", path, input_fifo_fd);
+    }
+    if (input_fifo_fd < 0) return;
+    void *pool = objc_autoreleasePoolPush();
+    for (;;) {
+        ssize_t n = read(input_fifo_fd, input_buf + input_buf_len, sizeof(input_buf) - input_buf_len);
+        if (n > 0) input_buf_len += (size_t)n;
+        if (n < 0 && errno != EAGAIN && errno != EWOULDBLOCK) {
+            logmsg("input: read errno=%d\n", errno);
+        }
+        size_t off = 0;
+        int have_pending = 0;
+        SpanInputMsg pending;
+        memset(&pending, 0, sizeof(pending));
+        while (input_buf_len - off >= sizeof(SpanInputMsg)) {
+            SpanInputMsg msg;
+            memcpy(&msg, input_buf + off, sizeof(msg));
+            off += sizeof(msg);
+            if (msg.kind == 0 || msg.kind == 3) {
+                pending = msg;
+                have_pending = 1;
+                continue;
+            }
+            have_pending = 0;
+            process_span_input(&msg);
+        }
+        if (off > 0) {
+            memmove(input_buf, input_buf + off, input_buf_len - off);
+            input_buf_len -= off;
+        }
+        if (have_pending) process_span_input(&pending);
+        if (n <= 0) break;
+        if (input_buf_len >= sizeof(input_buf)) break;
+    }
+    objc_autoreleasePoolPop(pool);
+}
+
+static void my_pump_events(void) {
+    ensure_fullscreen_presentation();
+    drain_input_fifo();
+    real_pump_events();
+}
+
+static int my_poll_event(void *event) {
+    ensure_fullscreen_presentation();
+    drain_input_fifo();
+    return real_poll_event(event);
+}
+
+static void apply_borderless_full(void *win) {
+    RelayDisplay rd = relay_display();
+    SDL_Rect_t r = {0, 0, 0, 0};
+    if (rd.valid) {
+        r.x = rd.x;
+        r.y = rd.y;
+        r.w = rd.w;
+        r.h = rd.h;
+    } else {
+        int idx = real_get_window_display_index(win);
+        int rc = real_get_display_bounds(idx, &r);
+        logmsg("apply_borderless_full win=%p idx=%d rc=%d bounds=%d,%d %dx%d\n", win, idx, rc, r.x, r.y, r.w, r.h);
+        if (idx < 0 || rc != 0 || r.w <= 0 || r.h <= 0) return;
+    }
+    logmsg("apply_borderless_full win=%p bounds=%d,%d %dx%d\n", win, r.x, r.y, r.w, r.h);
+    input_window_h = r.h;
+    real_set_bordered(win, 0);
+    real_set_resizable(win, 0);
+    real_set_window_size(win, r.w, r.h);
+    real_set_window_position(win, r.x, r.y);
+    real_show_window(win);
+    real_raise_window(win);
+    /* Re-apply after ordering front: AppKit constrains new windows below the
+     * menu bar on the virtual display, pushing a 1920-tall window down 30px. */
+    real_set_window_size(win, r.w, r.h);
+    real_set_window_position(win, r.x, r.y);
+    apply_fullscreen_presentation();
+    force_key_window("borderless");
+}
+
+static int my_set_fullscreen(void *win, uint32_t flags) {
+    logmsg("SDL_SetWindowFullscreen win=%p flags=0x%x\n", win, flags);
+    if (flags == 0) return 0;
+    apply_borderless_full(win);
+    return 0;
+}
+
+static int my_set_display_mode(void *win, const void *mode) {
+    logmsg("SDL_SetWindowDisplayMode win=%p mode=%p\n", win, mode);
+    return 0;
+}
+
+static int my_set_bordered(void *win, int bordered) {
+    logmsg("SDL_SetWindowBordered win=%p bordered=%d\n", win, bordered);
+    return real_set_bordered(win, bordered);
+}
+
+static void my_set_resizable(void *win, int v) {
+    logmsg("SDL_SetWindowResizable win=%p v=%d\n", win, v);
+    real_set_resizable(win, v);
+}
+
+static int my_set_window_position(void *win, int x, int y) {
+    logmsg("SDL_SetWindowPosition win=%p %d,%d\n", win, x, y);
+    return real_set_window_position(win, x, y);
+}
+
+static void my_set_window_size(void *win, int w, int h) {
+    logmsg("SDL_SetWindowSize win=%p %dx%d\n", win, w, h);
+    real_set_window_size(win, w, h);
+}
+
+static void my_show_window(void *win) {
+    logmsg("SDL_ShowWindow win=%p\n", win);
+    real_show_window(win);
+}
+
+static int my_raise_window(void *win) {
+    logmsg("SDL_RaiseWindow win=%p\n", win);
+    return real_raise_window(win);
+}
+
+static uint32_t my_get_window_flags(void *win) {
+    uint32_t f = real_get_window_flags(win);
+    logmsg("SDL_GetWindowFlags win=%p -> 0x%x\n", win, f);
+    return f;
+}
+
+static void *my_create_window(const char *title, int x, int y, int w, int h, uint32_t flags) {
+    RelayDisplay rd = relay_display();
+    int cx = x, cy = y, cw = w, ch = h;
+    if (rd.valid) {
+        cx = rd.x;
+        cy = rd.y;
+        cw = rd.w;
+        ch = rd.h;
+    }
+    logmsg("SDL_CreateWindow title=%s x=%d y=%d %dx%d flags=0x%x create=%d,%d %dx%d\n",
+           title ? title : "(null)", x, y, w, h, flags, cx, cy, cw, ch);
+    uint32_t stripped = flags & ~0x1u;
+    void *win = real_create_window(title, cx, cy, cw, ch, stripped);
+    logmsg("SDL_CreateWindow -> %p\n", win);
+    if (win) apply_borderless_full(win);
+    return win;
+}
+
+static void my_destroy_window(void *win) {
+    logmsg("SDL_DestroyWindow win=%p\n", win);
+    real_destroy_window(win);
+}
+
+static int my_set_window_grab(void *win, int grabbed) {
+    logmsg("SDL_SetWindowGrab win=%p grabbed=%d\n", win, grabbed);
+    if (grabbed) apply_fullscreen_presentation();
+    return real_set_window_grab(win, grabbed);
+}
+
+static void install_relay_hooks(void **t) {
+    real_set_fullscreen = (set_fullscreen_fn)t[495];
+    real_set_display_mode = (set_display_mode_fn)t[467];
+    real_set_bordered = (set_bordered_fn)t[488];
+    real_set_resizable = (set_resizable_fn)t[556];
+    real_set_window_position = (set_position_fn)t[480];
+    real_set_window_size = (set_size_fn)t[482];
+    real_show_window = (show_window_fn)t[489];
+    real_raise_window = (raise_window_fn)t[491];
+    real_get_window_flags = (get_flags_fn)t[474];
+    real_get_display_bounds = (get_display_bounds_fn)t[460];
+    real_get_window_display_index = (get_window_display_index_fn)t[466];
+    real_create_window = (create_window_fn)t[470];
+    real_destroy_window = (destroy_window_fn)t[505];
+    real_set_window_grab = (set_grab_fn)t[499];
+    real_pump_events = (pump_events_fn)t[75];
+    real_poll_event = (poll_event_fn)t[81];
+    t[75] = (void *)my_pump_events;
+    t[81] = (void *)my_poll_event;
+    t[495] = (void *)my_set_fullscreen;
+    t[467] = (void *)my_set_display_mode;
+    t[470] = (void *)my_create_window;
+    t[488] = (void *)my_set_bordered;
+    t[482] = (void *)my_set_window_size;
+    t[480] = (void *)my_set_window_position;
+    t[489] = (void *)my_show_window;
+    t[491] = (void *)my_raise_window;
+    t[505] = (void *)my_destroy_window;
+    t[474] = (void *)my_get_window_flags;
+    t[499] = (void *)my_set_window_grab;
+    t[556] = (void *)my_set_resizable;
+    logmsg("relay window/input hooks installed\n");
+}
+
 int32_t SDL_DYNAPI_entry(uint32_t apiver, void *table, uint32_t tablesize) {
     int32_t rc = init_backend(apiver, table, tablesize);
     if (rc != 0) return rc;
@@ -664,6 +1203,13 @@ int32_t SDL_DYNAPI_entry(uint32_t apiver, void *table, uint32_t tablesize) {
     t[627] = (void *)my_rumble;
     t[544] = (void *)my_power;
     t[546] = (void *)my_from_instance;
+    if (relay_mode()) {
+        if (tablesize >= 671 * sizeof(void *)) {
+            install_relay_hooks(t);
+        } else {
+            logmsg("relay hooks: dynapi table too small %u\n", tablesize);
+        }
+    }
     logmsg("shim loaded tablesize=%u\n", tablesize);
     return 0;
 }
