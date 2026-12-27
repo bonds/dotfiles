@@ -1144,16 +1144,24 @@ static id nsapp_shared(void) {
 /* Hide the menu bar and Dock while DST is the active app, matching the old
  * exclusive-fullscreen presentation. Other apps' options take over on Cmd+Tab
  * away; DST's options reapply when it becomes active again. */
-static void apply_fullscreen_presentation(void) {
+static void set_presentation_options(unsigned long opts, const char *why) {
     id app = nsapp_shared();
     if (!app) { logmsg("presentation: no shared app\n"); return; }
     SEL setSel = sel_registerName("setPresentationOptions:");
     void (*setFn)(id, SEL, unsigned long) = (void (*)(id, SEL, unsigned long))objc_msgSend;
-    /* NSApplicationPresentationHideDock (1<<1) | HideMenuBar (1<<3) */
-    setFn(app, setSel, (1UL << 1) | (1UL << 3));
+    setFn(app, setSel, opts);
     SEL getSel = sel_registerName("presentationOptions");
     unsigned long (*getFn)(id, SEL) = (unsigned long (*)(id, SEL))objc_msgSend;
-    logmsg("presentation options -> 0x%lx\n", getFn(app, getSel));
+    logmsg("presentation options (%s) -> 0x%lx\n", why, getFn(app, getSel));
+}
+
+static void apply_fullscreen_presentation(void) {
+    /* NSApplicationPresentationHideDock (1<<1) | HideMenuBar (1<<3) */
+    set_presentation_options((1UL << 1) | (1UL << 3), "fullscreen");
+}
+
+static void clear_fullscreen_presentation(void) {
+    set_presentation_options(0, "windowed");
 }
 
 static id current_dst_window(void);
@@ -1207,6 +1215,7 @@ static void ensure_fullscreen_presentation(void) {
     static int have_last;
     static int last_had_key = -1;
     borderless_update_focus();
+    if (plain_borderless() && !borderless_fullscreen) return;
     if ((++calls % 15) != 0) return;
     id app = nsapp_shared();
     if (!app) return;
@@ -1454,7 +1463,8 @@ static int my_poll_event(void *event) {
 }
 
 static void apply_borderless_full(void *win) {
-    RelayDisplay rd = relay_display();
+    RelayDisplay rd = {0, 0, 0, 0, 0};
+    if (!plain_borderless()) rd = relay_display();
     SDL_Rect_t r = {0, 0, 0, 0};
     if (rd.valid) {
         r.x = rd.x;
@@ -1484,8 +1494,10 @@ static void apply_borderless_full(void *win) {
      * menu bar on the virtual display, pushing a 1920-tall window down 30px. */
     real_set_window_size(win, r.w, r.h);
     real_set_window_position(win, r.x, r.y);
-    apply_fullscreen_presentation();
-    force_key_window("borderless");
+    if (!plain_borderless() || borderless_fullscreen) {
+        apply_fullscreen_presentation();
+        force_key_window("borderless");
+    }
 }
 
 static int my_set_fullscreen(void *win, uint32_t flags) {
@@ -1502,6 +1514,7 @@ static int my_set_fullscreen(void *win, uint32_t flags) {
             apply_borderless_full(win);
         } else {
             borderless_fullscreen = 0;
+            clear_fullscreen_presentation();
         }
         return 0;
     }
@@ -1697,6 +1710,7 @@ static void my_destroy_window(void *win) {
     logmsg("SDL_DestroyWindow win=%p\n", win);
     if (plain_borderless() && win == borderless_window) {
         restore_desktop_mode();
+        clear_fullscreen_presentation();
         borderless_window = NULL;
         borderless_fullscreen = 0;
     }
