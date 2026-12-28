@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import argparse
 import os
+import shutil
 import stat
 import subprocess
 import sys
@@ -258,17 +259,30 @@ def discover_configs() -> list[Path]:
     return sorted(userdata.glob("*/config/localconfig.vdf"))
 
 
+def pgrep_path() -> str | None:
+    # home-manager activation runs with a PATH that has no /usr/bin, so a bare
+    # "pgrep" lookup fails there. Fall back to the system path.
+    for candidate in (shutil.which("pgrep"), "/usr/bin/pgrep", "/bin/pgrep"):
+        if candidate and os.access(candidate, os.X_OK):
+            return candidate
+    return None
+
+
 def steam_running() -> bool:
+    pgrep = pgrep_path()
+    if pgrep is None:
+        # Cannot tell whether Steam is up; do not overwrite a file it may hold.
+        return True
     for name in ("steam_osx", "Steam"):
         try:
             result = subprocess.run(
-                ["pgrep", "-x", name],
+                [pgrep, "-x", name],
                 stdout=subprocess.DEVNULL,
                 stderr=subprocess.DEVNULL,
                 check=False,
             )
-        except FileNotFoundError:
-            return False
+        except OSError:
+            return True
         if result.returncode == 0:
             return True
     return False

@@ -28,4 +28,6 @@ target and args forwarded; otherwise it execs `dst-controller-wrapper` for the
 plain single-display path. `dst-controller-setup` upgrades the old
 `dst-controller-wrapper` LaunchOptions value; because Steam is often running,
 the activation helper skips until Steam quits and `dst-controller-setup` is
-rerun.
+rerun. Its guard must resolve `pgrep` by absolute path: home-manager activation
+runs with a PATH that has no `/usr/bin`, so a bare `pgrep` lookup fails and the
+helper would overwrite `localconfig.vdf` while Steam is running.

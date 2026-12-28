@@ -174,6 +174,43 @@ else
 	bad "Steam-running guard failed (rc=$rc): $out"
 fi
 
+# 9b. The guard finds the system pgrep even when PATH (activation) has no /usr/bin.
+cat > "$T/guard_check.py" <<'PY'
+import importlib.util
+import os
+import sys
+
+helper = sys.argv[1]
+spec = importlib.util.spec_from_file_location("dst_steam", helper)
+mod = importlib.util.module_from_spec(spec)
+sys.modules[spec.name] = mod
+spec.loader.exec_module(mod)
+
+calls = []
+
+
+def fake_run(argv, **kwargs):
+    calls.append(argv[0])
+
+    class Result:
+        returncode = 0 if argv[0] == "/usr/bin/pgrep" else 1
+
+    return Result()
+
+
+mod.subprocess.run = fake_run
+os.environ["PATH"] = "/nonexistent"
+result = mod.steam_running()
+if result is not True or "/usr/bin/pgrep" not in calls:
+    print(f"calls={calls} result={result}")
+    sys.exit(1)
+PY
+if out=$(python3 "$T/guard_check.py" "$HELPER" 2>&1); then
+	ok "finds system pgrep when activation PATH lacks /usr/bin"
+else
+	bad "pgrep fallback failed: $out"
+fi
+
 # 10. Default discovery finds userdata/*/config/localconfig.vdf under $HOME.
 mkdir -p "$T/home/Library/Application Support/Steam/userdata/123/config"
 fixture
