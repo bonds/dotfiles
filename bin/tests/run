@@ -149,6 +149,7 @@ run_test def-test.sh bash "$HERE/def-test.sh"
 run_test bench-test.sh bash "$HERE/bench-test.sh"
 run_test runidris-test.sh bash "$HERE/runidris-test.sh"
 run_test maximize-test.sh bash "$HERE/maximize-test.sh"
+run_test dst-launch-test.sh bash "$HERE/dst-launch-test.sh"
 
 if have fish; then
 	run_test nr-wrapper-test.sh bash "$HERE/nr-wrapper-test.sh"

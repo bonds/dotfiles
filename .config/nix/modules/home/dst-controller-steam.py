@@ -1,10 +1,14 @@
 #!/usr/bin/env python3
-"""Set Don't Starve Together's Steam launch option to the macOS controller wrapper.
+"""Set Don't Starve Together's Steam launch option to the macOS launcher.
 
 Steam keeps per-account launch options in
 ~/Library/Application Support/Steam/userdata/<id>/config/localconfig.vdf.
 This helper patches Software/Valve/Steam/apps/322330/LaunchOptions in place,
 leaving the rest of Steam's file byte-for-byte intact. It is idempotent.
+
+The launcher is `dst-launch`, which chooses the polyptych relay on the three
+monitor setup or the plain `dst-controller-wrapper` otherwise. Older
+`dst-controller-wrapper` launch options are treated as ours and upgraded.
 
 Steam rewrites localconfig.vdf when it exits, so changes are only written when
 Steam is not running (steam_osx). When the option is already correct no write
@@ -26,6 +30,7 @@ from pathlib import Path
 
 APP_ID = "322330"
 STEAM_USERDATA = Path("Library/Application Support/Steam/userdata")
+MANAGED_LAUNCH_MARKERS = ("dst-launch", "dst-controller-wrapper")
 
 
 @dataclass
@@ -241,7 +246,7 @@ def patch_text(text: str, desired: str, *, force: bool) -> tuple[str, str]:
     current = launch.value.value
     if current == desired:
         return text, "unchanged"
-    if current and "dst-controller-wrapper" not in current and not force:
+    if current and not any(marker in current for marker in MANAGED_LAUNCH_MARKERS) and not force:
         return text, f"conflict: LaunchOptions is {current!r}; left unchanged (use --force to replace)"
     return text[: launch.value.start] + quote(desired) + text[launch.value.end :], "updated"
 
@@ -287,7 +292,7 @@ def write_atomic(path: Path, text: str) -> None:
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
-        description="Set DST's Steam launch options to dst-controller-wrapper.",
+        description="Set DST's Steam launch options to dst-launch.",
         formatter_class=argparse.RawDescriptionHelpFormatter,
     )
     parser.add_argument(
@@ -305,7 +310,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--force",
         action="store_true",
-        help="replace a non-empty LaunchOptions value that does not reference dst-controller-wrapper",
+        help="replace a non-empty LaunchOptions value that does not reference dst-launch or dst-controller-wrapper",
     )
     parser.add_argument(
         "--quiet",

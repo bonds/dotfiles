@@ -7,7 +7,7 @@ set -uo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ROOT="$(cd "$HERE/../.." && pwd)"
 HELPER="$ROOT/.config/nix/modules/home/dst-controller-steam.py"
-OPT="/etc/profiles/per-user/scott/bin/dst-controller-wrapper %command%"
+OPT="/etc/profiles/per-user/scott/bin/dst-launch %command%"
 T="$(mktemp -d "${TMPDIR:-/tmp}/dst-controller-tests.XXXXXX")" || exit 1
 trap 'rm -rf "$T"' EXIT
 
@@ -82,13 +82,22 @@ else
 	bad "--quiet output: $out"
 fi
 
-# 3. An existing wrapper path is replaced with the current wrapper.
+# 3. An existing wrapper path is replaced with the current launcher.
 fixture "/old/path/dst-controller-wrapper %command%"
 run --config "$T/localconfig.vdf"
 if [ "$rc" -eq 0 ] && grep -qF "$OPT" "$T/localconfig.vdf" && ! grep -qF "/old/path" "$T/localconfig.vdf"; then
-	ok "replaces an older dst-controller-wrapper path"
+	ok "upgrades an older dst-controller-wrapper path"
 else
 	bad "wrapper path replacement failed (rc=$rc): $out"
+fi
+
+# 3b. An older dst-launch path is replaced too.
+fixture "/old/path/dst-launch %command%"
+run --config "$T/localconfig.vdf"
+if [ "$rc" -eq 0 ] && grep -qF "$OPT" "$T/localconfig.vdf" && ! grep -qF "/old/path" "$T/localconfig.vdf"; then
+	ok "replaces an older dst-launch path"
+else
+	bad "launcher path replacement failed (rc=$rc): $out"
 fi
 
 # 4. An empty LaunchOptions is filled in.

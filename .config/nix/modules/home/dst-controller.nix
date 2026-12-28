@@ -19,9 +19,15 @@
 # an Xbox fallback) and binds the real controller when it appears.
 #
 # Steam for Mac cannot set env vars with `VAR=value %command%`, so point DST's
-# Steam launch options at this wrapper:
+# Steam launch options at the dispatcher:
 #
-#   /etc/profiles/per-user/scott/bin/dst-controller-wrapper %command%
+#   /etc/profiles/per-user/scott/bin/dst-launch %command%
+#
+# `dst-launch` checks whether exactly the three physical displays polyptych is
+# configured for are connected. If so it launches the polyptych game relay in
+# the foreground; otherwise it execs `dst-controller-wrapper` for the plain
+# single-display borderless path. `dst-display-match` does the EDID-based
+# display-set check.
 #
 # `dst-controller-setup` writes that value into Steam's per-account
 # localconfig.vdf and is run from home-manager activation (so `nr` applies it).
@@ -84,6 +90,23 @@
     '';
   };
 
+  dstDisplayMatch = pkgs.stdenv.mkDerivation {
+    pname = "dst-display-match";
+    version = "1";
+    src = ./dst-display-match.m;
+    dontUnpack = true;
+    buildPhase = ''
+      runHook preBuild
+      mkdir -p $out/bin
+      $CC -O2 -framework AppKit -framework CoreGraphics -lobjc -o $out/bin/dst-display-match $src
+      runHook postBuild
+    '';
+    installPhase = ''
+      runHook preInstall
+      runHook postInstall
+    '';
+  };
+
   dstControllerWrapper = pkgs.writeShellScriptBin "dst-controller-wrapper" ''
     export SDL_GAMECONTROLLERCONFIG_FILE="${gamecontrollerdb}"
     export SDL_DYNAMIC_API="${dstSdlReconnect}/lib/libdst-sdl-reconnect.dylib"
@@ -119,7 +142,14 @@
     exec "$target" "$@"
   '';
 
-  launchOption = "${config.home.profileDirectory}/bin/dst-controller-wrapper %command%";
+  dstLaunch = pkgs.writeShellScriptBin "dst-launch" (
+    builtins.replaceStrings
+    ["@WRAPPER@" "@MATCHER@"]
+    ["${dstControllerWrapper}/bin/dst-controller-wrapper" "${dstDisplayMatch}/bin/dst-display-match"]
+    (builtins.readFile ./dst-launch.sh)
+  );
+
+  launchOption = "${config.home.profileDirectory}/bin/dst-launch %command%";
   dstControllerSetup = pkgs.writeShellScriptBin "dst-controller-setup" ''
     exec ${pkgs.python3}/bin/python3 ${./dst-controller-steam.py} \
       --launch-option ${lib.escapeShellArg launchOption} \
@@ -127,7 +157,7 @@
   '';
 in
   lib.mkIf pkgs.stdenv.hostPlatform.isDarwin {
-    home.packages = [dstControllerWrapper dstControllerSetup];
+    home.packages = [dstDisplayMatch dstControllerWrapper dstLaunch dstControllerSetup];
 
     # Steam's localconfig.vdf is per-account local state, not a home.file:
     # Steam rewrites it on every exit. Run the idempotent helper on each
