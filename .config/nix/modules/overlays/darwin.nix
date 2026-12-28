@@ -126,6 +126,7 @@ in [
   (import ./openfang/default.nix inputs.nixpkgs)
   (import ./lix/default.nix)
   (import ./osaurus/default.nix)
+  (import ./secretive/default.nix)
   (import ./steam/default.nix)
   inputs.vudials.overlays.default
 ]

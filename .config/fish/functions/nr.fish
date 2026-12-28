@@ -223,7 +223,7 @@ function __nr_run
         cd $HOME/.config/nix
         set -l _nr_update_scripts pkgs/pi/update.sh pkgs/swival/update.sh
         if test "$_os" = darwin
-            set -a _nr_update_scripts pkgs/rea/update.sh pkgs/xboxctl/update.sh modules/overlays/zen-browser/update.sh modules/overlays/opencode/update.sh modules/overlays/osaurus/update.sh modules/overlays/openfang/update.sh modules/overlays/ghostty/update.sh modules/overlays/orca-ade/update.sh
+            set -a _nr_update_scripts pkgs/rea/update.sh pkgs/xboxctl/update.sh modules/overlays/zen-browser/update.sh modules/overlays/opencode/update.sh modules/overlays/osaurus/update.sh modules/overlays/openfang/update.sh modules/overlays/ghostty/update.sh modules/overlays/orca-ade/update.sh modules/overlays/secretive/update.sh
         else
             set -a _nr_update_scripts pkgs/bedrock-server/update.sh pkgs/rsync-tmbackup/update.sh
         end
@@ -254,7 +254,7 @@ function __nr_run
         end
         command rm -rf $_nr_upd_dir
         if test "$_os" = darwin
-            alejandra pkgs/rea/default.nix pkgs/xboxctl/default.nix modules/overlays/opencode/default.nix modules/overlays/osaurus/default.nix modules/overlays/openfang/default.nix modules/overlays/ghostty/default.nix modules/overlays/orca-ade/default.nix
+            alejandra pkgs/rea/default.nix pkgs/xboxctl/default.nix modules/overlays/opencode/default.nix modules/overlays/osaurus/default.nix modules/overlays/openfang/default.nix modules/overlays/ghostty/default.nix modules/overlays/orca-ade/default.nix modules/overlays/secretive/default.nix
         else
             alejandra pkgs/bedrock-server/default.nix pkgs/rsync-tmbackup/default.nix
         end

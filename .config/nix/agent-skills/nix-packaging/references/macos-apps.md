@@ -14,12 +14,15 @@ Hard-won lessons from packaging GUI/CLI tools into this flake (raven, orca, Dais
   (Secure Enclave SSH agent) refuses to run from `$HOME/Applications/Home Manager
   Apps` or the `/nix/store` path it resolves to (upstream #810 / #77 — its
   `SecretAgent` login-item helper fails to start elsewhere), so it is
-  deliberately **NOT** in `home.packages`. Instead
-  `home.activation.secretiveApplications` (`modules/home/macos-apps.nix`) `rm -rf`s
-  and `ditto`s `${pkgs.secretive}/Applications/Secretive.app` to
-  `/Applications/Secretive.app` on every activation, then `lsregister -f`s it.
-  Don't move it back into `home.packages` — that would leave a second,
-  launchable copy for Spotlight / `open -a Secretive` to pick by mistake.
+  deliberately **NOT** in `home.packages`. Its package is the local
+  `modules/overlays/secretive` overlay (tracking the latest GitHub release via
+  `update.sh` and `nr --update`); the signed `Nix Apps.app` sync agent
+  (`org.nixos.nix-apps` in `modules/darwin-apps.nix`) copies
+  `${pkgs.secretive}/Applications/Secretive.app` to
+  `/Applications/Secretive.app` when the pinned store path changes, then
+  `lsregister -f`s it. Don't move it back into `home.packages` — that would
+  leave a second, launchable copy for Spotlight / `open -a Secretive` to pick
+  by mistake.
 - **Custom-icon mechanism: `FinderInfo` xattr (and/or baking).** The durable, signature-safe way to display a custom icon is to apply it to the Home Manager copy with an `osascript` `NSWorkspace setIcon:forFile:options:2` call, which writes the `FinderInfo` xattr (`home.activation.zenIcon` / `home.activation.osaurusIcon` in `modules/home/macos-apps.nix`) — it is independent of the bundle and does not affect the code signature. Baking a `.icns` into the bundle (`Contents/Resources/firefox.icns`) is an optional second step, but it *rewrites* the bundle: fine only for an ad-hoc-signed/notarized-free bundle, NEVER for one with a Developer ID signature you want to keep (see the CRITICAL GOTCHA below). Zen no longer bakes — its icon is **FinderInfo-only** so the bundle stays pristine; macOS may prefer the bundle's own `Assets.car`, which is exactly why the xattr (the stronger display override) is what actually shows.
 - **CRITICAL GOTCHA — baking into a Developer-ID-signed bundle breaks the seal.** Rewriting a bundle that carries a Developer ID signature + hardened runtime invalidates its code signature; Gatekeeper then kills the app with "a sealed resource is missing or invalid" (verified: `codesign -dvvv` shows `flags=0x10000(runtime)` on the broken build). A broken seal alone is fatal.
   - **Historic fix (superseded for Zen): ad-hoc re-sign** (`codesign --force --deep --sign -`) as the last install step. It drops the hardened-runtime flag (`0x10000(runtime)` → `0x2(adhoc)`), so `amfid` permits the app. **Do NOT re-sign with `--options runtime`** — adding the hardened-runtime flag back makes it fail again. This remains the adopted approach for overlays that *must* rewrite a bundle (Hermes, opencode-desktop). **Zen no longer needs it** because it no longer rewrites the bundle at all (§B.1).

@@ -62,13 +62,14 @@ case "$url" in
 *release.files.ghostty.org/appcast.xml) body="$FX/appcast.xml" ;;
 *ghostty*Ghostty.dmg) body="$FX/ghostty.dmg" ;;
 *api.github.com/repos/RightNow-AI/openfang/releases/latest) body="$FX/openfang.latest.json" ;;
+*api.github.com/repos/maxgoedjen/secretive/releases/latest) body="$FX/secretive.latest.json" ;;
 *api.github.com/repos/stablyai/orca/releases/latest) body="$FX/orca.latest.json" ;;
 *api.github.com/repos/osaurus-ai/osaurus/releases/latest) body="$FX/osaurus.latest.json" ;;
 *api.github.com/repos/zen-browser/desktop/releases/latest) body="$FX/zen.latest.json" ;;
 *api.github.com/repos/anomalyco/opencode/git/refs/tags/v2*) body="$FX/opencode.tags.json" ;;
 *api.github.com/repos/anomalyco/opencode/releases/tags/*) body="$FX/opencode.release.json" ;;
 *registry.npmjs.org/*opencode*) body="$FX/opencode.npm.json" ;;
-*openfang*OpenFang_aarch64.app.tar.gz | *orca-macos-arm64.dmg | *osaurus-ai/osaurus/releases/download/* | *zen-browser/desktop/releases/download/* | *anomalyco/opencode/releases/download/*)
+*openfang*OpenFang_aarch64.app.tar.gz | *orca-macos-arm64.dmg | *osaurus-ai/osaurus/releases/download/* | *zen-browser/desktop/releases/download/* | *anomalyco/opencode/releases/download/* | *maxgoedjen/secretive/releases/download/*)
 	body="$FX/asset.bin"
 	;;
 *)
@@ -137,6 +138,14 @@ run_updater modules/overlays/openfang/update.sh openfang
 grep -q 'OpenFang_aarch64' "$T/curl.log" && bad "openfang downloaded the asset at the same version" || ok "openfang did not download at the same version"
 
 setup_stubs
+fixture_for modules/overlays/secretive/update.sh secretive
+printf '{\n  version = "1.2.3";\n  hash = "sha256-old";\n}\n' >"$T/fx/secretive/default.nix"
+printf '{"tag_name":"v1.2.3","assets":[]}\n' >"$T/fx/secretive/secretive.latest.json"
+run_updater modules/overlays/secretive/update.sh secretive
+[ "$rc" -eq 0 ] && printf '%s' "$out" | grep -q 'already at 1.2.3' && ok "secretive exits early" || bad "secretive: rc=$rc $out"
+grep -q 'Secretive.zip' "$T/curl.log" && bad "secretive downloaded the zip at the same version" || ok "secretive did not download at the same version"
+
+setup_stubs
 fixture_for modules/overlays/orca-ade/update.sh orca
 printf '{\n  version = "1.2.3";\n  hash = "sha256-old";\n}\n' >"$T/fx/orca/default.nix"
 printf '{"tag_name":"v1.2.3","assets":[]}\n' >"$T/fx/orca/orca.latest.json"
@@ -185,6 +194,17 @@ grep -q 'orca-macos-arm64.dmg' "$T/curl.log" && bad "orca bump downloaded the dm
 if grep -q 'nix hash file' "$T/nix.log"; then bad "orca bump hashed a downloaded file"; else ok "orca bump used digest conversion only"; fi
 
 setup_stubs
+fixture_for modules/overlays/secretive/update.sh secretive
+printf '{\n  version = "1.2.3";\n  hash = "sha256-old";\n}\n' >"$T/fx/secretive/default.nix"
+printf '{"tag_name":"v2.0.0","assets":[{"name":"Secretive.zip","digest":"sha256:%s"}]}\n' "$hex" >"$T/fx/secretive/secretive.latest.json"
+run_updater modules/overlays/secretive/update.sh secretive
+[ "$rc" -eq 0 ] && ok "secretive bump exits 0" || bad "secretive bump: rc=$rc $out"
+grep -q 'version = "2.0.0"' "$T/fx/secretive/default.nix" && ok "secretive version rewritten" || bad "secretive version: $(cat "$T/fx/secretive/default.nix")"
+grep -qF "hash = \"$want_sri\"" "$T/fx/secretive/default.nix" && ok "secretive hash from GitHub digest" || bad "secretive hash: $(cat "$T/fx/secretive/default.nix")"
+grep -q 'Secretive.zip' "$T/curl.log" && bad "secretive bump downloaded the zip" || ok "secretive bump did not download the zip"
+if grep -q 'nix hash file' "$T/nix.log"; then bad "secretive bump hashed a downloaded file"; else ok "secretive bump used digest conversion only"; fi
+
+setup_stubs
 fixture_for modules/overlays/zen-browser/update.sh zen
 printf '{"version":"1.2.3"}\n' >"$T/fx/zen/sources.json"
 hex2="ffeeddccbbaa99887766554433221100ffeeddccbbaa99887766554433221100"
@@ -221,6 +241,16 @@ NIX_FILE_SRI="sha256-DOWNLOADEDFALLBACK" run_updater modules/overlays/orca-ade/u
 	&& ok "orca-ade falls back to download+hash when digest is absent" \
 	|| bad "orca fallback: rc=$rc $out $(cat "$T/fx/orca/default.nix")"
 grep -q 'orca-macos-arm64.dmg' "$T/curl.log" && ok "fallback actually downloaded the asset" || bad "fallback did not download"
+
+setup_stubs
+fixture_for modules/overlays/secretive/update.sh secretive
+printf '{\n  version = "1.2.3";\n  hash = "sha256-old";\n}\n' >"$T/fx/secretive/default.nix"
+printf '{"tag_name":"v2.0.0","assets":[{"name":"Secretive.zip"}]}\n' >"$T/fx/secretive/secretive.latest.json"
+NIX_FILE_SRI="sha256-DOWNLOADEDFALLBACK" run_updater modules/overlays/secretive/update.sh secretive
+[ "$rc" -eq 0 ] && grep -qF 'hash = "sha256-DOWNLOADEDFALLBACK"' "$T/fx/secretive/default.nix" \
+	&& ok "secretive falls back to download+hash when digest is absent" \
+	|| bad "secretive fallback: rc=$rc $out $(cat "$T/fx/secretive/default.nix")"
+grep -q 'Secretive.zip' "$T/curl.log" && ok "secretive fallback actually downloaded the asset" || bad "secretive fallback did not download"
 
 printf '\n%d passed, %d failed\n' "$pass" "$fail"
 [ "$fail" -eq 0 ]

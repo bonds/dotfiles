@@ -51,7 +51,8 @@ setup() {
 		modules/overlays/osaurus/update.sh \
 		modules/overlays/openfang/update.sh \
 		modules/overlays/ghostty/update.sh \
-		modules/overlays/orca-ade/update.sh; do
+		modules/overlays/orca-ade/update.sh \
+		modules/overlays/secretive/update.sh; do
 		mkdir -p "$H/.config/nix/$(dirname "$script")"
 		if [ "$script" = pkgs/pi/update.sh ]; then
 			cat >"$H/.config/nix/$script" <<'SH'
