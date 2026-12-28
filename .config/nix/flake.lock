@@ -389,11 +389,11 @@
         ]
       },
       "locked": {
-        "lastModified": 1788753709,
-        "narHash": "sha256-cJO9Z/SV3naA4rzDWyCLHAsKnx5A2Zguf2xBaYuDo1A=",
+        "lastModified": 1798434705,
+        "narHash": "sha256-8k1g+g+U6844ltuLOtt04bEv6h/JLXkiaSb1siKK5eE=",
         "owner": "bonds",
         "repo": "nix-vudials",
-        "rev": "37c9ebd5a3758242f9fd692fd8ad701c6055236a",
+        "rev": "fc314923c6eaba4b6fbe139ce440ada3e7ab414a",
         "type": "github"
       },
       "original": {

@@ -138,3 +138,4 @@ lesson that was true once is still a lesson about why it changed.
 - [2026-12-27 — DST borderless fullscreen on macOS needs a CGDisplay mode switch, not just a borderless window](2026-12-27-dst-borderless-fullscreen-display-mode.md)
 - [2026-12-27 — DST's macOS build stubs out controller vibration, so the Vibration setting is silent](2026-12-27-dst-macos-controller-rumble.md)
 - [2026-12-27 — A Secretive push that hangs with no TouchID prompt means the agent is wedged](2026-12-27-secretive-wedged-agent-hangs-push.md)
+- [2026-12-27 — vuserver deadlocks on SIGTERM mid serial transaction, wedging the dials and the sqlite lock](2026-12-27-vuserver-sigterm-deadlock.md)
