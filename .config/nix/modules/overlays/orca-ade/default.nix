@@ -5,11 +5,11 @@ final: prev: {
   # `orca` is taken by nixpkgs' GNOME screen reader.
   orca-ade = final.mkDarwinPackage rec {
     pname = "orca-ade";
-    version = "1.4.323";
+    version = "1.4.329";
 
     src = prev.fetchurl {
       url = "https://github.com/stablyai/orca/releases/download/v${version}/orca-macos-arm64.dmg";
-      hash = "sha256-oDc34KwxLmC9MEjqG3478w9JJWqWXHriliN5oPzpAL4=";
+      hash = "sha256-zkA/ETE+2ZKlaHJhs/8vTrkgpZGP5EpZZj5VDrEY6Xk=";
     };
 
     nativeBuildInputs = [prev.undmg prev.makeBinaryWrapper];

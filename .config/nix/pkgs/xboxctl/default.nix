@@ -23,7 +23,7 @@
 # include the Nix profile.
 stdenv.mkDerivation rec {
   pname = "xboxctl";
-  version = "0.9.2";
+  version = "0.10.0";
 
   asset =
     if stdenv.hostPlatform.system == "aarch64-darwin"
@@ -32,8 +32,8 @@ stdenv.mkDerivation rec {
     then "xboxctl-linux-x86_64"
     else throw "xboxctl: no prebuilt release asset for ${stdenv.hostPlatform.system}";
 
-  hash = "sha256-p+2Ya2ZyR3ptCHDM3Bsc2NRtpDH/OAoK9tNdaZC4PwI=";
-  linuxHash = "sha256-CqzW11qjlU2QFlVP3/Mtk4Dc/pSFqNHONJbEvoEoQHQ=";
+  hash = "sha256-YLkog6epGrV5qEaqjemW9sfiHdQ5UGMlWq6sIP/WGUc=";
+  linuxHash = "sha256-EcNxQ1GjBC5ZnKVQNC3tsX47jymXm+RKj4K/kC/75I0=";
 
   src = fetchurl {
     url = "https://github.com/bb441db/xboxctl/releases/download/${version}/${asset}";
