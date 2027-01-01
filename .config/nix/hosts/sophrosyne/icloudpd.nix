@@ -16,7 +16,7 @@
   # every asset a stable, unique suffix, so the three passes can share one
   # destination without name collisions and re-runs skip files already there.
   authScript = pkgs.writeShellScriptBin "icloudpd-auth" ''
-    exec ${lib.getExe icloudpd} --auth-only --username "${appleId}" --cookie-directory "${cookieDir}" "$@"
+    exec ${lib.getExe icloudpd} --auth-only --username "${appleId}" --cookie-directory "${cookieDir}" --password-provider console --mfa-provider console "$@"
   '';
 
   syncScript = pkgs.writeShellScript "icloudpd-sync" ''
@@ -60,10 +60,12 @@ in {
     shell = "/bin/sh";
   };
 
+  # /dragon/media is 0555 owned by nobody (ZFS mountpoint), so tmpfiles refuses
+  # to traverse it ("unsafe path transition") and cannot create destDir there.
+  # The service's root ExecStartPre creates it instead (see below).
   systemd.tmpfiles.rules = [
     "d ${stateDir} 0700 icloudpd users - -"
     "d ${cookieDir} 0700 icloudpd users - -"
-    "d ${destDir} 0755 icloudpd users - -"
   ];
 
   environment.systemPackages = [icloudpd authScript];
@@ -96,6 +98,7 @@ in {
       User = "icloudpd";
       Group = "users";
       WorkingDirectory = stateDir;
+      ExecStartPre = "+${pkgs.coreutils}/bin/install -d -o icloudpd -g users -m 0755 ${destDir}";
       ExecStart = syncScript;
       # Initial sync of the whole library can take days; never cut it off.
       TimeoutStartSec = "infinity";
