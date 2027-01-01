@@ -7,14 +7,19 @@
 
   appleId = "scott@ggr.com";
   destDir = "/dragon/media/photos/icloudpd";
+  sharedDir = "${destDir}/shared";
+  sharedLibrary = "SharedSync-67F0AD92-B33E-4C3D-8C6F-F2AB3FF75BA1";
   stateDir = "/var/lib/icloudpd";
   cookieDir = "${stateDir}/cookies";
 
-  # One run walks the personal library, then the Hidden album (the whole
-  # collection excludes hidden assets) and the Bursts album (burst frames are
-  # only exposed through that smart album). --file-match-policy name-id7 gives
-  # every asset a stable, unique suffix, so the three passes can share one
-  # destination without name collisions and re-runs skip files already there.
+  # One run walks the personal library and the shared library (each in its own
+  # directory), and for each the Hidden album (the whole collection excludes
+  # hidden assets) and the Bursts album (burst frames are only exposed through
+  # that smart album). --file-match-policy name-id7 gives every asset a stable,
+  # unique suffix, so the three passes per library can share a destination
+  # without name collisions and re-runs skip files already there.
+  # --ignore-indexing-state: iCloud reports these libraries as RUNNING on every
+  # check; without it each run stops after 15 retries without downloading.
   authScript = pkgs.writeShellScriptBin "icloudpd-auth" ''
     exec ${lib.getExe icloudpd} --auth-only --username "${appleId}" --cookie-directory "${cookieDir}" --password-provider console --mfa-provider console "$@"
   '';
@@ -23,10 +28,11 @@
     set -u
     ICLOUDPD="${lib.getExe icloudpd}"
     DEST="${destDir}"
+    SHARED="${sharedDir}"
+    SHARED_LIBRARY="${sharedLibrary}"
     COOKIES="${cookieDir}"
     COMMON=(
       --username "${appleId}"
-      --directory "$DEST"
       --cookie-directory "$COOKIES"
       --size original --size adjusted
       --live-photo-size original
@@ -37,17 +43,24 @@
       --no-progress-bar
       --log-level info
       --password-provider console --mfa-provider console
+      --ignore-indexing-state
     )
 
     rc=0
-    echo "icloudpd-sync: personal library"
-    "$ICLOUDPD" "''${COMMON[@]}" || rc=$?
+    run_pass() {
+      local dir="$1"
+      shift
+      echo "icloudpd-sync: $dir $*"
+      "$ICLOUDPD" "''${COMMON[@]}" --directory "$dir" "$@" || rc=$?
+    }
 
-    echo "icloudpd-sync: Hidden album"
-    "$ICLOUDPD" "''${COMMON[@]}" --album Hidden || rc=$?
+    run_pass "$DEST"
+    run_pass "$DEST" --album Hidden
+    run_pass "$DEST" --album Bursts
 
-    echo "icloudpd-sync: Bursts album"
-    "$ICLOUDPD" "''${COMMON[@]}" --album Bursts || rc=$?
+    run_pass "$SHARED" --library "$SHARED_LIBRARY"
+    run_pass "$SHARED" --library "$SHARED_LIBRARY" --album Hidden
+    run_pass "$SHARED" --library "$SHARED_LIBRARY" --album Bursts
 
     exit "$rc"
   '';
@@ -98,7 +111,7 @@ in {
       User = "icloudpd";
       Group = "users";
       WorkingDirectory = stateDir;
-      ExecStartPre = "+${pkgs.coreutils}/bin/install -d -o icloudpd -g users -m 0755 ${destDir}";
+      ExecStartPre = "+${pkgs.coreutils}/bin/install -d -o icloudpd -g users -m 0755 ${destDir} ${sharedDir}";
       ExecStart = syncScript;
       # Initial sync of the whole library can take days; never cut it off.
       TimeoutStartSec = "infinity";
