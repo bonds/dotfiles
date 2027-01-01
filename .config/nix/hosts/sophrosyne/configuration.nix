@@ -22,6 +22,7 @@ in {
     ./networking.nix
     ./services.nix
     ./storage.nix
+    ./icloudpd.nix
     ../../modules/llamacpp-server.nix
   ];
 

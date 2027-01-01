@@ -207,7 +207,9 @@ in {
       OnCalendar = "hourly";
       Persistent = true;
     };
-    wantedBy = ["timers.target"];
+    # Retired with the accismus SFTP backup (photo-export) when iCloud Photos
+    # downloads moved to icloudpd on sophrosyne (./icloudpd.nix). No SFTP login
+    # happens anymore, so this monitor would alarm after 30h.
   };
 
   systemd.services.log-temps = let
