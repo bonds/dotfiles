@@ -93,7 +93,7 @@ f="$(ls "$T/repo"/docs/learnings/*-flock-gap.md 2> /dev/null)"
 [ -n "$f" ] && ok "wrote docs/learnings/<date>-flock-gap.md" || bad "no entry file"
 grep -q '^## Symptom' "$f" && grep -q '^## Cause' "$f" && grep -q '^## Fix' "$f" \
     && ok "has the three required sections" || bad "sections missing"
-grep -qF "[$(date +%Y-%m-%d) — flock is not on macOS](2026" "$T/repo/docs/learnings/README.md" \
+grep -qF "[$(date +%Y-%m-%d) — flock is not on macOS]($(date +%Y)" "$T/repo/docs/learnings/README.md" \
     && ok "indexed in README.md" || bad "not indexed"
 run learn flock-gap --repo "$T/repo" --title "again" --symptom s --cause c --fix f > /dev/null 2>&1
 check_rc 1 $? "refuses to overwrite an existing entry"
@@ -1286,7 +1286,7 @@ run recheck > "$T/out" 2>&1
 [ "$(wc -l < "$T/state/recheck.jsonl" | tr -d ' ')" = 1 ] && ok "a real run stores one snapshot" \
     || bad "history: $(cat "$T/state/recheck.jsonl")"
 run recheck --no-save > "$T/out" 2>&1
-grep -q 'since 2026-.*: +0 sessions, +0 used' "$T/out" && ok "the next reading prints the delta" \
+grep -q 'since [0-9][0-9][0-9][0-9]-.*: +0 sessions, +0 used' "$T/out" && ok "the next reading prints the delta" \
     || bad "no delta: $(tail -1 "$T/out")"
 python3 - "$T/index/archive.db" <<'DB'
 import sqlite3, sys
@@ -1304,7 +1304,7 @@ assert d["previous"]["sessions"] == 3 and d["previous"]["used"] == 1, d["previou
 assert d["now"]["pct"] == 50.0, d["now"]["pct"]
 PY
 run recheck > "$T/out" 2>&1
-grep -q 'since 2026-.*: +1 sessions, +1 used' "$T/out" && ok "a session that used it moves the delta" \
+grep -q 'since [0-9][0-9][0-9][0-9]-.*: +1 sessions, +1 used' "$T/out" && ok "a session that used it moves the delta" \
     || bad "wrong delta: $(tail -1 "$T/out")"
 MEMORY_RAW="$T/nothing" MEM_INDEX_DIR="$T/nothing" "$MEM" recheck > "$T/out" 2>&1
 check_rc 2 $? "a missing index is an error, not a crash"
