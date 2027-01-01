@@ -49,8 +49,13 @@ func extForUTI(_ uti: String?) -> String {
     case "public.heic", "public.heif": return "heic"
     case "com.compuserve.gif": return "gif"
     case "public.tiff": return "tiff"
-    case "public.mpeg-4", "com.apple.quicktime-movie": return "mov"
-    case "public.mpeg-4-video": return "mp4"
+    case "com.apple.quicktime-movie": return "mov"
+    // public.mpeg-4 is the generic MPEG-4 container (usually .mp4 originals);
+    // the old exporter mapped it to .mov by mistake.
+    case "public.mpeg-4", "public.mpeg-4-video": return "mp4"
+    case "com.apple.m4v-video": return "m4v"
+    case "public.avi": return "avi"
+    case "public.3gpp": return "3gp"
     case "com.adobe.raw-image": return "dng"
     default:
         // try UTI preferred extension via UTType
@@ -59,6 +64,132 @@ func extForUTI(_ uti: String?) -> String {
         }
         return "jpg"
     }
+}
+
+// The pre-0.3.0 mapping, kept only so existing server files written under the
+// old extension are recognized and not re-uploaded.
+func legacyExtForUTI(_ uti: String?) -> String {
+    if uti == "public.mpeg-4" { return "mov" }
+    return extForUTI(uti)
+}
+
+// Extension from a filename ("IMG_1234.MOV" -> "mov"), nil when absent.
+func filenameExtension(_ name: String) -> String? {
+    let ext = (name as NSString).pathExtension
+    return ext.isEmpty ? nil : ext.lowercased()
+}
+
+// Base name for a non-primary resource (Live Photo paired video, edited
+// render, adjustment data, …). PhotoKit names edited resources generically
+// ("FullSizeRender.heic", "Adjustments.plist"); prefix the asset's primary
+// basename so they stay grouped with their asset and don't collide across a
+// month directory.
+func resourceBaseName(primaryBase: String, originalFilename: String) -> String {
+    let stem = safeBaseName(originalFilename) ?? originalFilename
+    if primaryBase.isEmpty { return stem }
+    if stem == primaryBase || stem.hasPrefix(primaryBase) { return stem }
+    return primaryBase + "_" + stem
+}
+
+// ---- remote directory listing / name planning ----
+struct RemoteEntry: Equatable {
+    let name: String
+    let size: Int64
+}
+
+// Parse "name\tsize\n" (from photo_sftp_listdir) into [lowercased name: entry].
+func parseDirListing(_ raw: String) -> [String: RemoteEntry] {
+    var out: [String: RemoteEntry] = [:]
+    for line in raw.split(separator: "\n", omittingEmptySubsequences: true) {
+        let parts = line.split(separator: "\t", maxSplits: 1, omittingEmptySubsequences: false)
+        guard parts.count == 2, let sz = Int64(parts[1]) else { continue }
+        let name = String(parts[0])
+        out[name.lowercased()] = RemoteEntry(name: name, size: sz)
+    }
+    return out
+}
+
+// "IMG_1234.heic", 2 -> "IMG_1234 (2).heic" (suffix before the extension).
+func variantName(_ want: String, _ n: Int) -> String {
+    let ns = want as NSString
+    let ext = ns.pathExtension
+    let stem = ns.deletingPathExtension
+    if ext.isEmpty { return "\(stem) (\(n))" }
+    return "\(stem) (\(n)).\(ext)"
+}
+
+struct RemotePlan: Equatable {
+    let completeName: String?
+    let completeSize: Int64
+    let uploadName: String?
+}
+
+// Decide what to do with one resource in a month directory.
+// - want: the name this exporter writes today.
+// - legacy: the name the old exporter used for the same resource (nil if same).
+// - expectedSize: original byte size from PhotoKit, or 0 when unknown.
+// - listing: remote directory listing keyed by lowercased name.
+// A candidate is complete only when its size matches expectedSize (or any
+// size when expectedSize == 0). Wrong-size files are never overwritten: one
+// may belong to another asset with the same original filename, or be a
+// truncated upload from the old exporter. A new file goes to the first free
+// name in the `want` family (plain, then " (1)", " (2)", …).
+func planRemoteName(want: String, legacy: String?, expectedSize: Int64,
+                    listing: [String: RemoteEntry]) -> RemotePlan {
+    var families = [want]
+    if let legacy, legacy.lowercased() != want.lowercased() { families.append(legacy) }
+    for family in families {
+        if let e = listing[family.lowercased()] {
+            if expectedSize <= 0 || e.size == expectedSize {
+                return RemotePlan(completeName: e.name, completeSize: e.size, uploadName: nil)
+            }
+        }
+        var n = 1
+        while n <= 10000 {
+            let v = variantName(family, n)
+            guard let e = listing[v.lowercased()] else { break }
+            if expectedSize <= 0 || e.size == expectedSize {
+                return RemotePlan(completeName: e.name, completeSize: e.size, uploadName: nil)
+            }
+            n += 1
+        }
+    }
+    var n = 0
+    while n <= 10000 {
+        let cand = n == 0 ? want : variantName(want, n)
+        if listing[cand.lowercased()] == nil {
+            return RemotePlan(completeName: nil, completeSize: 0, uploadName: cand)
+        }
+        n += 1
+    }
+    return RemotePlan(completeName: nil, completeSize: 0, uploadName: nil)
+}
+
+// ---- verified manifest (v2) ----
+// Lines are "key\tsize\trelpath". Legacy bare-UUID lines are ignored: the old
+// exporter recorded truncated uploads as done, so they are not proof.
+struct ManifestRecord: Equatable {
+    let size: Int64
+    let path: String
+}
+
+func parseManifestRecords(_ raw: String?) -> [String: ManifestRecord] {
+    var out: [String: ManifestRecord] = [:]
+    guard let raw else { return out }
+    for line in raw.split(separator: "\n", omittingEmptySubsequences: true) {
+        let parts = line.split(separator: "\t", omittingEmptySubsequences: false)
+        guard parts.count == 3, let sz = Int64(parts[1]) else { continue }
+        out[String(parts[0])] = ManifestRecord(size: sz, path: String(parts[2]))
+    }
+    return out
+}
+
+func manifestRecordLine(_ key: String, _ size: Int64, _ path: String) -> String {
+    "\(sanitizeManifestKey(key))\t\(size)\t\(path)\n"
+}
+
+func sanitizeManifestKey(_ s: String) -> String {
+    s.replacingOccurrences(of: "\t", with: "_").replacingOccurrences(of: "\n", with: "_")
 }
 
 // ---- manifest ----

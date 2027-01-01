@@ -7,9 +7,9 @@ set -euo pipefail
 # in-memory over SFTP to /dragon/media/photos as photo-backup. No SMB mount, no
 # local temp copies (no SSD wear). Config (remoteHost/remoteUser) is written by
 # home-manager; the app reads it because `open --args` doesn't forward args.
-# Manifest (~/.cache/photo-export-manifest.txt) makes runs resumable; each file
-# is verified against the server (size stat) so only genuinely-missing files are
-# uploaded.
+# Each resource is verified against the server directory listing by byte size
+# (never mere existence), so truncated or missing files are re-uploaded.
+# Verified uploads are recorded in ~/.cache/photo-export-manifest.txt.
 
 LOCKDIR="/tmp/photos-backup.lock"
 LOGFILE="$HOME/Library/Logs/photos-backup.out.log"

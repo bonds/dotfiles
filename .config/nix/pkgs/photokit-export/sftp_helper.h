@@ -25,8 +25,19 @@ int photo_sftp_open(PhotoSftp **out, const char *host, int port,
                     const char *user, const char *keyfile);
 
 // Stat a remote path (relative to the session's chroot dir).
-// Returns file size (>=0) if present, 0 if absent, -1 on error.
+// Returns file size (>=0) if present, -1 if absent or on error.
 int64_t photo_sftp_stat(PhotoSftp *s, const char *remote_path);
+
+// List a remote directory. Returns a malloc'd buffer of "name\tsize\n" lines
+// (NULL if the directory is absent/unreadable/empty). Free with photo_sftp_free.
+char *photo_sftp_listdir(PhotoSftp *s, const char *remote_dir);
+void photo_sftp_free(void *p);
+
+// Rename a remote file (src -> dst), overwriting dst if it exists. 0 ok / 1 fail.
+int photo_sftp_rename(PhotoSftp *s, const char *src, const char *dst);
+
+// Remove a remote file (best effort). 0 ok / 1 fail.
+int photo_sftp_unlink(PhotoSftp *s, const char *remote_path);
 
 // Stream-upload via reader callback to remote_path. Returns 0 on success, 1 on failure.
 int photo_sftp_put(PhotoSftp *s, const char *remote_path, PhotoReader reader, void *ctx);
@@ -39,8 +50,8 @@ int photo_sftp_put(PhotoSftp *s, const char *remote_path, PhotoReader reader, vo
 void *photo_sftp_put_begin(PhotoSftp *s, const char *remote_path);
 // Append one chunk. handle = the pointer returned by put_begin. 0 ok / 1 fail.
 int photo_sftp_put_chunk(void *handle, const unsigned char *data, size_t count);
-// Close the remote file opened by put_begin.
-void photo_sftp_put_end(void *handle);
+// Close the remote file opened by put_begin. Returns 0 on success, 1 on close error.
+int photo_sftp_put_end(void *handle);
 
 // Ensure a remote directory exists (idempotent). Returns 0 on success, 1 on failure.
 int photo_sftp_mkdir(PhotoSftp *s, const char *remote_dir);

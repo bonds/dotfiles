@@ -3,7 +3,7 @@
   mkDarwinPackage,
   libssh2,
 }: let
-  version = "0.2.5";
+  version = "0.3.0";
   bundleId = "com.ggr.photo-export";
 in
   mkDarwinPackage rec {

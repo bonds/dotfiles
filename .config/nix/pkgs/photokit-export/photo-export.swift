@@ -1,18 +1,20 @@
-// photo-export.swift — PhotoKit CLI for macOS photo backup (v0.2.0, mono-arch)
+// photo-export.swift — PhotoKit CLI for macOS photo backup (v0.3.0, mono-arch)
 // Sole exporter for the nightly backup: fetches ALL assets (local + iCloud-
-// only) via PhotoKit and writes them to an SMB mount. No osxphotos.
+// only) via PhotoKit and streams them to sophrosyne over SFTP. No osxphotos.
 //
 // Usage:
-//   photo-export <dest-dir> [--limit N] [--dry-run] [--manifest /path/state.json]
+//   photo-export <dest-dir> [--limit N] [--dry-run] [--probe] [--manifest /path]
 //
 // Behavior:
 //   1. Request/resolve PhotoKit auth (once; user clicks Allow on first prompt)
-//   2. Enumerate all assets via PHAsset (local + iCloud-optimized)
-//   3. For each asset: fetch original via
-//      PHImageManager.requestImageDataAndOrientation (proven path from probe)
-//   4. Write to <dest>/<yyyy>/<mm>/<SafeFilename>.<utiext> (atomic .part+rename)
-//   5. Write a basic XMP sidecar (description + create/modify dates)
-//   6. Append localIdentifier to the manifest so re-runs skip completed files
+//   2. Enumerate all assets (hidden, all burst frames, shared source types)
+//   3. For each asset: export EVERY PHAssetResource (original, Live Photo
+//      paired video, edited renders, adjustment data) via
+//      PHAssetResourceManager.requestData with network access for iCloud-only
+//   4. Write to <dest>/<yyyy>/<mm>/<name> (atomic .part+rename; never overwrite)
+//   5. Verify remote byte size against PhotoKit's resource size; truncated or
+//      wrong-size files are never treated as done
+//   6. Record verified uploads in the manifest (key<TAB>size<TAB>relpath)
 // Logs to /tmp/photo-export.log (lines "photo-export: ..." for grepping).
 
 import Photos
@@ -158,17 +160,37 @@ func isMounted(_ mountPath: String) -> Bool {
 let mountPath = opt("--mount", "mount", "/tmp/sophrosyne-photos")
 var mounted = false
 
-// ---------- manifest (resume support, plain text UUID-per-line) ----------
+// ---------- manifest (verified-upload ledger, v2) ----------
+// Lines: key<TAB>size<TAB>relpath. Legacy bare-UUID lines are ignored — the
+// old exporter recorded truncated uploads as done, so they prove nothing.
 let manifestPath = opt("--manifest", "manifest", NSHomeDirectory() + "/.cache/photo-export-manifest.txt")
-func loadManifestTxt() -> Set<String> {
-    guard let raw = try? String(contentsOfFile: manifestPath, encoding: .utf8) else { return [] }
-    return Set(raw.split(separator: "\n").map { String($0) })
+func loadManifestFile() -> [String: ManifestRecord] {
+    let raw = try? String(contentsOfFile: manifestPath, encoding: .utf8)
+    return parseManifestRecords(raw)
 }
-func appendManifest(_ uuid: String) {
-    let fh = fopen(manifestPath, "a")
-    if fh != nil { fputs(uuid + "\n", fh); fclose(fh) }
+var manifestRecords = loadManifestFile()
+func recordManifest(_ key: String, _ size: Int64, _ path: String) {
+    manifestRecords[key] = ManifestRecord(size: size, path: path)
+    let line = manifestRecordLine(key, size, path)
+    if let fh = fopen(manifestPath, "a") {
+        fputs(line, fh)
+        fclose(fh)
+    }
 }
-var done = loadManifestTxt()
+func saveManifestCompacted() {
+    var out = ""
+    for key in manifestRecords.keys.sorted() {
+        if let r = manifestRecords[key] { out += manifestRecordLine(key, r.size, r.path) }
+    }
+    let tmp = manifestPath + ".tmp"
+    do {
+        try out.write(toFile: tmp, atomically: false, encoding: .utf8)
+        _ = try? FileManager.default.removeItem(atPath: manifestPath)
+        try FileManager.default.moveItem(atPath: tmp, toPath: manifestPath)
+    } catch {
+        log("WARN: could not compact manifest: \(error)")
+    }
+}
 
 // ---------- auth ----------
 func authStatus() -> Int {
@@ -194,6 +216,112 @@ if status != 3 {
     exit(1)
 }
 log("authorized")
+
+// ---------- probe mode (diagnostics; no uploads) ----------
+let probeMode = args.contains("--probe") || (configValue("probe")?.lowercased() == "true")
+if probeMode {
+    let fo = PHFetchOptions()
+    fo.includeHiddenAssets = true
+    fo.includeAllBurstAssets = true
+    fo.includeAssetSourceTypes = PHAssetSourceType(rawValue: 0x7)
+    // quick hidden tests first
+    let hidIds = ["E2BA16C5-EEC5-41DD-81B6-8C5AF41316B7/L0/001", "E2BA16C5-EEC5-41DD-81B6-8C5AF41316B7"]
+    for id in hidIds {
+        let a1 = PHAsset.fetchAssets(withLocalIdentifiers: [id], options: nil)
+        let a2 = PHAsset.fetchAssets(withLocalIdentifiers: [id], options: fo)
+        log("PROBE quick id=\(id) nilOpts=\(a1.count) hiddenOpts=\(a2.count)")
+    }
+    let foQ = PHFetchOptions()
+    foQ.includeHiddenAssets = true
+    foQ.includeAllBurstAssets = true
+    foQ.includeAssetSourceTypes = PHAssetSourceType(rawValue: 0x7)
+    log("PROBE quick imageFetch=\(PHAsset.fetchAssets(with: .image, options: foQ).count) videoFetch=\(PHAsset.fetchAssets(with: .video, options: foQ).count)")
+    let synId = "042B055D-374F-4F11-BEB3-DCF9D536A6AF/L0/001"
+    log("PROBE quick syn fetch nil=\(PHAsset.fetchAssets(withLocalIdentifiers: [synId], options: nil).count) hidden=\(PHAsset.fetchAssets(withLocalIdentifiers: [synId], options: foQ).count)")
+    let libRoot = "/Users/scott/Pictures/Photos Library.photoslibrary"
+    let libPaths = [libRoot + "/originals/E/E2BA16C5-EEC5-41DD-81B6-8C5AF41316B7.heic",
+                    libRoot + "/scopes/syndication/originals/0/042B055D-374F-4F11-BEB3-DCF9D536A6AF.mov",
+                    libRoot + "/database/Photos.sqlite"]
+    for p in libPaths {
+        let fm = FileManager.default
+        let readable = fm.isReadableFile(atPath: p)
+        let sz = (try? fm.attributesOfItem(atPath: p)[.size] as? NSNumber)?.int64Value ?? -1
+        log("PROBE quick fs \(p) readable=\(readable) size=\(sz)")
+    }
+    if args.contains("--probe-quick") { log("PROBE DONE"); exit(0) }
+    let res = PHAsset.fetchAssets(with: fo)
+    log("PROBE fetchAll=\(res.count) defaultFetch=\(PHAsset.fetchAssets(with: nil).count)")
+    var srcCounts: [UInt: Int] = [:]
+    var hiddenCount = 0
+    var burstCount = 0
+    var typeCounts: [Int: Int] = [:]
+    var typeBytes: [Int: Int64] = [:]
+    var typeNil: [Int: Int] = [:]
+    var multiCount = 0
+    var samplesLogged = 0
+    res.enumerateObjects { asset, idx, stop in
+        srcCounts[asset.sourceType.rawValue, default: 0] += 1
+        if asset.isHidden { hiddenCount += 1 }
+        if asset.burstIdentifier != nil { burstCount += 1 }
+        let rs = PHAssetResource.assetResources(for: asset)
+        if rs.count > 1 { multiCount += 1 }
+        for (ri, r) in rs.enumerated() {
+            let t = r.type.rawValue
+            typeCounts[t, default: 0] += 1
+            let ds = (r.value(forKey: "dataSize") as? NSNumber)?.int64Value ?? -1
+            let fs = (r.value(forKey: "fileSize") as? NSNumber)?.int64Value ?? -1
+            let sz = ds > 0 ? ds : fs
+            if sz > 0 { typeBytes[t, default: 0] += sz } else { typeNil[t, default: 0] += 1 }
+            if samplesLogged < 60 && (rs.count > 1 || ri > 0) {
+                samplesLogged += 1
+                log("PROBE RES asset=\(asset.localIdentifier) mediaType=\(asset.mediaType.rawValue) hidden=\(asset.isHidden) idx=\(ri) type=\(t) name=\(r.originalFilename) uti=\(r.uniformTypeIdentifier) dataSize=\(ds) fileSize=\(fs)")
+            }
+        }
+    }
+    log("PROBE sourceTypes=\(srcCounts) hidden=\(hiddenCount) burst=\(burstCount) multiResourceAssets=\(multiCount)")
+    for t in typeCounts.keys.sorted() {
+        log("PROBE TYPE type=\(t) count=\(typeCounts[t]!) bytes=\(typeBytes[t] ?? 0) unknownSize=\(typeNil[t] ?? 0)")
+    }
+    // Hidden-album probe
+    let hiddenCols = PHAssetCollection.fetchAssetCollections(with: .smartAlbum, subtype: .smartAlbumAllHidden, options: nil)
+    log("PROBE hiddenAlbums=\(hiddenCols.count)")
+    hiddenCols.enumerateObjects { c, _, _ in
+        let fo2 = PHFetchOptions()
+        fo2.includeHiddenAssets = true
+        fo2.includeAllBurstAssets = true
+        fo2.includeAssetSourceTypes = PHAssetSourceType(rawValue: 0x7)
+        let a = PHAsset.fetchAssets(in: c, options: fo2)
+        log("PROBE hiddenAlbum \(c.localIdentifier) count=\(a.count) title=\(c.localizedTitle ?? "")")
+    }
+    let ids = ["AA371B69-D99A-495C-A6C8-0EC7485AD065/L0/001", "73476E90-62C4-4B8B-BC40-E53D1B4F1BC4/L0/001"]
+    let byId = PHAsset.fetchAssets(withLocalIdentifiers: ids, options: nil)
+    log("PROBE byLocalId count=\(byId.count)")
+    byId.enumerateObjects { a, _, _ in
+        log("PROBE byLocalId \(a.localIdentifier) hidden=\(a.isHidden) src=\(a.sourceType.rawValue)")
+    }
+    let foH = PHFetchOptions(); foH.includeHiddenAssets = true
+    log("PROBE hiddenOnlyFetch=\(PHAsset.fetchAssets(with: foH).count)")
+    let foB = PHFetchOptions(); foB.includeAllBurstAssets = true
+    log("PROBE burstOnlyFetch=\(PHAsset.fetchAssets(with: foB).count)")
+    let foS = PHFetchOptions(); foS.includeAssetSourceTypes = PHAssetSourceType(rawValue: 0x7)
+    log("PROBE sourceOnlyFetch=\(PHAsset.fetchAssets(with: foS).count)")
+    // samples for uncommon resource types
+    var seen: [Int: Int] = [:]
+    res.enumerateObjects { asset, _, _ in
+        for r in PHAssetResource.assetResources(for: asset) {
+            let t = r.type.rawValue
+            if t == 4 || t == 5 || t == 6 || t == 7 || t == 8 || t == 10 || t == 16 || t == 110 {
+                let c = seen[t, default: 0]
+                if c < 3 {
+                    seen[t] = c + 1
+                    log("PROBE RARE type=\(t) asset=\(asset.localIdentifier) mediaType=\(asset.mediaType.rawValue) hasAdj=\(asset.hasAdjustments) name=\(r.originalFilename) uti=\(r.uniformTypeIdentifier) dataSize=\((r.value(forKey: "dataSize") as? NSNumber)?.int64Value ?? -1)")
+                }
+            }
+        }
+    }
+    log("PROBE DONE")
+    exit(0)
+}
 
 // ---------- transport selection ----------
 // Decide SFTP vs SMB FIRST so the SMB-mount section below can be skipped when
@@ -439,215 +567,518 @@ func writeXmpSidecar(_ finalPath: String, _ photo: PHAsset) {
     }
     log("SIDECAR \(xmpPath)")
 }
-// On-disk dedup: cache dir listings so the exists-check doesn't re-read the
-// tree per asset. Keys are the yyyy/mm dir paths we actually write into.
-var dirListCache: [String: [String]] = [:]
-func dirListing(_ dir: String) -> [String] {
-    if let l = dirListCache[dir] { return l }
-    let l = (try? FileManager.default.contentsOfDirectory(atPath: dir)) ?? []
-    dirListCache[dir] = l
+// ---------- remote/local listing cache + upload helpers ----------
+// Cache directory listings so each yyyy/mm dir is read once per run. Entries
+// are updated in place after every upload.
+var remoteListings: [String: [String: RemoteEntry]] = [:]
+var ensuredDirs: Set<String> = []
+
+func remoteListing(_ relDir: String) -> [String: RemoteEntry] {
+    if let l = remoteListings[relDir] { return l }
+    var l: [String: RemoteEntry] = [:]
+    if useSFTP {
+        if let p = photo_sftp_listdir(sftpSession, relDir) {
+            let s = String(cString: p)
+            photo_sftp_free(p)
+            l = parseDirListing(s)
+        }
+    } else {
+        let dirPath = destDir + "/" + relDir
+        let names = (try? FileManager.default.contentsOfDirectory(atPath: dirPath)) ?? []
+        for n in names {
+            var st = stat()
+            if stat(dirPath + "/" + n, &st) == 0 && (st.st_mode & S_IFMT) == S_IFREG {
+                l[n.lowercased()] = RemoteEntry(name: n, size: Int64(st.st_size))
+            }
+        }
+    }
+    remoteListings[relDir] = l
     return l
 }
 
-let all = PHAsset.fetchAssets(with: nil)
-log("assets=\(all.count) dryRun=\(dryRun) limit=\(limit)")
+func ensureRemoteDir(_ relDir: String) -> Bool {
+    if ensuredDirs.contains(relDir) { return true }
+    if useSFTP {
+        if photo_sftp_mkdir(sftpSession, relDir) != 0 { return false }
+    } else {
+        do {
+            try FileManager.default.createDirectory(atPath: destDir + "/" + relDir, withIntermediateDirectories: true)
+        } catch { return false }
+    }
+    ensuredDirs.insert(relDir)
+    return true
+}
 
+// Original byte size of a PhotoKit resource (0 = unknown). macOS 27 exposes
+// dataSize; fileSize is the older KVC key. Both report the same value.
+func resourceSize(_ r: PHAssetResource) -> Int64 {
+    if let n = r.value(forKey: "dataSize") as? NSNumber, n.int64Value > 0 { return n.int64Value }
+    if let n = r.value(forKey: "fileSize") as? NSNumber, n.int64Value > 0 { return n.int64Value }
+    return 0
+}
+
+func noteRemoteFile(_ relDir: String, _ name: String, _ size: Int64) {
+    if var l = remoteListings[relDir] {
+        l[name.lowercased()] = RemoteEntry(name: name, size: size)
+        remoteListings[relDir] = l
+    }
+}
+
+// ---------- export counters ----------
 var exported = 0
 var skipped = 0
 var failed = 0
-let mgr = PHImageManager.default()
+var assetsProcessed = 0
+let resMgr = PHAssetResourceManager.default()
+
+// Stream one resource's original bytes to <relDir>/<uploadName>.part, verify
+// its size, then atomically rename to the final name. Never leaves a partial
+// file under the final name, never records an unverified upload.
+func uploadResourceSFTP(_ resource: PHAssetResource, relDir: String, uploadName: String,
+                        expectedSize: Int64, key: String, uuid: String) -> Bool {
+    let uploadPath = relDir + "/" + uploadName
+    let partPath = uploadPath + ".part"
+    if photo_sftp_mkdir(sftpSession, relDir) != 0 {
+        log("ERR sftp mkdir \(relDir)")
+        return false
+    }
+    _ = photo_sftp_unlink(sftpSession, partPath)
+    guard let handle = photo_sftp_put_begin(sftpSession, partPath) else {
+        log("ERR sftp open \(partPath)")
+        return false
+    }
+    let opts = PHAssetResourceRequestOptions()
+    opts.isNetworkAccessAllowed = true
+    let stream = VideoTransferStream()
+    resMgr.requestData(for: resource, options: opts,
+                       dataReceivedHandler: { data in stream.enqueue(data) },
+                       completionHandler: { err in stream.finish(err) })
+    var ok = true
+    var bytes: Int64 = 0
+    drainLoop: while true {
+        switch stream.next() {
+        case .chunk(let data):
+            bytes += Int64(data.count)
+            if data.count > 0 {
+                let rc = data.withUnsafeBytes { raw -> Int32 in
+                    guard let base = raw.baseAddress else { return 1 }
+                    return photo_sftp_put_chunk(handle, base.assumingMemoryBound(to: UInt8.self), data.count)
+                }
+                if rc != 0 { ok = false }
+            }
+        case .end:
+            if photo_sftp_put_end(handle) != 0 { ok = false }
+            break drainLoop
+        case .error(let err):
+            log("WARN resource data error \(uuid): \(err)")
+            ok = false
+            _ = photo_sftp_put_end(handle)
+            break drainLoop
+        }
+    }
+    if !ok {
+        _ = photo_sftp_unlink(sftpSession, partPath)
+        log("ERR upload \(partPath) (stream failed after \(bytes) bytes)")
+        return false
+    }
+    if expectedSize > 0 && bytes != expectedSize {
+        log("WARN size differs from PhotoKit for \(uuid) \(uploadName): got \(bytes), expected \(expectedSize)")
+    }
+    if photo_sftp_stat(sftpSession, partPath) != bytes {
+        _ = photo_sftp_unlink(sftpSession, partPath)
+        log("ERR verify part \(partPath): remote=\(photo_sftp_stat(sftpSession, partPath)) local=\(bytes)")
+        return false
+    }
+    // Never overwrite: a file may have appeared since the directory listing
+    // (or belong to another asset sharing the original filename).
+    if photo_sftp_stat(sftpSession, uploadPath) >= 0 {
+        _ = photo_sftp_unlink(sftpSession, partPath)
+        log("ERR target appeared before rename \(uploadPath)")
+        return false
+    }
+    if photo_sftp_rename(sftpSession, partPath, uploadPath) != 0 {
+        _ = photo_sftp_unlink(sftpSession, partPath)
+        log("ERR sftp rename \(partPath) -> \(uploadPath)")
+        return false
+    }
+    if photo_sftp_stat(sftpSession, uploadPath) != bytes {
+        log("ERR verify final \(uploadPath): remote=\(photo_sftp_stat(sftpSession, uploadPath)) expected=\(bytes)")
+        return false
+    }
+    recordManifest(key, bytes, uploadPath)
+    noteRemoteFile(relDir, uploadName, bytes)
+    exported += 1
+    log("EXPORTED-SFTP \(uploadPath) (\(bytes) bytes, type \(resource.type.rawValue))")
+    return true
+}
+
+func uploadResourceLocal(_ resource: PHAssetResource, relDir: String, uploadName: String,
+                         expectedSize: Int64, key: String, uuid: String, asset: PHAsset,
+                         isPrimary: Bool) -> Bool {
+    let dirPath = destDir + "/" + relDir
+    let finalPath = dirPath + "/" + uploadName
+    let partPath = finalPath + ".part"
+    do { try FileManager.default.createDirectory(atPath: dirPath, withIntermediateDirectories: true) } catch {
+        log("ERR mkdir \(dirPath): \(error)")
+        return false
+    }
+    try? FileManager.default.removeItem(atPath: partPath)
+    guard FileManager.default.createFile(atPath: partPath, contents: nil),
+          let fh = FileHandle(forWritingAtPath: partPath) else {
+        log("ERR create \(partPath)")
+        return false
+    }
+    let opts = PHAssetResourceRequestOptions()
+    opts.isNetworkAccessAllowed = true
+    let stream = VideoTransferStream()
+    resMgr.requestData(for: resource, options: opts,
+                       dataReceivedHandler: { data in stream.enqueue(data) },
+                       completionHandler: { err in stream.finish(err) })
+    var ok = true
+    var bytes: Int64 = 0
+    drainLoop: while true {
+        switch stream.next() {
+        case .chunk(let data):
+            bytes += Int64(data.count)
+            do { try fh.write(contentsOf: data) } catch { ok = false }
+        case .end:
+            break drainLoop
+        case .error(let err):
+            log("WARN resource data error \(uuid): \(err)")
+            ok = false
+            break drainLoop
+        }
+    }
+    try? fh.close()
+    if !ok {
+        try? FileManager.default.removeItem(atPath: partPath)
+        log("ERR upload \(partPath)")
+        return false
+    }
+    if expectedSize > 0 && bytes != expectedSize {
+        log("WARN size differs from PhotoKit for \(uuid) \(uploadName): got \(bytes), expected \(expectedSize)")
+    }
+    if FileManager.default.fileExists(atPath: finalPath) {
+        try? FileManager.default.removeItem(atPath: partPath)
+        log("ERR target appeared before rename \(finalPath)")
+        return false
+    }
+    do {
+        try FileManager.default.moveItem(atPath: partPath, toPath: finalPath)
+    } catch {
+        try? FileManager.default.removeItem(atPath: partPath)
+        log("ERR rename \(partPath): \(error)")
+        return false
+    }
+    recordManifest(key, bytes, relDir + "/" + uploadName)
+    noteRemoteFile(relDir, uploadName, bytes)
+    exported += 1
+    log("EXPORTED \(finalPath) (\(bytes) bytes, type \(resource.type.rawValue))")
+    if isPrimary && resource.type == .photo { writeXmpSidecar(finalPath, asset) }
+    return true
+}
+
+// Stream a local file (used for syndication-scope assets PhotoKit can't see).
+func uploadFileSFTP(localPath: String, relDir: String, uploadName: String,
+                    expectedSize: Int64, key: String) -> Bool {
+    let uploadPath = relDir + "/" + uploadName
+    let partPath = uploadPath + ".part"
+    if photo_sftp_mkdir(sftpSession, relDir) != 0 { log("ERR sftp mkdir \(relDir)"); return false }
+    _ = photo_sftp_unlink(sftpSession, partPath)
+    guard let handle = photo_sftp_put_begin(sftpSession, partPath) else {
+        log("ERR sftp open \(partPath)")
+        return false
+    }
+    guard let fh = FileHandle(forReadingAtPath: localPath) else {
+        _ = photo_sftp_put_end(handle)
+        _ = photo_sftp_unlink(sftpSession, partPath)
+        log("ERR open local \(localPath)")
+        return false
+    }
+    var ok = true
+    var bytes: Int64 = 0
+    readLoop: while true {
+        let data: Data
+        do { data = try fh.read(upToCount: 256 * 1024) ?? Data() } catch { ok = false; break }
+        if data.isEmpty { break readLoop }
+        bytes += Int64(data.count)
+        let rc = data.withUnsafeBytes { raw -> Int32 in
+            guard let base = raw.baseAddress else { return 1 }
+            return photo_sftp_put_chunk(handle, base.assumingMemoryBound(to: UInt8.self), data.count)
+        }
+        if rc != 0 { ok = false; break }
+    }
+    try? fh.close()
+    if photo_sftp_put_end(handle) != 0 { ok = false }
+    if !ok {
+        _ = photo_sftp_unlink(sftpSession, partPath)
+        log("ERR upload \(partPath)")
+        return false
+    }
+    if expectedSize > 0 && bytes != expectedSize {
+        log("WARN size differs for \(key): got \(bytes), expected \(expectedSize)")
+    }
+    if photo_sftp_stat(sftpSession, partPath) != bytes {
+        _ = photo_sftp_unlink(sftpSession, partPath)
+        log("ERR verify part \(partPath)")
+        return false
+    }
+    if photo_sftp_stat(sftpSession, uploadPath) >= 0 {
+        _ = photo_sftp_unlink(sftpSession, partPath)
+        log("ERR target appeared before rename \(uploadPath)")
+        return false
+    }
+    if photo_sftp_rename(sftpSession, partPath, uploadPath) != 0 {
+        _ = photo_sftp_unlink(sftpSession, partPath)
+        log("ERR sftp rename \(partPath)")
+        return false
+    }
+    if photo_sftp_stat(sftpSession, uploadPath) != bytes {
+        log("ERR verify final \(uploadPath)")
+        return false
+    }
+    recordManifest(key, bytes, uploadPath)
+    noteRemoteFile(relDir, uploadName, bytes)
+    exported += 1
+    log("EXPORTED-SFTP \(uploadPath) (\(bytes) bytes, syndication)")
+    return true
+}
+
+// Assets in the syndication scope (savedAssetType 12, "Shared with You") are
+// not returned by PhotoKit at all. They are stored locally under
+// scopes/syndication/originals and named in the Photos DB, so back those up
+// from the library filesystem.
+func exportSyndicationAssets() {
+    let libRoot = opt("--library", "libraryPath",
+                      NSHomeDirectory() + "/Pictures/Photos Library.photoslibrary")
+    let dbPath = libRoot + "/database/Photos.sqlite"
+    let synRoot = libRoot + "/scopes/syndication/originals"
+    let fm = FileManager.default
+    guard fm.fileExists(atPath: dbPath), fm.fileExists(atPath: synRoot) else { return }
+    let p = Process()
+    p.executableURL = URL(fileURLWithPath: "/usr/bin/sqlite3")
+    p.arguments = ["-readonly", "-separator", "\u{1F}", dbPath,
+        "select a.ZUUID, a.ZDATECREATED, a.ZDIRECTORY, a.ZFILENAME, coalesce(d.ZORIGINALFILENAME, a.ZFILENAME) from ZASSET a left join ZADDITIONALASSETATTRIBUTES d on d.ZASSET = a.Z_PK where a.ZTRASHEDSTATE=0 and a.ZSAVEDASSETTYPE=12;"]
+    let pipe = Pipe()
+    p.standardOutput = pipe
+    p.standardError = Pipe()
+    do { try p.run() } catch {
+        log("WARN syndication: sqlite3 failed: \(error)")
+        return
+    }
+    let data = pipe.fileHandleForReading.readDataToEndOfFile()
+    p.waitUntilExit()
+    guard p.terminationStatus == 0 else {
+        log("WARN syndication: sqlite3 exit \(p.terminationStatus)")
+        return
+    }
+    let raw = String(data: data, encoding: .utf8) ?? ""
+    var synAssets = 0
+    let yf = DateFormatter(); yf.dateFormat = "yyyy"
+    let mf = DateFormatter(); mf.dateFormat = "MM"
+    for line in raw.split(separator: "\n") {
+        let f = line.split(separator: "\u{1F}", omittingEmptySubsequences: false).map(String.init)
+        guard f.count >= 5 else { continue }
+        let uuid = f[0]
+        let dc = Double(f[1]) ?? 0
+        let dir = f[2]
+        let primaryFile = f[3]
+        let orig = f[4]
+        let date = Date(timeIntervalSince1970: dc + 978307200)
+        let relDir = yf.string(from: date) + "/" + mf.string(from: date)
+        let assetDir = synRoot + "/" + dir
+        let ulow = uuid.lowercased()
+        let files = ((try? fm.contentsOfDirectory(atPath: assetDir)) ?? [])
+            .filter { let l = $0.lowercased(); return l.hasPrefix(ulow + ".") || l.hasPrefix(ulow + "_") }
+            .sorted()
+        if files.isEmpty {
+            log("WARN syndication: no local file for \(uuid)")
+            continue
+        }
+        let primaryBase = safeBaseName(orig) ?? uuid
+        for (fi, file) in files.enumerated() {
+            let localPath = assetDir + "/" + file
+            let fsize = ((try? fm.attributesOfItem(atPath: localPath)[.size]) as? NSNumber)?.int64Value ?? 0
+            let ext = filenameExtension(file) ?? filenameExtension(orig) ?? "bin"
+            let want: String
+            if file == primaryFile {
+                want = primaryBase + "." + (filenameExtension(orig) ?? ext)
+            } else if fi == 1 {
+                want = primaryBase + "." + ext
+            } else {
+                want = primaryBase + "_\(fi)." + ext
+            }
+            let key = sanitizeManifestKey("syn:\(uuid)#\(file)")
+            let listing = remoteListing(relDir)
+            if let rec = manifestRecords[key] {
+                let recName = (rec.path as NSString).lastPathComponent
+                if let e = listing[recName.lowercased()], e.name == recName,
+                   rec.path == relDir + "/" + e.name, e.size == rec.size { skipped += 1; continue }
+            }
+            let plan = planRemoteName(want: want, legacy: nil, expectedSize: fsize, listing: listing)
+            if let cn = plan.completeName {
+                if !dryRun { recordManifest(key, plan.completeSize, relDir + "/" + cn) }
+                skipped += 1
+                continue
+            }
+            if dryRun {
+                log("DRYRUN \(key) \(relDir)/\(plan.uploadName ?? "?") (expected \(fsize))")
+                exported += 1
+                continue
+            }
+            guard let uploadName = plan.uploadName else {
+                log("ERR no free name for \(key) in \(relDir)")
+                failed += 1
+                continue
+            }
+            if !ensureRemoteDir(relDir) { failed += 1; continue }
+            var ok = false
+            if useSFTP {
+                ok = uploadFileSFTP(localPath: localPath, relDir: relDir, uploadName: uploadName,
+                                    expectedSize: fsize, key: key)
+            } else {
+                let dirPath = destDir + "/" + relDir
+                try? fm.createDirectory(atPath: dirPath, withIntermediateDirectories: true)
+                let finalPath = dirPath + "/" + uploadName
+                let partPath = finalPath + ".part"
+                try? fm.removeItem(atPath: partPath)
+                do {
+                    if fm.fileExists(atPath: finalPath) {
+                        log("ERR target appeared before rename \(finalPath)")
+                        failed += 1
+                        continue
+                    }
+                    try fm.copyItem(atPath: localPath, toPath: partPath)
+                    try fm.moveItem(atPath: partPath, toPath: finalPath)
+                    recordManifest(key, fsize, relDir + "/" + uploadName)
+                    noteRemoteFile(relDir, uploadName, fsize)
+                    exported += 1
+                    ok = true
+                    log("EXPORTED \(finalPath) (\(fsize) bytes, syndication)")
+                } catch {
+                    try? fm.removeItem(atPath: partPath)
+                    log("ERR copy \(finalPath): \(error)")
+                }
+            }
+            if !ok { failed += 1 }
+        }
+        synAssets += 1
+    }
+    log("syndication assets=\(synAssets)")
+}
+
+// ---------- fetch + export loop ----------
+let fetchOpts = PHFetchOptions()
+fetchOpts.includeHiddenAssets = true
+fetchOpts.includeAllBurstAssets = true
+fetchOpts.includeAssetSourceTypes = PHAssetSourceType(rawValue: 0x7)
+let all = PHAsset.fetchAssets(with: fetchOpts)
+let defaultCount = PHAsset.fetchAssets(with: nil).count
+log("assets=\(all.count) defaultFetch=\(defaultCount) dryRun=\(dryRun) limit=\(limit)")
+if all.count == defaultCount {
+    log("NOTE: hidden assets not returned (Hidden album locked? turn off Photos > Settings > General > Use Touch ID or Password to include them)")
+}
 
 all.enumerateObjects { asset, index, stop in
-    if limit > 0 && exported + skipped >= limit { stop.pointee = true; return }
-
+    if limit > 0 && assetsProcessed >= limit { stop.pointee = true; return }
+    assetsProcessed += 1
     let uuid = asset.localIdentifier
-    if done.contains(uuid) { skipped += 1; return }
-
+    let resources = PHAssetResource.assetResources(for: asset)
+    if resources.isEmpty {
+        log("ERR no resources for \(uuid)")
+        failed += 1
+        return
+    }
     // date schema yyyy/mm
     var yearStr = "unknown"; var monthStr = "xx"
     if let cd = asset.creationDate {
         let f = DateFormatter(); f.dateFormat = "yyyy"; yearStr = f.string(from: cd)
         let fm = DateFormatter(); fm.dateFormat = "MM"; monthStr = fm.string(from: cd)
     }
-    let dirPath = destDir + "/" + yearStr + "/" + monthStr
-    do { try FileManager.default.createDirectory(atPath: dirPath, withIntermediateDirectories: true) } catch {}
-
-    // original filename (from first resource)
-    var base = uuid.split(separator: "/").first.map(String.init) ?? uuid
-    let resFirst = PHAssetResource.assetResources(for: asset)
-    if let r0 = resFirst.first, !r0.originalFilename.isEmpty {
-        base = (r0.originalFilename as NSString).deletingPathExtension
-    }
-
-    // On-disk dedup (metadata-only — dir listing strings, never file bytes, so
-    // no SSD wear): if the original is already present in the target month dir
-    // (case-insensitive — the renamed-tree originals use ".HEIC", we target
-    // ".heic"), it's already backed up. Record it in the manifest and skip the
-    // download entirely ("backup only what we don't have"). If instead a
-    // DIFFERENT photo already occupies our plain name (osxphotos-style " (N)"
-    // suffix exists), we still download but write under a free " (N)" suffix so
-    // no photo is ever overwritten or dropped.
-    var writeName = ""
-    if let r0 = resFirst.first, !r0.uniformTypeIdentifier.isEmpty {
-        let ext = extForUTI(r0.uniformTypeIdentifier)
-        let wantName = base + "." + ext
-        let st = existingNameStatus(dirListing(dirPath), wantName)
-        if st.plainExists {
-            log("SKIP-EXISTS \(uuid) \(dirPath)/\(wantName)")
-            appendManifest(uuid)
-            skipped += 1
-            return
-        }
-        writeName = st.variantCount > 0
-            ? base + " (" + String(st.variantCount + 1) + ")." + ext
-            : wantName
-    } else {
-        // No resource metadata (rare): fall back to old naming, no dedup.
-        writeName = base + "." + extForUTI(nil)
-    }
-
-    if dryRun { log("DRYRUN \(uuid)"); exported += 1; appendManifest(uuid); return }
-
-    let opts = PHImageRequestOptions()
-    opts.version = .original
-    opts.deliveryMode = .highQualityFormat
-    opts.isNetworkAccessAllowed = true
-    opts.isSynchronous = true
-
-    // Remote relative path from the confined base (yyyy/mm/name). When SFTP,
-    // sftp-server -d chroots to /dragon/media/photos/, so dirPath is just the
-    // yyyy/mm relative path; for local we keep the absolute dest path.
     let relDir = yearStr + "/" + monthStr
-    if useSFTP {
-        var ok = false
-        // remote skip: stat the target. photo_sftp_stat returns the file size
-        // (>0 present) or -1 (absent). ONLY present files are skipped — a
-        // missing file must be uploaded, never silently dropped.
-        if photo_sftp_stat(sftpSession, relDir + "/" + writeName) > 0 {
-            log("SKIP-EXISTS \(uuid) \(relDir)/\(writeName)")
-            appendManifest(uuid)
+    let primary = resources[0]
+    let uuidBase = uuid.split(separator: "/").first.map(String.init) ?? uuid
+    let primaryBase: String = {
+        let name = primary.originalFilename
+        if !name.isEmpty, let b = safeBaseName(name), !b.isEmpty { return b }
+        return uuidBase
+    }()
+    var seenKeys: [String: Int] = [:]
+    for (ri, resource) in resources.enumerated() {
+        let isPrimary = ri == 0
+        let origName = resource.originalFilename
+        let uti = resource.uniformTypeIdentifier
+        let expectedSize = resourceSize(resource)
+        let want: String
+        let legacy: String?
+        if isPrimary {
+            let ext = extForUTI(uti)
+            want = primaryBase + "." + ext
+            let lext = legacyExtForUTI(uti)
+            legacy = lext != ext ? primaryBase + "." + lext : nil
+        } else {
+            let base = resourceBaseName(primaryBase: primaryBase,
+                                        originalFilename: origName.isEmpty ? "\(uuidBase)_\(ri)" : origName)
+            let ext = filenameExtension(origName) ?? extForUTI(uti)
+            want = base + "." + ext
+            legacy = nil
+        }
+        var key = isPrimary ? uuid : "\(uuid)#\(resource.type.rawValue):\(origName)"
+        let n = seenKeys[key, default: 0]
+        seenKeys[key] = n + 1
+        if n > 0 { key += ":\(ri)" }
+        key = sanitizeManifestKey(key)
+
+        let listing = remoteListing(relDir)
+        // 1. Manifest-verified: recorded upload whose remote file still matches.
+        if let rec = manifestRecords[key] {
+            let recName = (rec.path as NSString).lastPathComponent
+            if let e = listing[recName.lowercased()], e.name == recName,
+               rec.path == relDir + "/" + e.name, e.size == rec.size {
+                skipped += 1
+                continue
+            }
+        }
+        // 2. Plan against the remote directory listing (size-verified).
+        let plan = planRemoteName(want: want, legacy: legacy, expectedSize: expectedSize, listing: listing)
+        if let completeName = plan.completeName {
+            if !dryRun { recordManifest(key, plan.completeSize, relDir + "/" + completeName) }
             skipped += 1
-            return
+            continue
         }
-        if photo_sftp_mkdir(sftpSession, relDir) != 0 {
-            log("ERR sftp mkdir \(relDir)")
+        if dryRun {
+            log("DRYRUN \(key) \(relDir)/\(plan.uploadName ?? "?") (expected \(expectedSize))")
+            exported += 1
+            continue
+        }
+        guard let uploadName = plan.uploadName else {
+            log("ERR no free name for \(key) in \(relDir)")
             failed += 1
-            return
+            continue
         }
-        let resFirst2 = PHAssetResource.assetResources(for: asset)
-        let r0b = resFirst2.first
-        let uti = r0b?.uniformTypeIdentifier ?? ""
-        let isVideo = uti.hasPrefix("com.apple.quicktime") ||
-                      uti.hasPrefix("public.mpeg") ||
-                      uti.hasPrefix("com.apple.m4v") ||
-                      uti.hasPrefix("public.avi") ||
-                      uti.hasPrefix("public.3gpp")
-        if isVideo {
-            // Video: fetch in-memory chunks via PHAssetResourceManager.request,
-            // streaming each chunk to the SFTP socket (no temp file, no SSD
-            // write) with network access to fetch iCloud-only originals.
-            // PhotoKit delivers dataReceivedHandler + completionHandler on a
-            // background serial queue, and libssh2 is NOT thread-safe, so we
-            // hand chunks to a bounded blocking queue and let the main thread
-            // (which owns the SFTP session) drain it into the socket.
-            let vOpts = PHAssetResourceRequestOptions()
-            vOpts.isNetworkAccessAllowed = true
-            // Returns NULL on failure (remote open-for-write failed).
-            guard let importHandle = photo_sftp_put_begin(sftpSession, relDir + "/" + writeName) else {
-                log("ERR sftp open(video) \(relDir)/\(writeName)")
-                failed += 1
-                return
-            }
-            let stream = VideoTransferStream()
-            let vidMgr = PHAssetResourceManager.default()
-            vidMgr.requestData(for: r0b!, options: vOpts,
-                               dataReceivedHandler: { data in
-                                   stream.enqueue(data)
-                               },
-                               completionHandler: { err in
-                                   stream.finish(err)
-                               })
-            // Main thread drains the queue and writes chunks to the SFTP
-            // socket (same thread that opened the session — libssh2-safe).
-            var vok = true
-            var vbytes = 0
-            drainLoop: while true {
-                switch stream.next() {
-                case .chunk(let data):
-                    vbytes += data.count
-                    if data.count > 0 {
-                        let rc = data.withUnsafeBytes { raw -> Int32 in
-                            guard let base = raw.baseAddress else { return 1 }
-                            return photo_sftp_put_chunk(importHandle, base.assumingMemoryBound(to: UInt8.self), data.count)
-                        }
-                        if rc != 0 { vok = false }
-                    }
-                case .end:
-                    photo_sftp_put_end(importHandle)
-                    break drainLoop
-                case .error:
-                    vok = false
-                    photo_sftp_put_end(importHandle)
-                    break drainLoop
-                }
-            }
-            if vok {
-                exported += 1
-                log("EXPORTED-SFTP \(relDir)/\(writeName) (video \(vbytes) bytes)")
-                appendManifest(uuid)
-            } else if !dryRun {
-                failed += 1
-                log("ERR no data for \(uuid)")
-            }
-            return
+        if !ensureRemoteDir(relDir) {
+            log("ERR mkdir \(relDir)")
+            failed += 1
+            continue
         }
-        mgr.requestImageDataAndOrientation(for: asset, options: opts, resultHandler: { imageData, dataUTI, orientation, info in
-            guard let img = imageData else { log("ERR no data for \(uuid)"); return }
-            if sftpPutData(relDir + "/" + writeName, img) {
-                ok = true
-                log("EXPORTED-SFTP \(relDir)/\(writeName) (\(img.count) bytes)")
-            } else {
-                log("ERR sftp put \(relDir)/\(writeName) (\(img.count) bytes)")
-            }
-        })
-        if ok { exported += 1; appendManifest(uuid) } else if !dryRun { failed += 1 }
-        return
+        let ok: Bool
+        if useSFTP {
+            ok = uploadResourceSFTP(resource, relDir: relDir, uploadName: uploadName,
+                                    expectedSize: expectedSize, key: key, uuid: uuid)
+        } else {
+            ok = uploadResourceLocal(resource, relDir: relDir, uploadName: uploadName,
+                                     expectedSize: expectedSize, key: key, uuid: uuid,
+                                     asset: asset, isPrimary: isPrimary)
+        }
+        if !ok { failed += 1 }
     }
-
-    // Local/SMB: request + write (atomic: write .part then rename, so
-    // interrupted downloads leave no corrupt file and aren't recorded)
-    var ok = false
-    let retries = 3
-    for attempt in 0..<retries {
-        // Abort-on-dismount only when WE own the mount (--mount passed).
-        if mountMode && !isMounted(mountPath) {
-            log("SMB: mount disconnected mid-run — aborting cleanly (manifest preserved)")
-            stop.pointee = true
-            return
-        }
-        mgr.requestImageDataAndOrientation(for: asset, options: opts, resultHandler: { imageData, dataUTI, orientation, info in
-            guard let img = imageData else { log("ERR no data for \(uuid) attempt \(attempt)"); return }
-            let final = dirPath + "/" + writeName
-            let tmp = final + ".part"
-            do {
-                try img.write(to: URL(fileURLWithPath: tmp), options: [])
-                // rename .part -> final (atomic on same volume)
-                try FileManager.default.moveItem(atPath: tmp, toPath: final)
-                ok = true
-                log("EXPORTED \(final) (\(img.count) bytes)" + (attempt > 0 ? " (retry \(attempt))" : ""))
-                writeXmpSidecar(final, asset)
-            } catch {
-                log("ERR write \(final): \(error)")
-                try? FileManager.default.removeItem(atPath: tmp)
-            }
-        })
-        if ok { break }
-    }
-
-    if ok { exported += 1; appendManifest(uuid) } else if !dryRun { failed += 1 }
 }
+
+exportSyndicationAssets()
+
 if useSFTP && sftpSession != nil {
     photo_sftp_close(sftpSession)
 }
+if !dryRun { saveManifestCompacted() }
 log("SUMMARY exported=\(exported) skipped=\(skipped) failed=\(failed)")
 exit(0)

@@ -151,11 +151,65 @@ int64_t photo_sftp_stat(PhotoSftp *s, const char *remote_path) {
   return -1;
 }
 
+// List a remote directory. Returns a malloc'd "name\tsize\n" buffer, or NULL
+// when the directory is absent/unreadable/empty. Free with photo_sftp_free.
+char *photo_sftp_listdir(PhotoSftp *s, const char *remote_dir) {
+  if (s == NULL || s->sftp == NULL || remote_dir == NULL) return NULL;
+  LIBSSH2_SFTP_HANDLE *h = libssh2_sftp_opendir(s->sftp, remote_dir);
+  if (h == NULL) return NULL;
+  size_t cap = 65536, len = 0;
+  char *out = malloc(cap);
+  if (out == NULL) { libssh2_sftp_closedir(h); return NULL; }
+  out[0] = '\0';
+  LIBSSH2_SFTP_ATTRIBUTES attrs;
+  char name[4096];
+  int rc;
+  while ((rc = libssh2_sftp_readdir(h, name, sizeof(name), &attrs)) > 0) {
+    if (strcmp(name, ".") == 0 || strcmp(name, "..") == 0) continue;
+    char line[4200];
+    int n = snprintf(line, sizeof(line), "%s\t%lld\n", name,
+                     (long long)attrs.filesize);
+    if (n <= 0 || (size_t)n >= sizeof(line)) continue;
+    if (len + (size_t)n + 1 > cap) {
+      size_t ncap = cap * 2;
+      char *no = realloc(out, ncap);
+      if (no == NULL) { free(out); libssh2_sftp_closedir(h); return NULL; }
+      out = no;
+      cap = ncap;
+    }
+    memcpy(out + len, line, (size_t)n);
+    len += (size_t)n;
+    out[len] = '\0';
+  }
+  libssh2_sftp_closedir(h);
+  return out;
+}
+
+void photo_sftp_free(void *p) { free(p); }
+
+// Rename remote src -> dst (overwrite if dst exists). 0 ok / 1 fail.
+int photo_sftp_rename(PhotoSftp *s, const char *src, const char *dst) {
+  if (s == NULL || s->sftp == NULL || src == NULL || dst == NULL) return 1;
+  int rc = libssh2_sftp_rename_ex(s->sftp, src, (unsigned int)strlen(src),
+                                  dst, (unsigned int)strlen(dst),
+                                  LIBSSH2_SFTP_RENAME_OVERWRITE |
+                                  LIBSSH2_SFTP_RENAME_ATOMIC |
+                                  LIBSSH2_SFTP_RENAME_NATIVE);
+  if (rc != 0) rc = libssh2_sftp_rename(s->sftp, src, dst);
+  return rc == 0 ? 0 : 1;
+}
+
+// Remove a remote file (best effort). 0 ok / 1 fail.
+int photo_sftp_unlink(PhotoSftp *s, const char *remote_path) {
+  if (s == NULL || s->sftp == NULL || remote_path == NULL) return 1;
+  return libssh2_sftp_unlink(s->sftp, remote_path) == 0 ? 0 : 1;
+}
+
 // Stream-upload memory to remote_path via reader callback. 0 success, 1 failure.
 int photo_sftp_put(PhotoSftp *s, const char *remote_path, PhotoReader reader, void *ctx) {
   if (s == NULL || s->sftp == NULL || reader == NULL) return 1;
   LIBSSH2_SFTP_HANDLE *h = libssh2_sftp_open(s->sftp, remote_path,
-                                             LIBSSH2_FXF_CREAT | LIBSSH2_FXF_WRITE,
+                                             LIBSSH2_FXF_CREAT | LIBSSH2_FXF_WRITE | LIBSSH2_FXF_TRUNC,
                                              LIBSSH2_SFTP_S_IRUSR | LIBSSH2_SFTP_S_IWUSR |
                                              LIBSSH2_SFTP_S_IRGRP | LIBSSH2_SFTP_S_IROTH);
   if (h == NULL) {
@@ -178,7 +232,8 @@ int photo_sftp_put(PhotoSftp *s, const char *remote_path, PhotoReader reader, vo
     }
     if (rc) break;
   }
-  libssh2_sftp_close(h);
+  int crc = libssh2_sftp_close(h);
+  if (crc != 0) rc = 1;
   return rc;
 }
 
@@ -195,7 +250,7 @@ int photo_sftp_put(PhotoSftp *s, const char *remote_path, PhotoReader reader, vo
 void *photo_sftp_put_begin(PhotoSftp *s, const char *remote_path) {
   if (s == NULL || s->sftp == NULL || remote_path == NULL) return NULL;
   LIBSSH2_SFTP_HANDLE *h = libssh2_sftp_open(s->sftp, remote_path,
-                                             LIBSSH2_FXF_CREAT | LIBSSH2_FXF_WRITE,
+                                             LIBSSH2_FXF_CREAT | LIBSSH2_FXF_WRITE | LIBSSH2_FXF_TRUNC,
                                              LIBSSH2_SFTP_S_IRUSR | LIBSSH2_SFTP_S_IWUSR |
                                              LIBSSH2_SFTP_S_IRGRP | LIBSSH2_SFTP_S_IROTH);
   if (h == NULL) return NULL;
@@ -216,9 +271,10 @@ int photo_sftp_put_chunk(void *handle, const unsigned char *data, size_t count) 
   return 0;
 }
 
-void photo_sftp_put_end(void *handle) {
+int photo_sftp_put_end(void *handle) {
   LIBSSH2_SFTP_HANDLE *h = (LIBSSH2_SFTP_HANDLE *)handle;
-  if (h != NULL) { libssh2_sftp_close(h); }
+  if (h == NULL) return 1;
+  return libssh2_sftp_close(h) == 0 ? 0 : 1;
 }
 
 // Ensure a remote directory exists (idempotent). 0 on success, 1 on failure.

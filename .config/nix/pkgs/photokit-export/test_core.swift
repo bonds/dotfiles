@@ -72,6 +72,11 @@ checkEq("uti gif", extForUTI("com.compuserve.gif"), "gif")
 checkEq("uti tiff", extForUTI("public.tiff"), "tiff")
 checkEq("uti mov", extForUTI("com.apple.quicktime-movie"), "mov")
 checkEq("uti mp4", extForUTI("public.mpeg-4-video"), "mp4")
+checkEq("uti mpeg4 container -> mp4", extForUTI("public.mpeg-4"), "mp4")
+checkEq("legacy mpeg4 container -> mov", legacyExtForUTI("public.mpeg-4"), "mov")
+checkEq("legacy mov unchanged", legacyExtForUTI("com.apple.quicktime-movie"), "mov")
+checkEq("uti m4v", extForUTI("com.apple.m4v-video"), "m4v")
+checkEq("uti avi", extForUTI("public.avi"), "avi")
 checkEq("uti dng", extForUTI("com.adobe.raw-image"), "dng")
 checkEq("uti unknown -> jpg", extForUTI("com.example.weird"), "jpg")
 checkEq("uti nil -> jpg", extForUTI(nil), "jpg")
@@ -118,6 +123,71 @@ checkEq("base multi-dot", safeBaseName("IMG.2024.JPG") ?? "", "IMG.2024")
 checkEq("base nil", safeBaseName(nil) ?? "", "")
 checkEq("base empty", safeBaseName("") ?? "", "")
 checkEq("base leading dot", safeBaseName(".hidden") ?? "", ".hidden")
+
+// ================= resource naming / variants =================
+checkEq("filenameExt upper", filenameExtension("IMG_1234.MOV") ?? "", "mov")
+checkEq("filenameExt jpeg", filenameExtension("a.b.JPEG") ?? "", "jpeg")
+check("filenameExt none", filenameExtension("noext") == nil)
+checkEq("resBase same as primary", resourceBaseName(primaryBase: "IMG_2717", originalFilename: "IMG_2717.MOV"), "IMG_2717")
+checkEq("resBase prefix (aae)", resourceBaseName(primaryBase: "IMG_1483", originalFilename: "IMG_1483O.aae"), "IMG_1483O")
+checkEq("resBase generic FullSizeRender", resourceBaseName(primaryBase: "IMG_0637", originalFilename: "FullSizeRender.jpeg"), "IMG_0637_FullSizeRender")
+checkEq("resBase Adjustments.plist", resourceBaseName(primaryBase: "IMG_0637", originalFilename: "Adjustments.plist"), "IMG_0637_Adjustments")
+checkEq("resBase empty primary", resourceBaseName(primaryBase: "", originalFilename: "FullSizeRender.heic"), "FullSizeRender")
+checkEq("variant 1", variantName("IMG_1234.heic", 1), "IMG_1234 (1).heic")
+checkEq("variant 12", variantName("IMG_1234.mov", 12), "IMG_1234 (12).mov")
+checkEq("variant no ext", variantName("README", 2), "README (2)")
+
+// ================= remote listing / planning =================
+let listingRaw = "IMG_0001.HEIC\t1234\nIMG_0002.heic\t999\nFullSizeRender (1).jpeg\t50\n"
+let listing = parseDirListing(listingRaw)
+checkCount("listing entries", listing.count, 3)
+check("listing lowercased key", listing["img_0001.heic"]?.size == 1234)
+check("listing keeps real name", listing["img_0001.heic"]?.name == "IMG_0001.HEIC")
+checkCount("listing empty", parseDirListing("").count, 0)
+checkCount("listing skips junk", parseDirListing("badline\n").count, 0)
+
+// absent -> upload under plain name
+let p1 = planRemoteName(want: "IMG_0003.heic", legacy: nil, expectedSize: 100, listing: listing)
+check("plan absent upload plain", p1.completeName == nil && p1.uploadName == "IMG_0003.heic")
+// present with matching size (case-insensitive) -> complete, real remote name
+let p2 = planRemoteName(want: "IMG_0001.heic", legacy: nil, expectedSize: 1234, listing: listing)
+check("plan match complete", p2.completeName == "IMG_0001.HEIC" && p2.completeSize == 1234 && p2.uploadName == nil)
+// present with wrong size (truncated upload) -> never overwrite, upload to " (1)"
+let p3 = planRemoteName(want: "IMG_0002.heic", legacy: nil, expectedSize: 5000, listing: listing)
+check("plan truncated -> variant", p3.completeName == nil && p3.uploadName == "IMG_0002 (1).heic")
+// existing variant with matching size -> complete
+let l2 = parseDirListing("IMG_0002.heic\t999\nIMG_0002 (1).heic\t5000\n")
+let p4 = planRemoteName(want: "IMG_0002.heic", legacy: nil, expectedSize: 5000, listing: l2)
+check("plan variant match", p4.completeName == "IMG_0002 (1).heic" && p4.uploadName == nil)
+// next free variant when (1) exists with wrong size
+let l3 = parseDirListing("IMG_0002.heic\t999\nIMG_0002 (1).heic\t888\n")
+let p5 = planRemoteName(want: "IMG_0002.heic", legacy: nil, expectedSize: 5000, listing: l3)
+check("plan next free variant", p5.completeName == nil && p5.uploadName == "IMG_0002 (2).heic")
+// legacy name (old mpeg-4 -> .mov) matches -> complete under legacy name
+let l4 = parseDirListing("clip.mov\t777\n")
+let p6 = planRemoteName(want: "clip.mp4", legacy: "clip.mov", expectedSize: 777, listing: l4)
+check("plan legacy match", p6.completeName == "clip.mov" && p6.uploadName == nil)
+// unknown expected size: any existing file counts as complete
+let p7 = planRemoteName(want: "IMG_0001.heic", legacy: nil, expectedSize: 0, listing: listing)
+check("plan unknown size complete", p7.completeName == "IMG_0001.HEIC" && p7.uploadName == nil)
+// generic FullSizeRender collision: upload to next free
+let l5 = parseDirListing("FullSizeRender (1).jpeg\t50\n")
+let p8 = planRemoteName(want: "FullSizeRender.jpeg", legacy: nil, expectedSize: 70, listing: l5)
+check("plan generic collision", p8.completeName == nil && p8.uploadName == "FullSizeRender.jpeg")
+let l6 = parseDirListing("FullSizeRender.jpeg\t50\n")
+let p9 = planRemoteName(want: "FullSizeRender.jpeg", legacy: nil, expectedSize: 70, listing: l6)
+check("plan generic collision variant", p9.completeName == nil && p9.uploadName == "FullSizeRender (1).jpeg")
+
+// ================= manifest v2 =================
+let mv2 = "uuid1/L0/001\t123\t2026/05/IMG_1.heic\nuuid2/L0/001#9:IMG_2.MOV\t456\t2026/05/IMG_2.MOV\nlegacyuuid/L0/001\n"
+let recs = parseManifestRecords(mv2)
+checkCount("manifest v2 entries (legacy ignored)", recs.count, 2)
+check("manifest v2 primary", recs["uuid1/L0/001"] == ManifestRecord(size: 123, path: "2026/05/IMG_1.heic"))
+check("manifest v2 resource key", recs["uuid2/L0/001#9:IMG_2.MOV"]?.size == 456)
+checkCount("manifest v2 empty", parseManifestRecords("").count, 0)
+checkCount("manifest v2 nil", parseManifestRecords(nil).count, 0)
+checkEq("manifest line", manifestRecordLine("k", 9, "2026/05/a.jpg"), "k\t9\t2026/05/a.jpg\n")
+checkEq("manifest key sanitized", sanitizeManifestKey("a\tb\nc"), "a_b_c")
 
 // ================= summary =================
 print("")
