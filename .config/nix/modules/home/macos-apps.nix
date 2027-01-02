@@ -29,11 +29,10 @@ in {
     # Signed .app wrapper for the Syncthing launchd agent (TCC/Login Items
     # identity). Also copied into Applications by Nix Apps.app.
     syncthing-app
-    # Launcher apps for the other user launchd agents (Mem, Photos Backup,
-    # Prune Generations, Hermes, VU Client/Server): proper Login Items names
+    # Launcher apps for the other user launchd agents (Mem, Prune
+    # Generations, Hermes, VU Client/Server): proper Login Items names
     # and icons. Not user-launched themselves.
     mem-app
-    photos-backup-app
     prune-generations-app
     hermes-backend-app
     vuclient-app

@@ -50,11 +50,6 @@ in [
       bundleId = "org.ggr.mem";
       icon = icons + "/mem-icon.icns";
     };
-    photos-backup-app = mk {
-      name = "Photos Backup";
-      bundleId = "org.ggr.photos-backup";
-      icon = icons + "/photos-backup-icon.icns";
-    };
     prune-generations-app = mk {
       name = "Nix Prune Generations";
       bundleId = "org.ggr.prune-generations";

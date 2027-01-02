@@ -69,22 +69,5 @@ in {
         StandardErrorPath = "${userHome}/Library/Logs/prune-generations.err.log";
       };
     };
-    photos-backup = {
-      serviceConfig = {
-        Label = "org.nixos.photos";
-        ProgramArguments = [
-          "${userHome}/Applications/Home Manager Apps/Photos Backup.app/Contents/MacOS/Photos Backup"
-          "${userHome}/bin/photos-backup"
-        ];
-        StartCalendarInterval = [
-          {
-            Hour = 2;
-            Minute = 0;
-          }
-        ];
-        StandardOutPath = "${userHome}/Library/Logs/photos-backup.out.log";
-        StandardErrorPath = "${userHome}/Library/Logs/photos-backup.err.log";
-      };
-    };
   };
 }

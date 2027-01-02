@@ -63,10 +63,6 @@
       exec = "Mem";
       icon = ./overlays/icons/mem-icon.icns;
     };
-    "Photos Backup.app" = {
-      exec = "Photos Backup";
-      icon = ./overlays/icons/photos-backup-icon.icns;
-    };
     "Nix Prune Generations.app" = {
       exec = "Nix Prune Generations";
       icon = ./overlays/icons/prune-icon.icns;
@@ -394,7 +390,7 @@ in {
     # nix-darwin does not delete LaunchAgents removed from the config; drop the
     # old mem-nightly/mem-recheck plists now that they share one mem agent.
     scott_uid=$(id -u -- scott)
-    for stale in org.nixos.mem-nightly org.nixos.mem-recheck org.nixos.hermes-backend org.nixos.photos-backup org.nixos.prune-generations org.nixos.vuclient org.nixos.vuserver org.nixos.nix-apps-sync; do
+    for stale in org.nixos.mem-nightly org.nixos.mem-recheck org.nixos.hermes-backend org.nixos.photos org.nixos.photos-backup org.nixos.prune-generations org.nixos.vuclient org.nixos.vuserver org.nixos.nix-apps-sync; do
       if [ -f "${userHome}/Library/LaunchAgents/$stale.plist" ]; then
         launchctl asuser "$scott_uid" sudo --user=scott -- \
           launchctl unload "${userHome}/Library/LaunchAgents/$stale.plist" 2>/dev/null || true
