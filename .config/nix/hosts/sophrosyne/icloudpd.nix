@@ -6,7 +6,7 @@
   icloudpd = pkgs.callPackage ../../pkgs/icloudpd {};
 
   appleId = "scott@ggr.com";
-  destDir = "/dragon/media/photos/icloudpd";
+  destDir = "/dragon/media/photos";
   sharedDir = "${destDir}/shared";
   sharedLibrary = "SharedSync-67F0AD92-B33E-4C3D-8C6F-F2AB3FF75BA1";
   stateDir = "/var/lib/icloudpd";
@@ -121,10 +121,16 @@ in {
       User = "icloudpd";
       Group = "users";
       WorkingDirectory = stateDir;
+      # destDir stays owned by photo-backup (the samba share user) but is
+      # group-writable with setgid, so icloudpd can create year/month dirs
+      # there and photo-backup can still write through the [photos] share.
+      # New files/dirs are group-writable for the same reason.
       ExecStartPre = [
-        "+${pkgs.coreutils}/bin/install -d -o icloudpd -g users -m 0755 ${destDir} ${sharedDir}"
+        "+${pkgs.coreutils}/bin/install -d -o photo-backup -g users -m 2775 ${destDir}"
+        "+${pkgs.coreutils}/bin/install -d -o icloudpd -g users -m 0755 ${sharedDir}"
       ];
       ExecStart = syncScript;
+      UMask = "0002";
       # Initial sync of the whole library can take days; never cut it off.
       TimeoutStartSec = "infinity";
       NoNewPrivileges = true;

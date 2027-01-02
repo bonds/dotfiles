@@ -38,7 +38,7 @@ in {
     # apart (nix-config-review.md F7).
     thresholdHours = 336; # 14 days
     monitorScript = pkgs.writeShellScript "photo-backup-monitor" ''
-      PHOTO_DIR="/dragon/media/photos/icloudpd"
+      PHOTO_DIR="/dragon/media/photos"
       THRESHOLD_HOURS=${toString thresholdHours}
       LOG_FILE="/var/log/photo-backup-monitor.log"
 
@@ -84,7 +84,7 @@ in {
         journalctl -u icloudpd -n 100
 
       Or check manually:
-        ls -lt /dragon/media/photos/icloudpd/ | head -5
+        ls -lt /dragon/media/photos/ | head -5
       EOM
         exit 1
       fi
