@@ -11,21 +11,46 @@
   sharedLibrary = "SharedSync-67F0AD92-B33E-4C3D-8C6F-F2AB3FF75BA1";
   stateDir = "/var/lib/icloudpd";
   cookieDir = "${stateDir}/cookies";
+  # Change-feed tokens and known burst-frame record names for the BurstFrames
+  # album. Group-writable so a seed file can be dropped in before the first
+  # run; the service replaces it atomically on each run.
+  burstStateDir = "/var/lib/icloudpd-burst";
 
   # One run walks the personal library and the shared library (each in its own
   # directory), and for each the Hidden album (the whole collection excludes
-  # hidden assets) and the Bursts album (burst frames are only exposed through
-  # that smart album). --file-match-policy name-id7 gives every asset a stable,
-  # unique suffix, so the three passes per library can share a destination
-  # without name collisions and re-runs skip files already there.
+  # hidden assets), the Bursts smart album (picked/key burst frames) and the
+  # patched BurstFrames album (all burst frames via the CloudKit change feed,
+  # because iCloud's index leaves out unpicked frames). --file-match-policy
+  # name-id7 gives every asset a stable, unique suffix, so the passes per
+  # library can share a destination without name collisions and re-runs skip
+  # files already there.
   # --ignore-indexing-state: iCloud reports these libraries as RUNNING on every
   # check; without it each run stops after 15 retries without downloading.
   authScript = pkgs.writeShellScriptBin "icloudpd-auth" ''
     exec ${lib.getExe icloudpd} --auth-only --username "${appleId}" --cookie-directory "${cookieDir}" --password-provider console --mfa-provider console "$@"
   '';
 
+  # One-time seed for the BurstFrames album state: the record names of every
+  # existing burst frame, taken from the Mac's Photos database, are staged in
+  # /dragon/uploads before the first run. The album replaces this file (adding
+  # a sync token and any later changes) on its first pass, so the seed is
+  # skipped afterwards.
+  seedScript = pkgs.writeShellScript "icloudpd-seed-burst-state" ''
+    set -eu
+    ${pkgs.coreutils}/bin/install -d -o icloudpd -g users -m 0770 "${burstStateDir}"
+    for zone in PrimarySync "${sharedLibrary}"; do
+      src="/dragon/uploads/burst-seed-$zone.json"
+      dst="${burstStateDir}/burst-feed-$zone.json"
+      if [ -f "$src" ] && [ ! -f "$dst" ]; then
+        ${pkgs.coreutils}/bin/install -m 0644 -o icloudpd -g users "$src" "$dst"
+      fi
+    done
+  '';
+
   syncScript = pkgs.writeShellScript "icloudpd-sync" ''
     set -u
+    export ICLOUDPD_BURST_FRAMES=1
+    export ICLOUDPD_BURST_STATE_DIR="${burstStateDir}"
     ICLOUDPD="${lib.getExe icloudpd}"
     DEST="${destDir}"
     SHARED="${sharedDir}"
@@ -57,10 +82,12 @@
     run_pass "$DEST"
     run_pass "$DEST" --album Hidden
     run_pass "$DEST" --album Bursts
+    run_pass "$DEST" --album BurstFrames
 
     run_pass "$SHARED" --library "$SHARED_LIBRARY"
     run_pass "$SHARED" --library "$SHARED_LIBRARY" --album Hidden
     run_pass "$SHARED" --library "$SHARED_LIBRARY" --album Bursts
+    run_pass "$SHARED" --library "$SHARED_LIBRARY" --album BurstFrames
 
     exit "$rc"
   '';
@@ -79,6 +106,7 @@ in {
   systemd.tmpfiles.rules = [
     "d ${stateDir} 0700 icloudpd users - -"
     "d ${cookieDir} 0700 icloudpd users - -"
+    "d ${burstStateDir} 0770 icloudpd users - -"
   ];
 
   environment.systemPackages = [icloudpd authScript];
@@ -111,7 +139,10 @@ in {
       User = "icloudpd";
       Group = "users";
       WorkingDirectory = stateDir;
-      ExecStartPre = "+${pkgs.coreutils}/bin/install -d -o icloudpd -g users -m 0755 ${destDir} ${sharedDir}";
+      ExecStartPre = [
+        "+${pkgs.coreutils}/bin/install -d -o icloudpd -g users -m 0755 ${destDir} ${sharedDir}"
+        "+${seedScript}"
+      ];
       ExecStart = syncScript;
       # Initial sync of the whole library can take days; never cut it off.
       TimeoutStartSec = "infinity";
@@ -121,7 +152,7 @@ in {
       PrivateTmp = true;
       PrivateDevices = true;
       RestrictNamespaces = true;
-      ReadWritePaths = [destDir stateDir];
+      ReadWritePaths = [destDir stateDir burstStateDir];
       SyslogIdentifier = "icloudpd";
     };
   };

@@ -1,0 +1,252 @@
+diff -ruN a/src/pyicloud_ipd/services/burst_frames.py b/src/pyicloud_ipd/services/burst_frames.py
+--- a/src/pyicloud_ipd/services/burst_frames.py	1969-12-31 16:00:00
++++ b/src/pyicloud_ipd/services/burst_frames.py	2027-01-01 17:10:59
+@@ -0,0 +1,223 @@
++"""PhotoLibrary album listing unpicked burst frames via the CloudKit change feed."""
++from __future__ import annotations
++
++import json
++import logging
++import os
++from typing import Any, Dict, Generator, List, Tuple
++from urllib.parse import urlencode
++
++from pyicloud_ipd.services.photos import PhotoAlbum, PhotoAsset
++
++logger = logging.getLogger(__name__)
++
++LOOKUP_BATCH = 100
++PAGE_LIMIT = 200
++
++
++class BurstFramesAlbum(PhotoAlbum):
++    def __init__(self, params, session, service_endpoint, zone_id):
++        super().__init__(
++            params,
++            session,
++            service_endpoint,
++            "BurstFrames",
++            "CPLAssetAndMasterByAssetDateWithoutHiddenOrDeleted",
++            "CPLAssetByAssetDateWithoutHiddenOrDeleted",
++            zone_id=zone_id,
++        )
++        self._cached: List[PhotoAsset] | None = None
++
++    def _state_path(self) -> str:
++        zone = self._zone_id.get("zoneName", "PrimarySync")
++        base = os.environ.get("ICLOUDPD_BURST_STATE_DIR") or os.path.join(
++            os.path.expanduser("~"), ".cache", "icloudpd"
++        )
++        os.makedirs(base, exist_ok=True)
++        return os.path.join(base, f"burst-feed-{zone}.json")
++
++    def _desired_keys(self) -> List[str]:
++        return self._list_query_gen(0, self.list_type)["desiredKeys"]
++
++    def _post(self, path: str, body: Dict[str, Any]) -> Dict[str, Any]:
++        url = f"{self.service_endpoint}/{path}?{urlencode(self.params)}"
++        response = self.session.post(
++            url, data=json.dumps(body), headers={"Content-type": "text/plain"}
++        )
++        return response.json()
++
++    def _feed(self, token: str | None, desired_keys: List[str]):
++        zone_entry: Dict[str, Any] = {
++            "zoneID": self._zone_id,
++            "resultsLimit": PAGE_LIMIT,
++            "desiredKeys": desired_keys,
++        }
++        if token:
++            zone_entry["syncToken"] = token
++        data = self._post("changes/zone", {"zones": [zone_entry]})
++        zones = data.get("zones") or []
++        if not zones:
++            raise RuntimeError("iCloud returned no changes/zone result")
++        zone = zones[0]
++        code = zone.get("serverErrorCode")
++        if code == "BAD_REQUEST":
++            return None
++        if code:
++            raise RuntimeError(
++                f"iCloud changes/zone failed for {self._zone_id.get('zoneName')}: "
++                f"{code}: {zone.get('reason', '')}"
++            )
++        return zone
++
++    def _scan(self, token: str | None, assets: Dict[str, str]) -> Tuple[str | None, bool]:
++        """Scan feed from token (None = full). Returns (new_token, rejected)."""
++        while True:
++            zone = self._feed(token, self._desired_keys())
++            if zone is None:
++                return None, True
++            for rec in zone.get("records", []):
++                name = rec.get("recordName")
++                if not name:
++                    continue
++                if rec.get("deleted"):
++                    assets.pop(name, None)
++                    continue
++                if rec.get("recordType") != "CPLAsset":
++                    continue
++                fields = rec.get("fields", {})
++                deleted = bool(fields.get("isDeleted", {}).get("value")) or bool(
++                    fields.get("isExpunged", {}).get("value")
++                )
++                burst = fields.get("burstId", {}).get("value")
++                remapped = "remappedRef" in fields
++                if deleted or not burst or remapped:
++                    assets.pop(name, None)
++                    continue
++                master_name = (
++                    fields.get("masterRef", {}).get("value", {}).get("recordName")
++                )
++                if master_name:
++                    assets[name] = master_name
++            token = zone.get("syncToken")
++            if not zone.get("moreComing"):
++                return token, False
++
++    def _load_state(self) -> Tuple[str | None, Dict[str, str]]:
++        path = self._state_path()
++        try:
++            with open(path) as fh:
++                data = json.load(fh)
++            return data.get("token"), dict(data.get("assets", {}))
++        except (OSError, ValueError):
++            return None, {}
++
++    def _save_state(self, token: str | None, assets: Dict[str, str]) -> None:
++        path = self._state_path()
++        tmp = path + ".tmp"
++        with open(tmp, "w") as fh:
++            json.dump({"token": token, "assets": assets}, fh)
++        os.replace(tmp, path)
++
++    def _lookup(self, assets: Dict[str, str]) -> List[PhotoAsset]:
++        desired_keys = self._desired_keys()
++        names: List[str] = []
++        seen = set()
++        for asset_name, master_name in assets.items():
++            if asset_name not in seen:
++                seen.add(asset_name)
++                names.append(asset_name)
++            if master_name not in seen:
++                seen.add(master_name)
++                names.append(master_name)
++        records: Dict[str, Dict[str, Any]] = {}
++        for i in range(0, len(names), LOOKUP_BATCH):
++            batch = names[i : i + LOOKUP_BATCH]
++            data = self._post(
++                "records/lookup",
++                {
++                    "records": [{"recordName": n} for n in batch],
++                    "zoneID": self._zone_id,
++                    "desiredKeys": desired_keys,
++                },
++            )
++            for rec in data.get("records", []):
++                if rec.get("serverErrorCode") or rec.get("deleted"):
++                    continue
++                name = rec.get("recordName")
++                if name:
++                    records[name] = rec
++        out: List[PhotoAsset] = []
++        for asset_name, master_name in assets.items():
++            asset_rec = records.get(asset_name)
++            master_rec = records.get(master_name)
++            if asset_rec is None or master_rec is None:
++                logger.warning(
++                    "BurstFrames: missing record for %s (asset=%s master=%s)",
++                    asset_name,
++                    asset_rec is not None,
++                    master_rec is not None,
++                )
++                continue
++            if asset_rec.get("recordType") != "CPLAsset" or master_rec.get("recordType") != "CPLMaster":
++                continue
++            fields = asset_rec.get("fields", {})
++            if fields.get("isDeleted", {}).get("value") or fields.get("isExpunged", {}).get("value"):
++                continue
++            out.append(PhotoAsset(master_rec, asset_rec))
++        return out
++
++    def _current_token(self) -> str | None:
++        body = {
++            "query": {
++                "filterBy": [
++                    {
++                        "fieldName": "startRank",
++                        "fieldValue": {"type": "INT64", "value": 0},
++                        "comparator": "EQUALS",
++                    },
++                    {
++                        "fieldName": "direction",
++                        "fieldValue": {"type": "STRING", "value": "ASCENDING"},
++                        "comparator": "EQUALS",
++                    },
++                ],
++                "recordType": "CPLAssetAndMasterByAssetDateWithoutHiddenOrDeleted",
++            },
++            "resultsLimit": 2,
++            "zoneID": self._zone_id,
++        }
++        data = self._post("records/query", body)
++        return data.get("syncToken")
++
++    def _load(self) -> List[PhotoAsset]:
++        if self._cached is not None:
++            return self._cached
++        token, assets = self._load_state()
++        if token:
++            token, rejected = self._scan(token, assets)
++            if rejected:
++                token = None
++        elif assets:
++            # Seeded map (e.g. migrated from the local Photos database): start
++            # incremental changes from the current zone position.
++            token = self._current_token()
++        if not token:
++            assets = {}
++            token, rejected = self._scan(None, assets)
++            if rejected:
++                raise RuntimeError("iCloud rejected full changes/zone enumeration")
++        self._save_state(token, assets)
++        self._cached = self._lookup(assets)
++        logger.info(
++            "BurstFrames: %d assets known in %s",
++            len(self._cached),
++            self._zone_id.get("zoneName"),
++        )
++        return self._cached
++
++    def __len__(self) -> int:
++        return len(self._load())
++
++    @property
++    def photos(self) -> Generator[PhotoAsset, Any, None]:
++        return (asset for asset in self._load())
+diff -ruN a/src/pyicloud_ipd/services/photos.py b/src/pyicloud_ipd/services/photos.py
+--- a/src/pyicloud_ipd/services/photos.py	2027-01-01 17:10:59
++++ b/src/pyicloud_ipd/services/photos.py	2027-01-01 17:10:59
+@@ -2,6 +2,7 @@
+ import copy
+ import json
+ import logging
++import os
+ import re
+ import time
+ import typing
+@@ -497,6 +498,13 @@
+                 zone_id=self.zone_id,
+             )
+             albums[album_path] = album
++
++        if os.environ.get("ICLOUDPD_BURST_FRAMES") == "1":
++            from pyicloud_ipd.services.burst_frames import BurstFramesAlbum
++
++            albums["BurstFrames"] = BurstFramesAlbum(
++                self.params, self.session, self.service_endpoint, self.zone_id
++            )
+ 
+         return albums
+ 

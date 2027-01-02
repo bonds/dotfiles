@@ -21,6 +21,12 @@ python314Packages.buildPythonApplication (finalAttrs: {
     hash = "sha256-gTmL/IDqrcdjbw2I0MgJD7rLKAAKb8tDohXKEUyqhnU=";
   };
 
+  # Adds an opt-in `BurstFrames` album (ICLOUDPD_BURST_FRAMES=1) that lists
+  # every frame of every burst stack through the CloudKit change feed.
+  # iCloud's index-backed listing leaves out unpicked burst frames
+  # (ZVISIBILITYSTATE=2), so the normal library/Hidden/Bursts passes miss them.
+  patches = [./burst-frames.patch];
+
   pythonRelaxDeps = true;
 
   dependencies = with python314Packages; [
