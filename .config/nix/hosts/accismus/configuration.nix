@@ -135,18 +135,6 @@ in {
     mkdir -p "${userHome}/.config/reel-summarize"
     ln -sf /run/agenix/osaurus-api-key "${userHome}/.config/reel-summarize/osaurus-api-key"
 
-    KEYFILE="${userHome}/.ssh/id_photo_rsync"
-    if [ ! -f "$KEYFILE" ]; then
-      echo "photo-rsync: generating key" >&2
-      /usr/bin/ssh-keygen -t ed25519 -f "$KEYFILE" -N "" -C "photo-rsync@accismus"
-      chown scott:staff "$KEYFILE" "$KEYFILE.pub" 2>/dev/null || true
-    fi
-    mkdir -p "${userHome}/Documents/.config"
-    # A process without TCC Documents access (e.g. an agent-run `nr`) cannot
-    # replace this root-owned file; don't let that abort the whole activation.
-    cp -f "$KEYFILE".pub "${userHome}/Documents/.config/photo-rsync-key.pub" 2>/dev/null \
-      || echo "WARNING: could not update photo-rsync-key.pub (no Documents access?)" >&2
-
     sudo -u scott defaults write com.daisydiskapp.DaisyDiskStandAlone SUEnableAutomaticChecks -bool false 2>/dev/null || true
     sudo -u scott defaults write com.daisydiskapp.DaisyDiskStandAlone SUAutomaticallyUpdate -bool false 2>/dev/null || true
 

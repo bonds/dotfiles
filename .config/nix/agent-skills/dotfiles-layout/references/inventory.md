@@ -96,8 +96,6 @@ outside `bin/tests/` and `bin/lib/` must appear here; `bin/docs-check` enforces 
 - `bin/metanoia-proxy` — wake-on-LAN helper for metanoia (wakes it locally or through `home.ggr.com`)
 - `bin/neocode-release` — build and release a versioned NeoCode DMG and update its flake pin
 - `bin/opencode-cache-report` — read-only prompt-cache report for OpenCode sessions
-- `bin/photo-export-grant-check` — check that the installed `photo-export.app` still matches its Photos (TCC) grant
-- `bin/photos-backup-test` — restart the `photos-backup` launchd agent and print its log
 - `bin/runidris` — run/cache an Idris program by source hash (shebang-friendly)
 - `bin/sort_photos` — move `.mp4`/`.jpg` files into `YYYY/MM/DD` from media metadata (`--dry-run` prints moves)
 - `bin/swival` — PATH wrapper that supplies swival's DeepInfra key from agenix via `OPENAI_API_KEY`

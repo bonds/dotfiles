@@ -8,6 +8,6 @@
   # /Applications/Nix Apps and re-registers them with LaunchServices on every
   # activation, which left STALE store-path registrations (rejected bundles)
   # that made `open -a Orca`/Spotlight resolve to a "damaged" build even after
-  # the derivation was fixed (see photo-export.nix for the same note).
+  # the derivation was fixed.
   home.packages = [pkgs.orca-ade];
 }

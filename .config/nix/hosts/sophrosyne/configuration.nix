@@ -47,25 +47,15 @@ in {
     packages = with pkgs; [];
   };
 
-  # Service account for photo backup. Owns /dragon/media/photos (created
-  # imperatively for the samba 'photos' share; uid 973 must stay stable).
-  # The photo-rsync key (~/.ssh/id_photo_rsync.pub on accismus) is deployed to
-  # ~/.ssh/authorized_keys via activationScript (security.nix), restricted with
-  # command=<photo-backup-sftp stamp wrapper> (it stamps the login time for
-  # photo-backup-login-monitor, then exec's sftp-server -d /dragon/media/photos)
-  # so it can only write photos.
-  # Kept nologin: SSH key auth still works (forced command overrides shell);
-  # samba photos share uses 'valid users = photo-backup'.
+  # Service account that owns /dragon/media/photos (uid 973 must stay stable)
+  # and is the samba 'photos' share user. iCloud Photos backups now run as the
+  # separate icloudpd user (./icloudpd.nix).
   users.users.photo-backup = {
     uid = 973;
     isSystemUser = true; # like the current imperative user (no login)
     group = "users"; # server reality: photo-backup is gid 100 (users)
     home = "/home/photo-backup";
-    description = "Photo backup service account (owns /dragon/media/photos)";
-    # shell must NOT be nologin: its "This account is currently not available."
-    # banner is printed to stdout and corrupts the SFTP protocol handshake. A
-    # plain /bin/sh emits nothing; the key's restrict,command= confines this
-    # account to sftp /dragon/media/photos (no password, no interactive login).
+    description = "Photo share account (owns /dragon/media/photos)";
     shell = "/bin/sh";
     initialPassword = "";
   };

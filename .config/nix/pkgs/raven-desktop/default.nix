@@ -19,7 +19,7 @@ in
 
     # Compile the AppKit + WKWebView wrapper with Xcode's swiftc directly
     # (xcrun wraps the toolchain in sandbox-exec, which fails inside the nix
-    # sandbox — same reason as pkgs/photokit-export). -resource-dir is needed
+    # sandbox). -resource-dir is needed
     # so the stdlib is found without xcrun, and -sdk for the macOS SDK.
     # `${raven}` is substituted into the source so the app knows the exact
     # store path of the CLI it drives.

@@ -12,7 +12,7 @@ in
   # `nix flake update palimpsest` or `nr --update` after pushing there. Development still runs straight from the checkout with `make live`.
   #
   # Compiled module-by-module with Xcode's swiftc directly, the same pattern
-  # as pkgs/raven-desktop and pkgs/photokit-export (SwiftPM shells out to
+  # as pkgs/raven-desktop (SwiftPM shells out to
   # xcrun, which fails inside the build). The app icon is generated from the
   # repo's own PalIcon renderer, so it tracks the source mark automatically.
   mkDarwinPackage rec {

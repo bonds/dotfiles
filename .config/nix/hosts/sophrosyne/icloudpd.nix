@@ -12,8 +12,7 @@
   stateDir = "/var/lib/icloudpd";
   cookieDir = "${stateDir}/cookies";
   # Change-feed tokens and known burst-frame record names for the BurstFrames
-  # album. Group-writable so a seed file can be dropped in before the first
-  # run; the service replaces it atomically on each run.
+  # album. The service replaces the state file atomically on each run.
   burstStateDir = "/var/lib/icloudpd-burst";
 
   # One run walks the personal library and the shared library (each in its own
@@ -28,23 +27,6 @@
   # check; without it each run stops after 15 retries without downloading.
   authScript = pkgs.writeShellScriptBin "icloudpd-auth" ''
     exec ${lib.getExe icloudpd} --auth-only --username "${appleId}" --cookie-directory "${cookieDir}" --password-provider console --mfa-provider console "$@"
-  '';
-
-  # One-time seed for the BurstFrames album state: the record names of every
-  # existing burst frame, taken from the Mac's Photos database, are staged in
-  # /dragon/uploads before the first run. The album replaces this file (adding
-  # a sync token and any later changes) on its first pass, so the seed is
-  # skipped afterwards.
-  seedScript = pkgs.writeShellScript "icloudpd-seed-burst-state" ''
-    set -eu
-    ${pkgs.coreutils}/bin/install -d -o icloudpd -g users -m 0770 "${burstStateDir}"
-    for zone in PrimarySync "${sharedLibrary}"; do
-      src="/dragon/uploads/burst-seed-$zone.json"
-      dst="${burstStateDir}/burst-feed-$zone.json"
-      if [ -f "$src" ] && [ ! -f "$dst" ]; then
-        ${pkgs.coreutils}/bin/install -m 0644 -o icloudpd -g users "$src" "$dst"
-      fi
-    done
   '';
 
   syncScript = pkgs.writeShellScript "icloudpd-sync" ''
@@ -141,7 +123,6 @@ in {
       WorkingDirectory = stateDir;
       ExecStartPre = [
         "+${pkgs.coreutils}/bin/install -d -o icloudpd -g users -m 0755 ${destDir} ${sharedDir}"
-        "+${seedScript}"
       ];
       ExecStart = syncScript;
       # Initial sync of the whole library can take days; never cut it off.

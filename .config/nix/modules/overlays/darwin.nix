@@ -11,11 +11,8 @@ in [
     transcribe-cpp-python = final.callPackage ../../pkgs/transcribe-cpp-python {};
   })
   (final: _prev: {
-    photo-export = final.callPackage ../../pkgs/photokit-export {inherit (final) mkDarwinPackage;};
-  })
-  (final: _prev: {
     # Native .app wrapper around `raven web` (AppKit + WKWebView). Compiles
-    # Swift against the system SDK like photo-export; sees the raven CLI it
+    # Swift against the system SDK; sees the raven CLI it
     # drives as an attribute path baked into the source.
     raven-desktop = final.callPackage ../../pkgs/raven-desktop {
       inherit (final) mkDarwinPackage;

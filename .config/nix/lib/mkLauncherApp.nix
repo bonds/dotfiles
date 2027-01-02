@@ -28,7 +28,7 @@ mkDarwinPackage {
     mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 
     # Compile against the host Xcode toolchain/SDK, same pattern as
-    # pkgs/photokit-export and pkgs/raven-desktop (xcrun's sandbox-exec fails
+    # pkgs/raven-desktop (xcrun's sandbox-exec fails
     # inside the nix sandbox).
     TOOLCHAIN="/Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain"
     SDKROOT="/Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk"

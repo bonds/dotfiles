@@ -32,17 +32,4 @@
   - Runs on **sophrosyne** as `systemd.services.reel-summarize-mcp` (see `hosts/sophrosyne/configuration.nix`), as user `llamacpp` with `StateDirectory=reel-summarize-mcp`. Binds `0.0.0.0` — reached from accismus over **Tailscale** (firewall opens 8892 on `tailscale0` only, not LAN/public).
   - Models: text `qwen2.5-7b` @ `127.0.0.1:8080`, vision **Qwen3-VL-2B** @ `127.0.0.1:8081` via `llamacpp-vision-server` (KV cache `q8_0`). IG cookies from agenix: `REEL_SUMMARIZE_COOKIES=/run/agenix/reel-ig-cookies`.
   - Full spec + remaining steps in `reel-summarize-mcp/SPEC.md`.
-- `.config/nix/pkgs/photokit-export/` — **`photo-export` package + Swift CLI** (v0.2.5) — PhotoKit-native photo export, sole exporter for the nightly backup. Replaced osxphotos entirely (broken `--download-missing` AppleScript path since 2026-07-26; osxphotos overlay removed).
-  - **How it works**: Swift against the system SDK (Xcode-only; Photos.framework isn't in nixpkgs), bundled in `.app` with `NSPhotoLibraryUsageDescription`, ad-hoc signed `com.ggr.photo-export`. Exports ALL assets (local + iCloud-only) via `PHImageManager.requestImageDataAndOrientation` + writes a basic XMP sidecar (description + dates) — no AppleScript, no osxphotos.
-  - **Config is source of truth**: `~/Library/Application Support/photo-export/config.toml` (dest, limit, manifest) — `open --args` doesn't reliably forward args to LaunchServices-registered apps. Args (when they arrive) override config. Home-manager `programs.photo-export.enable` writes the config.
-  - **Safety guard**: refuses to export when dest is the SMB mount path but not actually mounted (prevents silent local writes — this dumped 139GB once). Logic in `photoexport_core.swift`, unit-tested.
-  - **Robustness:** SMB mount via NetFS, mount probe, atomic `.part`+rename writes, 3× retry, resumable manifest `~/.cache/photo-export-manifest.txt`, `yyyy/mm` dirs.
-  - **First-run / grant-time:** one-time "Allow" click for Photos access (see `FIRST-RUN.md`). Must launch via `open` (direct exec = denied). Binary byte change (Swift / nix rebuild) re-grants — click again.
-  - **Transport is SFTP** (primary; SMB/netFS is the legacy fallback):
-    `photo-export` streams each original in-memory over SSH/SFTP as
-    `photo-backup` (owner of `/dragon/media/photos`) using
-    `~/.ssh/id_photo_rsync` (deployed to `/home/photo-backup/.ssh/authorized_keys`
-    with `command=sftp-server -d /dragon/media/photos`). No local temp copies
-    (no SSD wear), works over LAN or tailnet. `~/bin/photos-backup` is the nightly
-    wrapper (launches the app; the SFTP transport needs no mount).
-  - **Tests:** pure logic in `photoexport_core.swift` (single source of truth) + 39 unit tests in `test_core.swift`; wired into `nix flake check` as `photo-export-test` (runs in sandbox via Xcode toolchain). Run manually: copy `test_core.swift` → `main.swift`, `swiftc photoexport_core.swift main.swift`. End-to-end smoke test planned but not implemented: `INTEGRATION_TEST_PLAN.md`.
+- `.config/nix/pkgs/icloudpd/` — **`icloudpd` 1.37.1** with `burst-frames.patch` (adds the opt-in `BurstFrames` album via the CloudKit change feed). Used by `hosts/sophrosyne/icloudpd.nix`; see the `machines-and-services` skill for the pipeline. (The old `pkgs/photokit-export` Swift exporter and its `photo-export` overlay/test were retired 2027-01 after `icloudpd` coverage was verified.)
