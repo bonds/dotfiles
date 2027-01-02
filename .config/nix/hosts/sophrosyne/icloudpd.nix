@@ -7,7 +7,6 @@
 
   appleId = "scott@ggr.com";
   destDir = "/dragon/media/photos";
-  sharedDir = "${destDir}/shared";
   sharedLibrary = "SharedSync-67F0AD92-B33E-4C3D-8C6F-F2AB3FF75BA1";
   stateDir = "/var/lib/icloudpd";
   cookieDir = "${stateDir}/cookies";
@@ -15,15 +14,15 @@
   # album. The service replaces the state file atomically on each run.
   burstStateDir = "/var/lib/icloudpd-burst";
 
-  # One run walks the personal library and the shared library (each in its own
-  # directory), and for each the Hidden album (the whole collection excludes
-  # hidden assets), the Bursts smart album (picked/key burst frames) and the
-  # patched BurstFrames album (all burst frames via the CloudKit change feed,
-  # because iCloud's index leaves out unpicked frames). --file-match-policy
-  # name-id7 gives every asset a stable, unique suffix, so the passes per
-  # library can share a destination without name collisions and re-runs skip
-  # files already there.
-  # --ignore-indexing-state: iCloud reports these libraries as RUNNING on every
+  # One run walks the shared library only: the whole collection (which
+  # excludes hidden assets), the Hidden album, the Bursts smart album
+  # (picked/key burst frames) and the patched BurstFrames album (all burst
+  # frames via the CloudKit change feed, because iCloud's index leaves out
+  # unpicked frames). --file-match-policy name-id7 gives every asset a stable,
+  # unique suffix, so the passes share a destination without name collisions
+  # and re-runs skip files already there. The personal library is not backed
+  # up.
+  # --ignore-indexing-state: iCloud reports this library as RUNNING on every
   # check; without it each run stops after 15 retries without downloading.
   authScript = pkgs.writeShellScriptBin "icloudpd-auth" ''
     exec ${lib.getExe icloudpd} --auth-only --username "${appleId}" --cookie-directory "${cookieDir}" --password-provider console --mfa-provider console "$@"
@@ -35,7 +34,6 @@
     export ICLOUDPD_BURST_STATE_DIR="${burstStateDir}"
     ICLOUDPD="${lib.getExe icloudpd}"
     DEST="${destDir}"
-    SHARED="${sharedDir}"
     SHARED_LIBRARY="${sharedLibrary}"
     COOKIES="${cookieDir}"
     COMMON=(
@@ -61,15 +59,10 @@
       "$ICLOUDPD" "''${COMMON[@]}" --directory "$dir" "$@" || rc=$?
     }
 
-    run_pass "$DEST"
-    run_pass "$DEST" --album Hidden
-    run_pass "$DEST" --album Bursts
-    run_pass "$DEST" --album BurstFrames
-
-    run_pass "$SHARED" --library "$SHARED_LIBRARY"
-    run_pass "$SHARED" --library "$SHARED_LIBRARY" --album Hidden
-    run_pass "$SHARED" --library "$SHARED_LIBRARY" --album Bursts
-    run_pass "$SHARED" --library "$SHARED_LIBRARY" --album BurstFrames
+    run_pass "$DEST" --library "$SHARED_LIBRARY"
+    run_pass "$DEST" --library "$SHARED_LIBRARY" --album Hidden
+    run_pass "$DEST" --library "$SHARED_LIBRARY" --album Bursts
+    run_pass "$DEST" --library "$SHARED_LIBRARY" --album BurstFrames
 
     exit "$rc"
   '';
@@ -113,7 +106,7 @@ in {
   ];
 
   systemd.services.icloudpd = {
-    description = "Download iCloud Photos originals to ${destDir}";
+    description = "Download shared iCloud Photos originals to ${destDir}";
     after = ["network-online.target"];
     wants = ["network-online.target"];
     serviceConfig = {
@@ -127,7 +120,6 @@ in {
       # New files/dirs are group-writable for the same reason.
       ExecStartPre = [
         "+${pkgs.coreutils}/bin/install -d -o photo-backup -g users -m 2775 ${destDir}"
-        "+${pkgs.coreutils}/bin/install -d -o icloudpd -g users -m 0755 ${sharedDir}"
       ];
       ExecStart = syncScript;
       UMask = "0002";
