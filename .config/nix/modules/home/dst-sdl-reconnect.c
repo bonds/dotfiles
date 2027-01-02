@@ -722,6 +722,7 @@ static void install_vibration_hook(void) {
     if (!mh || mh->magic != MH_MAGIC_64) return;
     static const uint8_t pat[] = {0x48, 0x81, 0xc7, 0x68, 0x09, 0x00, 0x00, 0xe9};
     uintptr_t stub = 0;
+    uintptr_t text_lo = 0, text_hi = 0;
     const struct load_command *cmd = (const struct load_command *)((const uint8_t *)mh + sizeof(*mh));
     for (uint32_t i = 0; i < mh->ncmds; ++i) {
         if (cmd->cmd == LC_SEGMENT_64) {
@@ -729,6 +730,8 @@ static void install_vibration_hook(void) {
             if (strcmp(seg->segname, "__TEXT") == 0) {
                 const uint8_t *p = (const uint8_t *)(slide + (intptr_t)seg->vmaddr);
                 size_t n = (size_t)seg->vmsize;
+                text_lo = (uintptr_t)p;
+                text_hi = text_lo + n;
                 for (size_t off = 0; off + sizeof(pat) + 5 <= n; ++off) {
                     if (memcmp(p + off, pat, sizeof(pat)) != 0) continue;
                     if (p[off + sizeof(pat) + 4] != 0xc3) continue;
@@ -791,33 +794,54 @@ static void install_vibration_hook(void) {
     logmsg("vibrate hook: stub=%p patched=%d caps=%d\n", (void *)stub, patched, caps_patched);
 
     /* Hook Haptics::Device::Play (vtable +0x10) so the wav path prefix is
-     * corrected just before the loader runs. Offsets are relative to the
-     * SetVibration stub in the same binary. */
-    uintptr_t play = stub + 0x1476de;
-    uintptr_t upd = stub + 0x147e3e;
+     * corrected just before the loader runs. Locate its vtable by the
+     * Play/Update pair rather than fixed offsets from the SetVibration stub:
+     * those offsets shift whenever DST updates, while Update stays the
+     * function that calls SetVibration through vtable +0xd0. */
     static const uint8_t play_sig[] = {0x55, 0x41, 0x57, 0x41, 0x56,
                                        0x41, 0x55, 0x41, 0x54, 0x53};
+    static const uint8_t upd_sig[] = {0x55, 0x41, 0x57, 0x41, 0x56,
+                                      0x41, 0x55, 0x41, 0x54, 0x53,
+                                      0x48, 0x83, 0xec};
+    static const uint8_t vib_call[] = {0xff, 0x90, 0xd0, 0x00, 0x00, 0x00};
+    uintptr_t play = 0;
     int play_patched = 0;
-    if (memcmp((const void *)play, play_sig, sizeof(play_sig)) == 0) {
+    if (text_lo && text_hi > text_lo) {
         cmd = (const struct load_command *)((const uint8_t *)mh + sizeof(*mh));
-        for (uint32_t i = 0; i < mh->ncmds; ++i) {
+        for (uint32_t i = 0; i < mh->ncmds && !play_patched; ++i) {
             if (cmd->cmd == LC_SEGMENT_64) {
                 const struct segment_command_64 *seg = (const struct segment_command_64 *)cmd;
                 if (strncmp(seg->segname, "__DATA", 6) == 0) {
                     uintptr_t lo = (uintptr_t)(slide + (intptr_t)seg->vmaddr);
                     uintptr_t hi = lo + (uintptr_t)seg->vmsize;
                     for (uintptr_t a = (lo + 7) & ~(uintptr_t)7; a + 0x28 <= hi; a += 8) {
-                        if (*(uintptr_t *)a != play) continue;
-                        if (*(uintptr_t *)(a + 0x20) != upd) continue;
+                        uintptr_t fn = *(uintptr_t *)a;
+                        uintptr_t up = *(uintptr_t *)(a + 0x20);
+                        if (fn < text_lo || fn + sizeof(play_sig) > text_hi) continue;
+                        if (memcmp((const void *)fn, play_sig, sizeof(play_sig)) != 0) continue;
+                        if (up < text_lo || up + sizeof(upd_sig) > text_hi) continue;
+                        if (memcmp((const void *)up, upd_sig, sizeof(upd_sig)) != 0) continue;
+                        size_t maxoff = (up + 0x400 <= text_hi) ? 0x400 : (size_t)(text_hi - up);
+                        int has_vib_call = 0;
+                        const uint8_t *code = (const uint8_t *)up;
+                        for (size_t off = 0; off + sizeof(vib_call) <= maxoff; ++off) {
+                            if (memcmp(code + off, vib_call, sizeof(vib_call)) == 0) {
+                                has_vib_call = 1;
+                                break;
+                            }
+                        }
+                        if (!has_vib_call) continue;
                         vm_address_t page = (vm_address_t)a & ~(vm_address_t)(vm_page_size - 1);
                         vm_size_t len = (vm_size_t)((a + 8 - page + vm_page_size - 1) &
                                                     ~(vm_address_t)(vm_page_size - 1));
                         if (vm_protect(mach_task_self(), page, len, FALSE,
                                        VM_PROT_READ | VM_PROT_WRITE | VM_PROT_COPY) != KERN_SUCCESS)
                             continue;
+                        play = fn;
                         orig_haptic_play = (haptic_play_fn)*(uintptr_t *)a;
                         *(uintptr_t *)a = (uintptr_t)&my_haptic_play;
                         play_patched++;
+                        break;
                     }
                 }
             }
