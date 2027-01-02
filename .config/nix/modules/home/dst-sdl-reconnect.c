@@ -817,9 +817,9 @@ static void install_vibration_hook(void) {
                     for (uintptr_t a = (lo + 7) & ~(uintptr_t)7; a + 0x28 <= hi; a += 8) {
                         uintptr_t fn = *(uintptr_t *)a;
                         uintptr_t up = *(uintptr_t *)(a + 0x20);
-                        if (fn < text_lo || fn + sizeof(play_sig) > text_hi) continue;
+                        if (fn < text_lo || fn > text_hi - sizeof(play_sig)) continue;
                         if (memcmp((const void *)fn, play_sig, sizeof(play_sig)) != 0) continue;
-                        if (up < text_lo || up + sizeof(upd_sig) > text_hi) continue;
+                        if (up < text_lo || up > text_hi - sizeof(upd_sig)) continue;
                         if (memcmp((const void *)up, upd_sig, sizeof(upd_sig)) != 0) continue;
                         size_t maxoff = (up + 0x400 <= text_hi) ? 0x400 : (size_t)(text_hi - up);
                         int has_vib_call = 0;
